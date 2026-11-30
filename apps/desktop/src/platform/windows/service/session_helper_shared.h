@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 #include "secure_desktop_cursor_state.h"
 
@@ -24,6 +25,23 @@ inline constexpr char kCrossDeskSessionHelperStatusCommand[] = "status";
 inline constexpr char kCrossDeskSecureInputKeyboardCommandPrefix[] =
     "keyboard:";
 inline constexpr char kCrossDeskSecureInputMouseCommandPrefix[] = "mouse:";
+inline constexpr char kCrossDeskSecureInputRelativeMouseCommandPrefix[] = "mouse-v2:";
+inline constexpr std::string_view kRelativeMouseInputSuffix = ":rel=1";
+inline constexpr int kMaxInjectedRelativeMouseDelta = 4096;
+
+// 单独的命令前缀让旧版服务或助手拒绝相对输入，避免误按绝对坐标移动。
+inline std::string_view MouseInputPayload(std::string_view command,
+                                          std::string_view absolute_prefix,
+                                          std::string_view relative_prefix,
+                                          bool& relative) {
+  relative = command.starts_with(relative_prefix);
+  const auto prefix = relative ? relative_prefix : absolute_prefix;
+  if (!command.starts_with(prefix)) return {};
+  command.remove_prefix(prefix.size());
+  if (relative != command.ends_with(kRelativeMouseInputSuffix)) return {};
+  if (relative) command.remove_suffix(kRelativeMouseInputSuffix.size());
+  return command;
+}
 inline constexpr char kCrossDeskSecureInputCaptureCommandPrefix[] = "capture:";
 inline constexpr char kCrossDeskSecureInputCaptureStartCommandPrefix[] =
     "capture-start:";

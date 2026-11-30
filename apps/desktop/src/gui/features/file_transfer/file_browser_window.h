@@ -18,6 +18,7 @@ class FileBrowserWindow {
  public:
   FileBrowserWindow(FileTransferManager& transfers, std::string remote,
                     bool controller, int language);
+  ~FileBrowserWindow();
   void Show();
   void SetPeerName(const std::string& name);
   void UpdateActionLabels(int language);
@@ -29,7 +30,14 @@ class FileBrowserWindow {
   bool PresentsResult(uint32_t id, FileTransferManager::FileTransferState::FileTransferStatus status) const;
 
  private:
+  using Operation = ui::BrowserOperation;
   enum class SortColumn { Name, Modified, Size };
+  struct EntryOperation {
+    Operation kind;
+    bool remote;
+    std::string directory;
+    std::vector<std::string> paths;
+  };
   struct Entry {
     ui::BrowserEntry row;
     std::string name_key, modified;
@@ -40,6 +48,9 @@ class FileBrowserWindow {
     std::string path, parent, home, filter, error, loading;
     bool loaded = false, busy = false, show_hidden = false;
     uint32_t request = 0;
+    uint32_t operation_request = 0;
+    Operation operation = Operation::NewFolder;
+    std::string select_after_list;
     SortColumn sort_column = SortColumn::Name;
     bool sort_descending = false;
     std::vector<Entry> entries;
@@ -66,6 +77,7 @@ class FileBrowserWindow {
   void UpdatePane(bool remote);
   void SortEntries(Pane& pane);
   void UpdateTree(bool remote);
+  bool DirectoryReady(bool remote) const;
   bool TransferReady() const;
   bool SessionConnected() const;
   void UpdateAvailability();
@@ -76,6 +88,12 @@ class FileBrowserWindow {
   bool QueueTransfer(bool download, const std::vector<std::string>& paths,
                      const std::string& destination);
   void Transfer(bool download);
+  void TransferEntry(bool remote, const std::string& path);
+  void OpenOperation(bool remote, Operation kind, const std::string& path);
+  void SubmitOperation(const std::string& name);
+  void CancelOperation();
+  bool DropExternalText(bool remote, const slint::DataTransfer& data);
+  bool DropExternalPaths(bool remote, const std::vector<std::string>& paths);
   void Notice(const std::string& message, bool error);
   std::string Error(const std::string& code) const;
   std::string Tr(const char* chinese, const char* english) const;
@@ -86,7 +104,12 @@ class FileBrowserWindow {
   bool disconnected_ = false;
   bool show_pending_ = false;
   slint::ComponentHandle<ui::FileBrowserWindow> window_ = ui::FileBrowserWindow::create();
+#if defined(_WIN32)
+  struct WindowsDropRegistration;
+  std::unique_ptr<WindowsDropRegistration> windows_drop_;
+#endif
   Pane panes_[2];
+  std::optional<EntryOperation> operation_dialog_;
   std::shared_ptr<int> drag_owner_ = std::make_shared<int>(0);
   std::shared_ptr<const std::vector<std::string>> drag_selection_[2];
   uint64_t drag_epoch_ = 0;

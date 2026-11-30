@@ -674,7 +674,7 @@ function setup_targets()
         if is_os("windows") then
             add_files("apps/desktop/src/platform/windows/clipboard.cpp",
                 "apps/desktop/src/platform/windows/clipboard_file_offer.cpp")
-            add_syslinks("ole32", "shlwapi", "uuid", {public = true})
+            add_syslinks("ole32", "shlwapi", "uuid", "windowscodecs", {public = true})
         elseif is_os("macosx") then
             add_files("apps/desktop/src/platform/macos/clipboard.mm",
                 "apps/desktop/src/platform/macos/clipboard_file_offer.mm")
@@ -746,6 +746,7 @@ function setup_targets()
             add_syslinks("Comctl32", "Iphlpapi", "Ws2_32", "Advapi32", {public = true})
             add_files("apps/desktop/src/platform/windows/gui/tray/win_tray.cpp",
                 "apps/desktop/src/platform/windows/gui/slint_backend.cpp",
+                "apps/desktop/src/platform/windows/gui/game_mouse_capture.cpp",
                 "apps/desktop/src/platform/windows/gui/window_icons.cpp",
                 "apps/desktop/src/platform/windows/gui/window_taskbar.cpp",
                 "apps/desktop/src/platform/windows/gui/session_end_observer.cpp",

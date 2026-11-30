@@ -3,6 +3,7 @@
 // Platform-specific TLS certificate support for WsClient.
 
 #include <openssl/err.h>
+#include <openssl/pem.h>
 #include <openssl/x509.h>
 #include <openssl/x509v3.h>
 
@@ -414,6 +415,75 @@ bool LoadMacSystemAnchorCertificates(SSL_CTX* ssl_ctx) {
 #endif
 #endif
 
+// 私有根证书只在配置了此部署所覆盖的地址时加入当前连接的信任库。
+void LoadPrivateServerRoot(SSL_CTX* ssl_ctx, const std::string& uri) {
+  const std::string host = websocketpp::uri(uri).get_host();
+  const bool localhost = host == "localhost";
+  if (!localhost && host != "100.111.33.73" && host != "192.168.2.250") {
+    return;
+  }
+  X509_VERIFY_PARAM* verify = SSL_CTX_get0_param(ssl_ctx);
+  const int configured = localhost
+      ? X509_VERIFY_PARAM_set1_host(verify, host.c_str(), host.size())
+      : X509_VERIFY_PARAM_set1_ip_asc(verify, host.c_str());
+  if (configured != 1) {
+    ERR_clear_error();
+    LOG_ERROR("Unable to configure private server TLS name verification");
+    return;
+  }
+
+  constexpr char kPrivateRootPem[] = R"PEM(-----BEGIN CERTIFICATE-----
+MIIEWDCCAsCgAwIBAgIUMcFpln0NWkNC5eW0Wfow7e3p84QwDQYJKoZIhvcNAQEL
+BQAwKDEmMCQGA1UEAwwdQ3Jvc3NEZXNrIGN6aCBQcml2YXRlIFJvb3QgQ0EwHhcN
+MjYxMTMwMDgxNjIxWhcNMzYxMTI3MDgxNjIxWjAoMSYwJAYDVQQDDB1Dcm9zc0Rl
+c2sgY3poIFByaXZhdGUgUm9vdCBDQTCCAaIwDQYJKoZIhvcNAQEBBQADggGPADCC
+AYoCggGBAM0X34aIlx4qWT0O1kBXn13H5B8SkO10UgoJSv7V/CsfvJ7C3cryvgnc
+tfz8KTk7hf+XTPM/lUXC+nIwphMSPxtVJswIIqInkYR9WxYU0VdAPmhEF7TMoG7a
+s5xXat/H9sZe9vvVEdMWibwe2Ms9uP3kyPniYepHn8k/FSufQ26blbd3w96NujD5
+3uE9lA8XKVZb83V9x1Mjwl/qEH6KHCPUu5c+5J2IXdnfRzBIgfb+ud1MRxb1hNb5
+7/yBxrsJga3EBZthJ7ubEgH8HtvSnUDf1XD5uzWsd6lzQKAhijmBHXxl0ITuaHpb
+U85enZPxmsKJlsgabS0rDxslEtK+RI/vd9CLpHej6DPBWY+jCGcrbWHmeGLCZ3+T
+DtQlydnB1qHDH5cCszy2/Lv6jV7UMhlK0pTARJLWtgh+LX/4iK2xMEE05Qw6lRVG
+FtjANUoqkNgeTycnwTUnuGSC0eWrECFjBE3q8glEwZb0Sah6soB/q2k1/NgCLWJU
+9fmoHDArYwIDAQABo3oweDASBgNVHRMBAf8ECDAGAQH/AgEAMA4GA1UdDwEB/wQE
+AwIBBjAdBgNVHQ4EFgQUwf2vqlNReeEnl8vI/rp52oYDVVAwMwYDVR0eAQH/BCkw
+J6AlMAuCCWxvY2FsaG9zdDAKhwhkbyFJ/////zAKhwjAqAL6/////zANBgkqhkiG
+9w0BAQsFAAOCAYEACpOcDiNeXH+EofWwiVGqtEpsVh8MitQSe1fk0sJ7Sv93LLrA
+5bCj3UabLGUybrz2SW/4SDGel3v2qHtyerJ7x4vdhQ4Y6LU59wnNfFaImcX1WLal
+WzZSK6J0ebTgyQg8FJDsZdXD6h/8z3zVLcPDmLXpQBm7yoajwD6KrDoT8XyzKSxo
+AqEUCkkm39YupnAv1rYiiDxTDwltPuARdWrw8Ce4sSgDa4ydDd3HMhfb1cw2yRYy
+3god3uDUmBPyui2JU7um2Spl0SWFUsQwG80C9r6tcPISp2oNEXWfe0HzaHmj7LlL
+S4di1RJe2+pO6JJs7QOcxxpLig91LR+CBpKWTXy9Vf+mihQCIL023yWkJN4dXOA4
+ShQ3JkFESJnHNaM9g8p4DlujbITyL8BpPqvOgfmfP1aruFT76AbHySL98adkaMC0
+yUXPdi9TFV176smwop2p7uTAXtbnwwFjd24VJn/CpILq7xH3EWyG3ruNIPv+ymOP
+wVV+b2JFfCmzB5os
+-----END CERTIFICATE-----
+)PEM";
+  BIO* bio = BIO_new_mem_buf(kPrivateRootPem, -1);
+  if (!bio) {
+    ERR_clear_error();
+    LOG_ERROR("Unable to read built-in private server root certificate");
+    return;
+  }
+  X509* cert = PEM_read_bio_X509(bio, nullptr, nullptr, nullptr);
+  BIO_free(bio);
+  if (!cert) {
+    ERR_clear_error();
+    LOG_ERROR("Unable to parse built-in private server root certificate");
+    return;
+  }
+  X509_STORE* store = SSL_CTX_get_cert_store(ssl_ctx);
+  if (!store || X509_STORE_add_cert(store, cert) != 1) {
+    const auto error = ERR_peek_last_error();
+    if (!store || ERR_GET_LIB(error) != ERR_LIB_X509 ||
+        ERR_GET_REASON(error) != X509_R_CERT_ALREADY_IN_HASH_TABLE) {
+      LOG_ERROR("Unable to add built-in private server root certificate");
+    }
+    ERR_clear_error();
+  }
+  X509_free(cert);
+}
+
 bool IsTrustError(int error) {
   return error == X509_V_ERR_SELF_SIGNED_CERT_IN_CHAIN ||
          error == X509_V_ERR_DEPTH_ZERO_SELF_SIGNED_CERT ||
@@ -499,6 +569,7 @@ void WsClient::LoadTlsSystemRootCertificates(SSL_CTX* ssl_ctx) {
   }
 #endif
 #endif
+  LoadPrivateServerRoot(ssl_ctx, uri_);
 }
 
 bool WsClient::VerifyTlsWithSystemTrust(X509_STORE_CTX* store_ctx,

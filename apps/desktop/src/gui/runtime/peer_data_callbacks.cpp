@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <memory>
@@ -497,6 +498,7 @@ void PeerEventHandler::OnReceiveDataBuffer(
       if (props && source_id == props->control_data_label_) {
         std::lock_guard lock(props->remote_version_mutex_);
         props->remote_host_info_received_ = true;
+        props->remote_relative_mouse_supported_ = remote_action.i.supports_relative_mouse;
         props->remote_platform_ = remote_action.i.platform;
         props->recent_platform_ = remote_action.i.platform;
         props->remote_app_version_ = IsValidAppVersion(remote_action.i.app_version)
@@ -692,11 +694,16 @@ InputOutcome GuiRuntime::InjectRemoteMouse(const RemoteAction& remote_action,
               sent, IsDesktopTransitionInputError(error) || blocked, blocked};
         },
         [&]() -> DesktopInputResult {
-          int absolute_x = 0;
-          int absolute_y = 0;
-          if (!BuildAbsoluteMousePosition(devices_.display_info_list(), display,
-                                          remote_action.m.x, remote_action.m.y,
-                                          &absolute_x, &absolute_y)) {
+          int x = 0;
+          int y = 0;
+          if (remote_action.m.relative) {
+            if (remote_action.m.flag == MouseFlag::move) {
+              x = static_cast<int>(std::lround(remote_action.m.x));
+              y = static_cast<int>(std::lround(remote_action.m.y));
+            }
+          } else if (!BuildAbsoluteMousePosition(devices_.display_info_list(), display,
+                                                 remote_action.m.x, remote_action.m.y,
+                                                 &x, &y)) {
             LOG_WARN(
                 "Secure desktop mouse injection skipped, invalid display "
                 "mapping: display_index={}, x={}, y={}",
@@ -705,8 +712,8 @@ InputOutcome GuiRuntime::InjectRemoteMouse(const RemoteAction& remote_action,
           }
 
           response = devices_.SendServiceMouseCommand(
-              absolute_x, absolute_y, remote_action.m.s,
-              static_cast<int>(remote_action.m.flag));
+              x, y, remote_action.m.s, static_cast<int>(remote_action.m.flag),
+              remote_action.m.relative);
           auto json = nlohmann::json::parse(response, nullptr, false);
           const bool sent = json.is_object() && json.value("ok", false);
           static thread_local bool logged_service_input = false;
@@ -730,6 +737,8 @@ InputOutcome GuiRuntime::InjectRemoteMouse(const RemoteAction& remote_action,
     }
     return delivered ? InputOutcome::applied : InputOutcome::failed;
   }
+#else
+  if (remote_action.m.relative) return InputOutcome::ignored;
 #endif
   return devices_.SendMouseCommand(remote_action, display)
       ? InputOutcome::applied : InputOutcome::failed;

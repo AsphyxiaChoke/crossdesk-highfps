@@ -1,3 +1,5 @@
+#include <string_view>
+
 #include <display_stream_id.h>
 
 #include "rd_log.h"
@@ -7,6 +9,18 @@
 #endif
 
 namespace crossdesk {
+namespace {
+
+bool RetryableLanLoss(std::string_view reason) {
+  return reason == "ConnectionClosed" || reason == "HeartbeatTimeout" ||
+         reason == "ConnectionTimeout" || reason == "InterfaceRemoved" ||
+         reason == "SignalSendFailed" || reason == "SecureTransportFailed" ||
+         reason == "IceConnectionTimeout" || reason == "Timeout" ||
+         reason.starts_with("ConnectionFailed");
+}
+
+}  // namespace
+
 void GuiRuntime::RegisterStreams(MiniRtcPeerPtr* peer, size_t displays) {
   for (size_t i = 0; i < displays; ++i) {
     const auto id = MakeDisplayStreamId(i);
@@ -63,12 +77,10 @@ void GuiRuntime::InitializeLan() {
     params.user_id = session->local_id.c_str();
     params.user_data = events.get();
     if (!session->incoming) {
-      auto props = FindRemoteSession(session->key);
-      if (!props) throw std::runtime_error("LAN session cancelled");
-      props->device_preference_key_ =
-          nlohmann::json::array({"lan", session->target.device_id}).dump();
-      props->peer_events_ = events;
-      props->local_id_ = session->local_id;
+      std::shared_lock lock(remote_sessions_mutex_);
+      const auto current = remote_sessions_.find(session->key);
+      if (current == remote_sessions_.end() || current->second->lan_session_ != session)
+        throw std::runtime_error("LAN session cancelled");
     }
     return [this, session, events, params, codec, displays, log_directory = dll_log_path_] {
       lan::SessionManager::Prepared result;
@@ -84,11 +96,18 @@ void GuiRuntime::InitializeLan() {
     auto events =
         std::static_pointer_cast<PeerEventHandler>(session->callback_owner);
     std::unique_lock lock(remote_sessions_mutex_);
-    if (session->incoming)
+    if (session->incoming) {
       lan_controllers_[session->key] = {session, events};
-    else if (auto it = remote_sessions_.find(session->key);
-             it != remote_sessions_.end())
-      it->second->peer_ = session->peer;
+      return;
+    }
+    const auto current = remote_sessions_.find(session->key);
+    if (current == remote_sessions_.end() || current->second->lan_session_ != session) return;
+    const auto& viewer = current->second;
+    viewer->device_preference_key_ =
+        nlohmann::json::array({"lan", session->target.device_id}).dump();
+    viewer->local_id_ = session->local_id;
+    viewer->peer_events_ = events;
+    viewer->peer_ = session->peer;
   };
   hooks.connected = [this](const std::shared_ptr<lan::Session>& session) {
     auto events =
@@ -99,22 +118,35 @@ void GuiRuntime::InitializeLan() {
   hooks.closed = [this](const std::shared_ptr<lan::Session>& session) {
     auto events =
         std::static_pointer_cast<PeerEventHandler>(session->callback_owner);
-    bool attached = !session->incoming;
+    const auto viewer = session->incoming ? nullptr : FindRemoteSession(session->key);
+    const bool current = viewer && viewer->lan_session_ == session;
+    const bool retry = current && viewer->CanAutoReconnect() && LanAvailable() &&
+                       RetryableLanLoss(session->error);
+    bool attached = current;
     if (session->incoming) {
       std::shared_lock lock(remote_sessions_mutex_);
       attached = lan_controllers_.count(session->key) != 0;
     }
     if (events) {
-      if (attached)
-        events->ApplyConnectionStatus(MiniRtcConnectionStatus::MiniRtcConnectionClosed, session->key);
+      if (attached) events->ApplyConnectionStatus(
+          retry ? MiniRtcConnectionStatus::MiniRtcConnectionDisconnected
+                : MiniRtcConnectionStatus::MiniRtcConnectionClosed, session->key);
       events->StopAccepting();
       transfers_.Cancel(events.get());
     }
     if (session->incoming) {
       std::unique_lock lock(remote_sessions_mutex_);
       lan_controllers_.erase(session->key);
-    } else if (auto props = FindRemoteSession(session->key))
-      CloseRemoteSession(props);
+    } else if (retry) {
+      // LAN 管理器负责销毁旧 Peer；窗口仍绑定到同一个 RemoteSession。
+      std::unique_lock lock(remote_sessions_mutex_);
+      viewer->peer_ = nullptr;
+      viewer->connection_established_ = false;
+      viewer->connection_status_ = MiniRtcConnectionStatus::MiniRtcConnectionDisconnected;
+    } else if (current) {
+      if (viewer->was_connected_) viewer->remote_close_pending_ = true;
+      CloseRemoteSession(viewer);
+    }
   };
   try {
     lan_ = std::make_unique<lan::SessionManager>(
@@ -149,6 +181,22 @@ void GuiRuntime::TickLan() {
     InitializeLan();
   }
 }
+void GuiRuntime::RetryLanViewer(const std::shared_ptr<RemoteSession>& props) {
+  const auto& target = props->lan_session_->target;
+  try {
+    auto session = lan_->Connect(target.address, target.port, props->remote_password_);
+    // 连接采用新通道和常规身份验证，稳定的键只用于保留本地窗口。
+    session->key = props->remote_id_;
+    std::unique_lock lock(remote_sessions_mutex_);
+    props->lan_session_ = std::move(session);
+    props->connection_status_ = MiniRtcConnectionStatus::MiniRtcConnectionConnecting;
+  } catch (const std::exception& error) {
+    if (std::string_view(error.what()) == "AuthenticationRateLimited")
+      props->remote_close_pending_ = true;
+    LOG_DEBUG("LAN viewer reconnect could not open a transport");
+  }
+}
+
 void GuiRuntime::ConnectLan(const std::string& address, unsigned port,
                             std::string password, bool remember_password,
                             bool file_only) {
@@ -157,7 +205,7 @@ void GuiRuntime::ConnectLan(const std::string& address, unsigned port,
   try {
     auto props = std::make_shared<RemoteSession>();
     props->remember_password_ = remember_password;
-    if (remember_password && lan::ValidPassword(password))
+    if (lan::ValidPassword(password))
       std::memcpy(props->remote_password_, password.data(), password.size());
     auto session = lan_->Connect(address, port, std::move(password));
     lan_connecting_ = session;

@@ -1,6 +1,8 @@
 #include "clipboard_controller.h"
+#include "clipboard_image_wire.h"
 
 #include <SDL3/SDL_clipboard.h>
+#include <SDL3/SDL_events.h>
 #include <shared_mutex>
 
 #include "clipboard.h"
@@ -8,12 +10,22 @@
 #include "runtime/gui_runtime.h"
 
 namespace crossdesk {
+namespace {
+
+bool ImageViewerSelected(const std::shared_ptr<gui_detail::RemoteSession>& viewer) {
+  return viewer && !viewer->closing_ && viewer->connection_established_ &&
+      viewer->stream_window_open_ && viewer->last_focused_stream_ && viewer->control_mouse_;
+}
+
+}  // namespace
 
 struct ClipboardController::FileSession {
   std::weak_ptr<PeerEventHandler> events;
   std::weak_ptr<gui_detail::RemoteSession> viewer;
   bool controlling = false;
   std::unique_ptr<ClipboardFileTransfer> transfer;
+  std::mutex image_mutex;
+  clipboard_image::Assembler image;
 };
 
 bool ClipboardController::FileSessionActive(const std::string& remote,
@@ -23,7 +35,10 @@ bool ClipboardController::FileSessionActive(const std::string& remote,
   if (!events || !events->DataAllowed()) return false;
   if (session->controlling) {
     const auto viewer = session->viewer.lock();
-    if (!viewer || viewer->closing_ || owner_.FindRemoteSession(remote) != viewer ||
+    if (!viewer || viewer->closing_) return false;
+    std::shared_lock lock(owner_.remote_sessions_mutex_);
+    const auto found = owner_.remote_sessions_.find(remote);
+    if (found == owner_.remote_sessions_.end() || found->second != viewer ||
         viewer->peer_events_ != events) return false;
   } else if (!owner_.IsAuthorizedController(remote) || owner_.ControllerEvents(remote) != events) {
     return false;
@@ -31,6 +46,24 @@ bool ClipboardController::FileSessionActive(const std::string& remote,
   std::lock_guard lock(file_sessions_mutex_);
   const auto found = file_sessions_.find(remote);
   return found != file_sessions_.end() && found->second == session;
+}
+
+bool ClipboardController::SendFileChannelPacket(
+    const std::string& remote, const std::shared_ptr<FileSession>& session,
+    std::string_view packet) {
+  if (!FileSessionActive(remote, session)) return false;
+  const auto events = session->events.lock();
+  if (!events) return false;
+  auto callback = events->EnterCallback();
+  if (!callback || !events->DataAllowed()) return false;
+  if (!session->controlling)
+    return owner_.SendControllerData(remote, packet.data(), packet.size(),
+                                     kClipboardFilesStream) == 0;
+  const auto viewer = session->viewer.lock();
+  std::shared_lock lock(owner_.remote_sessions_mutex_);
+  return viewer && !viewer->closing_ && viewer->peer_events_ == events && viewer->peer_ &&
+      MiniRtcSendReliableDataFrame(viewer->peer_, packet.data(), packet.size(),
+                                   kClipboardFilesStream) == 0;
 }
 
 void ClipboardController::SetFileSupport(const std::string& remote, PeerEventHandler* source,
@@ -54,20 +87,7 @@ void ClipboardController::SetFileSupport(const std::string& remote, PeerEventHan
       const std::weak_ptr<FileSession> weak = session;
       session->transfer = std::make_unique<ClipboardFileTransfer>(
           [this, remote, weak](const std::string& packet) {
-            const auto session = weak.lock();
-            if (!FileSessionActive(remote, session)) return false;
-            const auto events = session->events.lock();
-            if (!events) return false;
-            auto callback = events->EnterCallback();
-            if (!callback || !events->DataAllowed()) return false;
-            if (!session->controlling)
-              return owner_.SendControllerData(remote, packet.data(), packet.size(),
-                                                kClipboardFilesStream) == 0;
-            const auto viewer = session->viewer.lock();
-            std::shared_lock lock(owner_.remote_sessions_mutex_);
-            return viewer && !viewer->closing_ && viewer->peer_ &&
-                MiniRtcSendReliableDataFrame(viewer->peer_, packet.data(), packet.size(),
-                                            kClipboardFilesStream) == 0;
+            return SendFileChannelPacket(remote, weak.lock(), packet);
           }, [this, remote, weak]() -> std::optional<uint64_t> {
             const auto session = weak.lock();
             if (!FileSessionActive(remote, session)) return {};
@@ -127,8 +147,114 @@ void ClipboardController::ReceiveFiles(const char* data, size_t size, const std:
     const auto found = file_sessions_.find(remote);
     if (found != file_sessions_.end()) session = found->second;
   }
-  if (FileSessionActive(remote, session) && session->events.lock().get() == source)
+  if (!FileSessionActive(remote, session) || session->events.lock().get() != source) return;
+  if (!clipboard_image::IsFrame(data, size)) {
     session->transfer->Receive(data, size);
+    return;
+  }
+  if (session->controlling) {
+    const auto viewer = session->viewer.lock();
+    if (!viewer || !viewer->clipboard_allowed_.load()) return;
+  }
+  std::optional<clipboard_image::Image> image;
+  {
+    std::lock_guard lock(session->image_mutex);
+    image = session->image.Receive(data, size, clipboard_revision_.load());
+  }
+  if (!image) return;
+  {
+    std::lock_guard lock(pending_mutex_);
+    if (!events_enabled_.load()) return;
+    pending_image_ = PendingImage{remote, session, std::move(image->png), image->revision};
+  }
+  SDL_Event event{};
+  event.type = event_type_;
+  if (event_type_) (void)SDL_PushEvent(&event);
+}
+
+void ClipboardController::SendLocalImage(std::vector<uint8_t> png) {
+  std::vector<std::pair<std::string, std::shared_ptr<FileSession>>> sessions;
+  {
+    std::lock_guard lock(file_sessions_mutex_);
+    sessions.assign(file_sessions_.begin(), file_sessions_.end());
+  }
+  deferred_image_session_.reset();
+  if (++next_image_token_ == 0) ++next_image_token_;
+  for (const auto& [remote, session] : sessions) {
+    if (!FileSessionActive(remote, session)) continue;
+    if (session->controlling) {
+      const auto viewer = session->viewer.lock();
+      if (!ImageViewerSelected(viewer)) continue;
+      if (!viewer->clipboard_allowed_.load()) {
+        deferred_image_session_ = viewer;
+        continue;
+      }
+    }
+    if (!clipboard_image::SendPng(png, next_image_token_, [&](std::string_view packet) {
+          return SendFileChannelPacket(remote, session, packet);
+        })) LOG_DEBUG("Clipboard image send interrupted");
+  }
+  if (deferred_image_session_.expired()) deferred_image_.clear();
+  else deferred_image_ = std::move(png);
+}
+
+void ClipboardController::SendDeferredLocalImage() {
+  if (deferred_image_.empty()) return;
+  const auto viewer = deferred_image_session_.lock();
+  if (!ImageViewerSelected(viewer)) {
+    deferred_image_.clear();
+    deferred_image_session_.reset();
+    return;
+  }
+  if (!viewer->clipboard_allowed_.load()) return;
+  const auto& remote = viewer->remote_id_;
+  std::shared_ptr<FileSession> session;
+  {
+    std::lock_guard lock(file_sessions_mutex_);
+    const auto found = file_sessions_.find(remote);
+    if (found != file_sessions_.end()) session = found->second;
+  }
+  if (session && session->viewer.lock() == viewer) {
+    if (++next_image_token_ == 0) ++next_image_token_;
+    if (!clipboard_image::SendPng(deferred_image_, next_image_token_,
+        [&](std::string_view packet) { return SendFileChannelPacket(remote, session, packet); }))
+      LOG_DEBUG("Deferred clipboard image send interrupted");
+  }
+  deferred_image_.clear();
+  deferred_image_session_.reset();
+}
+
+void ClipboardController::ApplyPendingImage() {
+#ifndef __OHOS__
+  std::optional<PendingImage> pending;
+  {
+    std::lock_guard lock(pending_mutex_);
+    pending.swap(pending_image_);
+  }
+  if (!pending) return;
+  const auto session = pending->session.lock();
+  if (!FileSessionActive(pending->remote, session)) return;
+  if (session->controlling) {
+    const auto viewer = session->viewer.lock();
+    if (!ImageViewerSelected(viewer) || !viewer->clipboard_allowed_.load()) return;
+  }
+  // 传输途中有本地复制时，保留用户最近复制的内容。
+  HandleLocalUpdate();
+  if (pending->revision != clipboard_revision_.load() ||
+      !FileSessionActive(pending->remote, session)) return;
+  if (!Clipboard::SetImagePng(pending->png.data(), pending->png.size())) return;
+  ClearFileOffer();
+  ++clipboard_revision_;
+  last_files_.clear();
+  local_files_ = false;
+  last_text_.clear();
+  deferred_file_session_.reset();
+  deferred_local_session_.reset();
+  ResetLocalImage();
+  last_image_hash_ = clipboard_image::Hash(pending->png);
+  last_image_change_ = Clipboard::ChangeCount();
+  SendLocalFiles(true);
+#endif
 }
 
 void ClipboardController::SendLocalFiles(bool changed) {
@@ -215,6 +341,7 @@ void ClipboardController::ApplyPendingFiles() {
   last_files_.clear();
   last_files_change_ = Clipboard::ChangeCount();
   last_text_.clear(); local_files_ = false;
+  ResetLocalImage();
   deferred_file_session_.reset(); deferred_local_session_.reset();
   file_offer_ = std::move(pending);
 #endif
@@ -244,7 +371,7 @@ void ClipboardController::StopFiles() {
   std::unordered_map<std::string, std::shared_ptr<FileSession>> sessions;
   { std::lock_guard lock(file_sessions_mutex_); sessions.swap(file_sessions_); }
   for (const auto& [_, session] : sessions) session->transfer->Stop();
-  { std::lock_guard lock(pending_mutex_); pending_files_.reset(); }
+  { std::lock_guard lock(pending_mutex_); pending_files_.reset(); pending_image_.reset(); }
   { std::lock_guard lock(file_progress_mutex_); file_progress_.reset(); file_progress_session_.reset(); }
 }
 

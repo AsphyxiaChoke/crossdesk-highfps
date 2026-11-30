@@ -64,6 +64,34 @@ std::optional<std::vector<std::string>> Clipboard::GetFiles() {
   }
 }
 
+std::optional<std::vector<uint8_t>> Clipboard::GetImagePng() {
+  @autoreleasepool {
+    const auto files = GetFiles();
+    if (!files || !files->empty()) return std::nullopt;
+    NSPasteboard* pasteboard = [NSPasteboard generalPasteboard];
+    NSData* data = [pasteboard dataForType:NSPasteboardTypePNG];
+    if (!IsClipboardPng(static_cast<const uint8_t*>(data.bytes), data.length)) {
+      NSData* tiff = [pasteboard dataForType:NSPasteboardTypeTIFF];
+      if (!tiff || tiff.length > 128 * 1024 * 1024) return std::nullopt;
+      NSBitmapImageRep* image = [NSBitmapImageRep imageRepWithData:tiff];
+      data = [image representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    }
+    const auto* bytes = static_cast<const uint8_t*>(data.bytes);
+    if (!IsClipboardPng(bytes, data.length)) return std::nullopt;
+    return std::vector<uint8_t>(bytes, bytes + data.length);
+  }
+}
+
+bool Clipboard::SetImagePng(const uint8_t* data, size_t size) {
+  if (!IsClipboardPng(data, size)) return false;
+  @autoreleasepool {
+    NSPasteboard* pasteboard = [NSPasteboard generalPasteboard];
+    NSData* png = [NSData dataWithBytes:data length:size];
+    [pasteboard clearContents];
+    return [pasteboard setData:png forType:NSPasteboardTypePNG] == YES;
+  }
+}
+
 uint64_t Clipboard::ChangeCount() {
   @autoreleasepool { return [[NSPasteboard generalPasteboard] changeCount]; }
 }

@@ -42,7 +42,9 @@ sudo docker compose ps
 
 ## 2. Configure desktop clients
 
-For a self-signed deployment, complete the [certificate trust steps](#3-trust-the-tls-certificate) on both clients before checking their connection status.
+In Device ID mode, select **Official / Private** in the main window toolbar to switch signaling servers. New configurations use the official server and prefill `100.111.33.73:9099` for the private server. A custom endpoint saved in Settings takes precedence. Switching ends connections on the previous server and keeps device IDs and recent connections separate.
+
+Desktop builds with this change and the Windows background service trust the prefilled private server’s dedicated CA. Clients joining over Tailscale do not need to import a certificate. The server certificate also covers the LAN signaling address `192.168.2.250` and `localhost`; TURN advertises the Tailscale address. For another self-signed deployment, follow the [certificate trust steps](#3-trust-the-tls-certificate) on both clients.
 
 1. Disconnect existing sessions and open **☰ → Settings**.
 2. Scroll down and click **Edit** in the **Self-Hosted Config** row.

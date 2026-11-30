@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cmath>
+#include <memory>
 
 #include <nlohmann/json.hpp>
 
@@ -13,6 +14,12 @@ namespace crossdesk {
 namespace {
 
 using json = nlohmann::json;
+
+bool ValidRelativeMouse(const Mouse& mouse) {
+  return mouse.flag >= MouseFlag::move && mouse.flag <= MouseFlag::wheel_horizontal &&
+         std::isfinite(mouse.x) && std::abs(mouse.x) <= kMaxRelativeMouseDelta &&
+         std::isfinite(mouse.y) && std::abs(mouse.y) <= kMaxRelativeMouseDelta;
+}
 
 json DisplayResolutionsJson(const std::vector<DisplayResolutionInfo>& displays) {
   json result = json::array();
@@ -103,6 +110,7 @@ void ResetHostInfo(HostInfo& info) {
   info.supports_file_browser = false;
   info.supports_file_clipboard = false;
   info.file_clipboard_version = 0;
+  info.supports_relative_mouse = false;
 }
 
 void CopyHostName(HostInfo& info, const std::string& host_name) {
@@ -219,10 +227,12 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
   object["type"] = action.type;
   switch (action.type) {
     case ControlType::mouse:
+      if (action.m.relative && !ValidRelativeMouse(action.m)) return {};
       object["mouse"] = {{"x", action.m.x},
                          {"y", action.m.y},
                          {"s", action.m.s},
                          {"flag", action.m.flag}};
+      if (action.m.relative) object["mouse"]["relative"] = true;
       break;
     case ControlType::text_input:
       if (action.text.empty() || action.text.size() > kMaxTextInputBytes ||
@@ -347,6 +357,8 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
           {"supports_file_browser", action.i.supports_file_browser},
           {"supports_file_clipboard", action.i.supports_file_clipboard},
           {"file_clipboard_version", action.i.file_clipboard_version}};
+      if (action.i.supports_relative_mouse)
+        object["host_info"]["supports_relative_mouse"] = true;
       if (!action.display_resolutions.empty())
         object["host_info"]["display_resolutions"] =
             DisplayResolutionsJson(action.display_resolutions);
@@ -388,13 +400,23 @@ bool RemoteAction::FromJson(const std::string& json_string,
         }
         break;
       }
-      case ControlType::mouse:
-        output.m.x = object.at("mouse").at("x").get<float>();
-        output.m.y = object.at("mouse").at("y").get<float>();
-        output.m.s = object.at("mouse").at("s").get<int>();
-        output.m.flag = static_cast<MouseFlag>(
-            object.at("mouse").at("flag").get<int>());
+      case ControlType::mouse: {
+        const auto& value = object.at("mouse");
+        const bool relative = value.value("relative", false);
+        int64_t flag = 0;
+        if (relative) {
+          if (!ReadInteger(value, "flag", MouseFlag::move, MouseFlag::wheel_horizontal, flag))
+            return false;
+        } else {
+          flag = value.at("flag").get<int>();
+        }
+        const Mouse mouse{value.at("x").get<float>(), value.at("y").get<float>(),
+                          value.at("s").get<int>(), static_cast<MouseFlag>(flag),
+                          relative};
+        if (mouse.relative && !ValidRelativeMouse(mouse)) return false;
+        std::construct_at(&output.m, mouse);
         break;
+      }
       case ControlType::text_input:
         output.text = object.at("text").get<std::string>();
         if (output.text.empty() || output.text.size() > kMaxTextInputBytes ||
@@ -609,6 +631,10 @@ bool RemoteAction::FromJson(const std::string& json_string,
         output.i.supports_file_clipboard =
             host_info_object.value("supports_file_clipboard", false);
         output.i.file_clipboard_version = host_info_object.value("file_clipboard_version", 0);
+        const auto relative_mouse = host_info_object.find("supports_relative_mouse");
+        output.i.supports_relative_mouse =
+            relative_mouse != host_info_object.end() &&
+            relative_mouse->is_boolean() && relative_mouse->get<bool>();
         const std::string host_name =
             host_info_object.at("host_name").get<std::string>();
         CopyHostName(output.i, host_name);

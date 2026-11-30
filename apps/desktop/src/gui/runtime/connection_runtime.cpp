@@ -332,6 +332,7 @@ int GuiRuntime::ForceSignalReconnect() {
 
 void GuiRuntime::CloseRemoteSession(std::shared_ptr<RemoteSession> props) {
   if (!props) return;
+  props->auto_reconnect_ = {};
   if (props->lan_session_ && !props->lan_session_->closing) {
     if (lan_) lan_->Close(props->lan_session_);
     return;
@@ -636,9 +637,73 @@ std::shared_ptr<GuiRuntime::RemoteSession> GuiRuntime::FindRemoteSession(
   return it->second;
 }
 
+bool GuiRuntime::InitializeViewerPeer(const std::shared_ptr<RemoteSession>& props) {
+  MiniRtcPeerPtr* peer = nullptr;
+  {
+    std::unique_lock lock(remote_sessions_mutex_);
+    std::memcpy(&props->params_, &params_, sizeof(MiniRtcParams));
+    props->params_.user_id = props->local_id_.c_str();
+    props->peer_events_ = std::make_shared<PeerEventHandler>(*this);
+    props->params_.user_data = props->peer_events_.get();
+    peer = MiniRtcCreatePeerWithVideoCodec(
+        &props->params_, dll_log_path_.c_str(), preferred_video_codec_);
+    if (!peer) return false;
+    RegisterStreams(peer, devices_.display_info_list().size());
+    props->peer_ = peer;
+  }
+  return MiniRtcInit(peer) == 0;
+}
+
+void GuiRuntime::AdvanceAutoReconnect(
+    const std::shared_ptr<RemoteSession>& props,
+    std::chrono::steady_clock::time_point now) {
+  auto& retry = props->auto_reconnect_;
+  if (!retry.Due(now)) return;
+  if (props->lan_session_) {
+    if (props->lan_session_->closing && LanAvailable() &&
+        (!props->peer_events_ || props->peer_events_->CallbacksDrained())) {
+      retry.Attempt(now);
+      RetryLanViewer(props);
+    }
+    return;
+  }
+
+  if (props->peer_) {
+    const auto events = props->peer_events_;
+    if (!events->StopAcceptingIfIdle()) return;
+    transfers_.Cancel(events.get());
+    MiniRtcPeerPtr* peer = nullptr;
+    {
+      std::unique_lock lock(remote_sessions_mutex_);
+      peer = std::exchange(props->peer_, nullptr);
+    }
+    // 先丢弃旧 Peer，等正在执行的回调退出后再创建新 Peer。
+    session_cleanup_tasks_[props->remote_id_] = session_cleanup_queue_.PostTask(
+        [peer, events, id = props->remote_id_]() mutable {
+          events->Deactivate();
+          MiniRtcLeaveConnection(peer, id.c_str());
+          MiniRtcDestroyPeer(&peer);
+        });
+    props->connection_established_ = false;
+    return;
+  }
+  if (session_cleanup_tasks_.count(props->remote_id_)) return;
+
+  retry.Attempt(now);
+  props->connection_status_ = MiniRtcConnectionStatus::MiniRtcConnectionConnecting;
+  if (!props->connection_auth_.Begin(props->remote_password_) ||
+      !InitializeViewerPeer(props)) return;
+  const std::string request = props->remote_id_ + "@" + props->remote_password_;
+  // MiniRTC 在信令登录完成后发送已排队的 Join。
+  if (MiniRtcJoinConnection(props->peer_, request.c_str()) != 0)
+    LOG_DEBUG("Automatic viewer reconnect could not queue Join");
+}
+
 int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
                           bool remember_password, bool bypass_presence_check,
                           bool background, bool file_only) {
+  if (const auto current = FindRemoteSession(remote_id);
+      current && current->auto_reconnect_.Active()) return 0;
   // Do not recreate a failed peer or send another probe during a server cooldown.
   if (const auto current = FindRemoteSession(remote_id);
       current && current->connection_auth_.Get().retry_after > 0) {
@@ -714,69 +779,31 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
   }
 
   if (!exists) {
-    MiniRtcPeerPtr* peer_to_init = nullptr;
-    std::string local_id;
-
+    auto props = std::make_shared<RemoteSession>();
+    props->history_store_ = thumbnail_;
+    props->history_generation_ = thumbnail_->RecordGeneration(remote_id);
+    props->local_id_ = "C-" + std::string(client_id_);
+    props->remote_id_ = remote_id;
+    props->device_preference_key_ = nlohmann::json::array({"signal",
+        config_center_->GetSignalServerHost(), config_center_->GetSignalServerPort(),
+        remote_id}).dump();
+    const bool desktop_enabled = !background && !file_only;
+    props->wall_managed_ = background;
+    props->stream_window_open_ = desktop_enabled;
+    props->control_mouse_ = desktop_enabled;
+    props->enable_mouse_control_ = desktop_enabled;
+    props->audio_capture_button_pressed_ = desktop_enabled;
+    props->connection_status_ = MiniRtcConnectionStatus::MiniRtcConnectionConnecting;
+    if (!background) show_connection_status_window_ = true;
+    bool inserted;
     {
-      std::unique_lock unique_lock(remote_sessions_mutex_);
-      if (remote_sessions_.find(remote_id) == remote_sessions_.end()) {
-        remote_sessions_[remote_id] = std::make_shared<RemoteSession>();
-        auto props = remote_sessions_[remote_id];
-        props->history_store_ = thumbnail_;
-        props->history_generation_ = thumbnail_->RecordGeneration(remote_id);
-        props->local_id_ = "C-" + std::string(client_id_);
-        props->remote_id_ = remote_id;
-        props->device_preference_key_ = nlohmann::json::array({"signal",
-            config_center_->GetSignalServerHost(), config_center_->GetSignalServerPort(),
-            remote_id}).dump();
-        const bool desktop_enabled = !background && !file_only;
-        props->wall_managed_ = background;
-        props->stream_window_open_ = desktop_enabled;
-        props->control_mouse_ = desktop_enabled;
-        props->enable_mouse_control_ = desktop_enabled;
-        props->audio_capture_button_pressed_ = desktop_enabled;
-        memcpy(&props->params_, &params_, sizeof(MiniRtcParams));
-        props->params_.user_id = props->local_id_.c_str();
-        props->peer_events_ = std::make_shared<PeerEventHandler>(*this);
-        props->params_.user_data = props->peer_events_.get();
-        props->peer_ = MiniRtcCreatePeerWithVideoCodec(
-            &props->params_, dll_log_path_.c_str(), preferred_video_codec_);
-
-        props->connection_status_.store(MiniRtcConnectionStatus::MiniRtcConnectionConnecting);
-        if (!background) show_connection_status_window_ = true;
-
-        if (!props->peer_) {
-          LOG_INFO("Create peer instance failed");
-          return -1;
-        }
-
-        const auto& displays = devices_.display_info_list();
-        for (size_t index = 0; index < displays.size(); ++index) {
-          const std::string stream_id = MakeDisplayStreamId(index);
-          MiniRtcAddVideoStream(props->peer_, stream_id.c_str());
-        }
-        MiniRtcAddAudioStream(props->peer_, props->audio_label_.c_str());
-        MiniRtcAddDataStream(props->peer_, props->data_label_.c_str(), false);
-        MiniRtcAddDataStream(props->peer_, props->mouse_label_.c_str(), true);
-        MiniRtcAddDataStream(props->peer_, props->keyboard_label_.c_str(), true);
-        MiniRtcAddDataStream(props->peer_, props->control_data_label_.c_str(), true);
-        MiniRtcAddDataStream(props->peer_, props->file_label_.c_str(), true);
-        MiniRtcAddDataStream(props->peer_, props->file_feedback_label_.c_str(), true);
-        MiniRtcAddDataStream(props->peer_, props->clipboard_label_.c_str(), true);
-        MiniRtcAddDataStream(props->peer_, kClipboardFilesStream, true);
-
-        props->connection_status_.store(MiniRtcConnectionStatus::MiniRtcConnectionConnecting);
-
-        peer_to_init = props->peer_;
-        local_id = props->local_id_;
-      }
+      std::unique_lock lock(remote_sessions_mutex_);
+      inserted = remote_sessions_.try_emplace(remote_id, props).second;
     }
-
-    if (peer_to_init) {
-      LOG_INFO("Create peer instance successful");
-      LOG_DEBUG("Local peer id: [{}]", local_id);
-      MiniRtcInit(peer_to_init);
-      LOG_INFO("Peer initialization finished");
+    if (inserted && !InitializeViewerPeer(props)) {
+      LOG_INFO("Initialize viewer peer failed");
+      CloseRemoteSession(props);
+      return -1;
     }
   }
 

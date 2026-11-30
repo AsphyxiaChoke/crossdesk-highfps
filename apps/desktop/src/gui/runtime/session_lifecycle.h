@@ -41,6 +41,7 @@ class SessionCallbackGate {
   // Called by the session owner, never from within this session's callbacks.
   bool StopAcceptingIfIdle();
   void StopAccepting();
+  bool IsDrained() const;
   void Close();
 
  private:

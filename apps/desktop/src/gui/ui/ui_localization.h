@@ -155,6 +155,13 @@ inline int ApplyMainWindowStrings(
   strings.set_force_relay(Text(localization::force_relay[language]));
   strings.set_self_hosted(
       Text(localization::self_hosted_server_config[language]));
+  const bool chinese_server_mode = language == 0 || language == 3;
+  strings.set_server_mode_official(Text(chinese_server_mode ? "官方服" : "Official"));
+  strings.set_server_mode_private(Text(chinese_server_mode ? "私有服" : "Private"));
+  std::string server_mode_tooltip = "Switch between official and private servers";
+  if (language == 0) server_mode_tooltip = "点击切换官方服与私有服";
+  if (language == 3) server_mode_tooltip = "點擊切換官方服與私有服";
+  strings.set_server_mode_tooltip(Text(server_mode_tooltip));
   strings.set_autostart(Text(localization::enable_autostart[language]));
   strings.set_daemon(Text(localization::enable_daemon[language]));
   strings.set_save_remote_previews(Text(localization::save_remote_previews[language]));
@@ -339,8 +346,15 @@ inline int ApplyStreamWindowStrings(
                        const char* en) {
     return Text(language == 0 ? zh_cn : language == 3 ? zh_hant : en);
   };
+  strings.set_game_mouse(tr3("游戏鼠标", "遊戲滑鼠", "Game Mouse"));
+  strings.set_game_mouse_auto(tr3("自动", "自動", "Auto"));
+  strings.set_game_mouse_lock(tr3("强制锁定", "強制鎖定", "Lock"));
+  strings.set_game_mouse_off(tr3("关闭", "關閉", "Off"));
+  strings.set_game_mouse_shortcut(tr3("Ctrl+Alt+M 释放或恢复锁定", "Ctrl+Alt+M 釋放或恢復鎖定", "Ctrl+Alt+M to release or resume"));
   strings.set_uu_control_center(tr3("控制中心", "控制中心", "Control Center"));
   strings.set_uu_display_section(tr3("屏幕切换", "螢幕切換", "Displays"));
+  strings.set_uu_match_window(tr3("匹配窗口", "匹配視窗", "Fit Window"));
+  strings.set_uu_reconnecting(tr3("网络波动，正在自动重连...", "網路波動，正在自動重新連線...", "Reconnecting..."));
   strings.set_uu_mouse_on(tr3("键鼠控制", "鍵鼠控制", "Mouse On"));
   strings.set_uu_mouse_off(tr3("释放鼠标", "釋放滑鼠", "Mouse Off"));
   strings.set_uu_audio_on(tr3("远端声音", "遠端聲音", "Audio On"));

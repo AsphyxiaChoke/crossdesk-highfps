@@ -95,6 +95,7 @@ struct SecureMouseRequest {
   int y = 0;
   int wheel = 0;
   int flag = 0;
+  bool relative = false;
   std::string interactive_stage;
   std::string interactive_desktop;
 };
@@ -1102,21 +1103,21 @@ bool ParseSecureInputKeyboardCommand(const std::string& command,
   return false;
 }
 
-bool ParseSecureInputMouseCommand(const std::string& command,
+bool ParseSecureInputMouseCommand(const std::string& message,
                                   SecureMouseRequest* request_out) {
   if (request_out == nullptr) {
     return false;
   }
 
-  if (command.rfind(crossdesk::kCrossDeskSecureInputMouseCommandPrefix, 0) !=
-      0) {
-    return false;
-  }
+  const std::string command(crossdesk::MouseInputPayload(message,
+      crossdesk::kCrossDeskSecureInputMouseCommandPrefix,
+      crossdesk::kCrossDeskSecureInputRelativeMouseCommandPrefix,
+      request_out->relative));
+  if (command.empty()) return false;
   request_out->interactive_stage.clear();
   request_out->interactive_desktop.clear();
 
-  const size_t x_begin =
-      std::strlen(crossdesk::kCrossDeskSecureInputMouseCommandPrefix);
+  const size_t x_begin = 0;
   size_t separator = command.find(':', x_begin);
   if (separator == std::string::npos) {
     return false;
@@ -1311,13 +1312,23 @@ InputInjectionResult InjectMouseInput(const SecureMouseRequest& request) {
   }
 
   std::vector<INPUT> inputs;
-  inputs.push_back(BuildAbsoluteMouseMoveInput(request.x, request.y));
+  if (!request.relative) {
+    inputs.push_back(BuildAbsoluteMouseMoveInput(request.x, request.y));
+  }
 
   INPUT action_input = {0};
   action_input.type = INPUT_MOUSE;
   action_input.mi.dwExtraInfo = crossdesk::kInjectedMouseInputMarker;
   switch (request.flag) {
     case 0:
+      if (request.relative) {
+        constexpr int limit = crossdesk::kMaxInjectedRelativeMouseDelta;
+        action_input.mi.dx = std::clamp(request.x, -limit, limit);
+        action_input.mi.dy = std::clamp(request.y, -limit, limit);
+        if (action_input.mi.dx == 0 && action_input.mi.dy == 0)
+          return BuildInputSuccess(std::move(desktop_switch));
+        action_input.mi.dwFlags = MOUSEEVENTF_MOVE;
+      }
       break;
     case 1:
       action_input.mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
@@ -1339,11 +1350,11 @@ InputInjectionResult InjectMouseInput(const SecureMouseRequest& request) {
       break;
     case 7:
       action_input.mi.dwFlags = MOUSEEVENTF_WHEEL;
-      action_input.mi.mouseData = request.wheel * 120;
+      action_input.mi.mouseData = static_cast<DWORD>(request.wheel) * WHEEL_DELTA;
       break;
     case 8:
       action_input.mi.dwFlags = MOUSEEVENTF_HWHEEL;
-      action_input.mi.mouseData = request.wheel * 120;
+      action_input.mi.mouseData = static_cast<DWORD>(request.wheel) * WHEEL_DELTA;
       break;
     default:
       action_input.mi.dwFlags = 0;
@@ -1353,6 +1364,9 @@ InputInjectionResult InjectMouseInput(const SecureMouseRequest& request) {
   if (action_input.mi.dwFlags != 0) {
     inputs.push_back(action_input);
   }
+  if (inputs.empty())
+    return BuildInputFailure("invalid_mouse_flag", ERROR_INVALID_PARAMETER,
+                             desktop_switch);
 
   UINT sent =
       SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));

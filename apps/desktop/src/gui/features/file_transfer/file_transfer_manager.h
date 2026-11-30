@@ -63,12 +63,11 @@ class FileTransferManager {
     std::shared_ptr<PeerEventHandler> handler;
     std::filesystem::path default_directory;
   };
-  void ProcessQueue(std::shared_ptr<RemoteSession> props);
+  void ProcessQueue(const std::shared_ptr<RemoteSession>& props);
+  void SendQueuedFile(const std::shared_ptr<RemoteSession>& props,
+                      const FileTransferState::QueuedFile& file);
   std::shared_ptr<FileReceiver> ReceiverFor(PeerEventHandler* handler, const std::string& remote);
   bool SendBrowser(const std::string& remote, const FileBrowser::Json& message);
-  void UpdateProgress(FileTransferState& state,
-                      const file_transfer::SendState& progress,
-                      std::chrono::steady_clock::time_point now);
   void UpdateReceiveProgress(const file_transfer::ReceiveState& progress,
                              std::unordered_map<uint32_t, size_t>& notifications,
                              const std::string& remote_id);

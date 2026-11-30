@@ -46,13 +46,11 @@ namespace crossdesk::gui_detail {
 
 struct FileTransferState {
   std::atomic<bool> file_sending_ = false;
+  std::atomic<size_t> active_send_count_{0};
   std::atomic<uint64_t> file_sent_bytes_ = 0;
   std::atomic<uint64_t> file_total_bytes_ = 0;
   std::atomic<uint32_t> file_send_rate_bps_ = 0;
-  std::mutex file_transfer_mutex_;
-  std::chrono::steady_clock::time_point file_send_start_time_;
-  std::chrono::steady_clock::time_point file_send_last_update_time_;
-  uint64_t file_send_last_bytes_ = 0;
+  std::mutex file_send_wire_mutex_;
   std::atomic<bool> file_transfer_window_visible_ = false;
   std::atomic<uint32_t> current_file_id_{0};
 
@@ -61,6 +59,7 @@ struct FileTransferState {
     std::string file_label;
     std::string remote_id;
     uint32_t file_id = 0;
+    size_t list_index = 0;
   };
   std::queue<QueuedFile> file_send_queue_;
   std::mutex file_queue_mutex_;
@@ -80,12 +79,41 @@ struct FileTransferState {
     uint32_t wire_file_id = 0;
   };
   std::vector<FileTransferInfo> file_transfer_list_;
+  // 任务记录只追加；索引在列表锁下使用，避免每次泵送扫描历史和排队记录。
+  std::vector<size_t> active_send_rows_;
   std::mutex file_transfer_list_mutex_;
 };
 
 // Runtime state for one connected or connecting remote endpoint. It groups the
 // connection, media, input, window and transfer data that share one lifetime.
 struct RemoteSession {
+  // 由界面线程推进；一个重连周期最多 15 秒、启动四次。
+  struct AutoReconnect {
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point deadline{};
+    Clock::time_point next_attempt{};
+    int attempts = 0;
+
+    bool Active() const { return deadline != Clock::time_point{}; }
+    void Start(Clock::time_point now) {
+      deadline = now + std::chrono::seconds(15);
+      next_attempt = now + std::chrono::seconds(1);
+      attempts = 0;
+    }
+    bool Due(Clock::time_point now) const {
+      return Active() && now < deadline && now >= next_attempt && attempts < 4;
+    }
+    void Attempt(Clock::time_point now) {
+      ++attempts;
+      next_attempt = now + std::chrono::seconds(attempts == 1 ? 3 : 4);
+    }
+  } auto_reconnect_;
+
+  bool CanAutoReconnect() const {
+    return was_connected_ && stream_window_open_ && !wall_managed_ &&
+           !file_only_ && !closing_ && !remote_close_pending_;
+  }
+
   std::shared_ptr<Thumbnail> history_store_;
   uint64_t history_generation_ = 0;
   // Wall membership, stream-window visibility and input ownership are separate.
@@ -192,6 +220,7 @@ struct RemoteSession {
   // protected by remote_version_mutex_.
   std::mutex remote_version_mutex_;
   bool remote_host_info_received_ = false;
+  std::atomic<bool> remote_relative_mouse_supported_{false};
   std::string remote_app_version_;
   HostPlatform remote_platform_ = HostPlatform::Unknown;
   // Retain history metadata after disconnect resets the live capabilities.

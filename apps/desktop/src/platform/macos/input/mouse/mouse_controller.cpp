@@ -120,6 +120,7 @@ int PlatformMouseController::SendMouseCommand(RemoteAction remote_action,
   if (remote_action.type != ControlType::mouse) {
     return 0;
   }
+  if (remote_action.m.relative) return -1;
 
   if (display_index < 0 ||
       display_index >= static_cast<int>(display_info_list_.size())) {

@@ -166,6 +166,35 @@ std::optional<std::vector<std::string>> Clipboard::GetFiles() {
   return std::vector<std::string>{};
 }
 
+std::optional<std::vector<uint8_t>> Clipboard::GetImagePng() {
+  if (SDL_HasClipboardData("x-special/gnome-copied-files") ||
+      SDL_HasClipboardData("text/uri-list") ||
+      !SDL_HasClipboardData("image/png")) return std::nullopt;
+  size_t size = 0;
+  const auto* data = static_cast<const uint8_t*>(SDL_GetClipboardData("image/png", &size));
+  std::optional<std::vector<uint8_t>> bytes;
+  if (IsClipboardPng(data, size)) bytes.emplace(data, data + size);
+  SDL_free(const_cast<uint8_t*>(data));
+  return bytes;
+}
+
+bool Clipboard::SetImagePng(const uint8_t* data, size_t size) {
+  if (!IsClipboardPng(data, size)) return false;
+  static std::unique_ptr<std::vector<uint8_t>> offered;
+  auto payload = std::make_unique<std::vector<uint8_t>>(data, data + size);
+  const char* types[] = {"image/png"};
+  const bool ok = SDL_SetClipboardData(
+      [](void* user, const char* type, size_t* length) -> const void* {
+        if (!type) return nullptr;
+        const auto& bytes = *static_cast<std::vector<uint8_t>*>(user);
+        *length = bytes.size();
+        return bytes.data();
+      }, nullptr, payload.get(), types, 1);
+  if (ok) offered = std::move(payload);
+  else (void)SDL_ClearClipboardData();
+  return ok;
+}
+
 uint64_t Clipboard::ChangeCount() { return 0; }
 
 bool Clipboard::SetFiles(const std::vector<std::string>& paths) {

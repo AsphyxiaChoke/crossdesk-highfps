@@ -53,6 +53,9 @@ export global UiStrings {
     in-out property <string> local-desktop: "Local Desktop";
     in-out property <string> remote-desktop: "Remote Desktop";
     in-out property <string> recent-connections: "Recent Connections";
+    in-out property <string> server-mode-official: "Official";
+    in-out property <string> server-mode-private: "Private";
+    in-out property <string> server-mode-tooltip: "Switch between official and private servers";
     in-out property <string> local-id: "Local ID";
     in-out property <string> device-name: "Device Name";
     in-out property <string> remote-id: "Remote ID";
@@ -448,6 +451,7 @@ export component MainWindow inherits Window {
     in property <int> gallery-recent-available: 0;
     in property <string> gallery-import-group;
     callback open-gallery();
+    callback toggle-server-mode();
     callback toggle-gallery-fullscreen();
     callback gallery-action(string, string);
     callback gallery-swap(string, string) -> bool;
@@ -1381,6 +1385,22 @@ export component MainWindow inherits Window {
             text: GalleryStrings.texts[54];
             z: 8;
             clicked => { root.open-gallery(); }
+        }
+        server-mode-button := WorkbenchButton {
+            visible: !root.gallery-mode && !root.lan-mode;
+            enabled: !root.settings-open;
+            x: open-gallery-button.x + open-gallery-button.width + 8px;
+            y: open-gallery-button.y;
+            width: 80px; height: 28px;
+            border-radius: self.height / 2;
+            normal-background: white;
+            primary: root.self-hosted-enabled;
+            text: root.self-hosted-enabled ? UiStrings.server-mode-private : UiStrings.server-mode-official;
+            tooltip: UiStrings.server-mode-tooltip;
+            accessible-role: AccessibleRole.switch;
+            accessible-checked: root.self-hosted-enabled;
+            z: 8;
+            clicked => { root.toggle-server-mode(); }
         }
         controlled-button := WorkbenchButton {
             visible: !root.gallery-mode && root.controllers.length > 0;

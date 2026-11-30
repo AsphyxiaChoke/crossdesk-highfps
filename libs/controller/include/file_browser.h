@@ -22,10 +22,16 @@
 #include <thread>
 #include <vector>
 
+#ifdef CreateDirectory
+// Windows 同名宏会改写文件浏览器的接口名。
+#undef CreateDirectory
+#endif
+
 namespace crossdesk {
 
 inline constexpr size_t kMaxTransferTopLevelPaths = 4096;
 inline constexpr size_t kMaxTransferFiles = 100000;
+inline constexpr size_t kMaxRemoveEntries = 256;
 
 // Filesystem work is serialized off the UI and RTC threads. The adapter owns
 // connection authorization and the existing reliable file transfer engine.
@@ -45,6 +51,11 @@ class FileBrowser {
             const std::string& destination, bool download);
   bool HasCopyPreparation(const std::string& peer);
   void CancelTransfer(const std::string& peer, uint32_t id);
+  uint32_t CreateDirectory(const std::string& peer, const std::string& parent_dir,
+                           const std::string& name, bool local);
+  uint32_t RenameEntry(const std::string& peer, const std::string& path,
+                       const std::string& new_name, bool local);
+  uint32_t RemoveEntries(const std::string& peer, const std::vector<std::string>& paths, bool local);
   void Handle(const std::string& peer, Json message);
   void Disconnect(const std::string& peer);
   uint64_t Generation(const std::string& peer);
@@ -90,8 +101,15 @@ class FileBrowser {
     bool notify_peer = false;
     std::string transfer_id;
   };
-  void Post(const std::string& peer, std::function<void()> work,
+  struct RemoveJob {
+    uint32_t id;
+    std::vector<Json> batches;
+    size_t next = 0;
+  };
+  bool Post(const std::string& peer, std::function<void()> work,
             std::weak_ptr<void> copy = {});
+  uint32_t ManageEntries(const std::string& peer, Json message, bool local);
+  void RemoveNext(const std::string& peer, const std::shared_ptr<RemoveJob>& job);
   void Run();
   void Request(const std::string& peer, Json message,
                std::function<void(const Json&)> complete);

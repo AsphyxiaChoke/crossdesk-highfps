@@ -112,6 +112,10 @@ class GuiRuntime : protected gui_detail::GuiState {
   void ReloadRecentConnections();
   void HandleConnectionStatusChange();
   void HandlePendingRejoins();
+  bool InitializeViewerPeer(const std::shared_ptr<RemoteSession>& props);
+  void AdvanceAutoReconnect(const std::shared_ptr<RemoteSession>& props,
+                            std::chrono::steady_clock::time_point now);
+  void RetryLanViewer(const std::shared_ptr<RemoteSession>& props);
   void CancelPendingConnection(const std::string& remote_id);
   void HandlePendingPresenceProbe();
   void HandlePresenceProbeTimeout();

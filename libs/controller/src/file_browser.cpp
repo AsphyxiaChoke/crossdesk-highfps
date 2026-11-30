@@ -6,6 +6,8 @@
 #include <charconv>
 #include <cstdlib>
 #include <ctime>
+#include <cwctype>
+#include <iterator>
 #include <set>
 #include <stdexcept>
 #include <string_view>
@@ -17,7 +19,8 @@ namespace fs = std::filesystem;
 constexpr size_t kPageEntries = 512;
 constexpr size_t kPageBytes = 45000;
 constexpr size_t kCopyBatchPaths = 256;
-constexpr size_t kCopyBatchBytes = 40000;
+constexpr size_t kRemoveBatchPaths = 64;
+constexpr size_t kBrowserBatchBytes = 40000;
 constexpr auto kDownloadPreparationIdle = std::chrono::seconds(30);
 fs::path PathFromUtf8(std::string_view value) {
   return fs::path(std::u8string(value.begin(), value.end()));
@@ -27,12 +30,21 @@ std::string Utf8(const fs::path& path) {
   return {value.begin(), value.end()};
 }
 fs::path Home() {
+#if defined(_WIN32) && defined(_MSC_VER)
+  wchar_t* value = nullptr;
+  size_t length = 0;
+  const auto error = _wdupenv_s(&value, &length, L"USERPROFILE");
+  const std::unique_ptr<wchar_t, decltype(&std::free)> home(value, &std::free);
+  if (!error && length > 1) return fs::path(home.get());
+#else
 #ifdef _WIN32
   const auto* home = std::getenv("USERPROFILE");
 #else
   const auto* home = std::getenv("HOME");
 #endif
-  return home ? PathFromUtf8(home) : fs::current_path();
+  if (home && *home) return PathFromUtf8(home);
+#endif
+  return fs::current_path();
 }
 Json Failure(const std::string& reason) { return {{"ok", false}, {"error", reason}}; }
 template <typename FileTime>
@@ -89,6 +101,128 @@ fs::path ExistingDirectory(const std::string& path) {
   if (ec || !fs::is_directory(result, ec)) throw std::runtime_error("directory_unavailable");
   return result;
 }
+bool ValidEntryName(std::string_view name) {
+  if (name.empty() || name.size() > 240 || name == "." || name == ".." ||
+      name.back() == ' ' || name.back() == '.') return false;
+  if (name.find_first_of("/\\:*?\"<>|") != std::string_view::npos) return false;
+  return std::none_of(name.begin(), name.end(), [](unsigned char ch) { return ch < 32; });
+}
+fs::path EntryPath(const std::string& value) {
+  auto path = PathFromUtf8(value);
+  if (!path.is_absolute()) throw std::runtime_error("invalid_path");
+  // 去掉尾部分隔符，确保 symlink_status 检查链接本身。
+  while (!path.has_filename() && path.has_relative_path()) path = path.parent_path();
+  return path;
+}
+bool EntryLink(fs::file_status status) {
+#if defined(_WIN32) && defined(_MSVC_STL_VERSION)
+  if (status.type() == fs::file_type::junction) return true;
+#endif
+  return fs::is_symlink(status);
+}
+bool DiskRoot(const fs::path& path) {
+  if (path == path.root_path()) return true;
+#ifdef _WIN32
+  const auto root = path.root_name().native();
+  if (root.starts_with(L"\\\\") || root.starts_with(L"//")) {
+    const auto relative = path.relative_path();
+    auto first = relative.begin();
+    size_t root_parts = 1;
+    if (first != relative.end() && (root == L"\\\\?" || root == L"//?")) {
+      auto prefix = first->native();
+      for (auto& ch : prefix) ch = static_cast<wchar_t>(std::towlower(ch));
+      if (prefix == L"unc") root_parts = 3;
+    }
+    // Windows 的 UNC root_name 只有服务器名；共享名也是磁盘根的一部分。
+    size_t parts = 0;
+    for (const auto& part : relative) if (!part.empty()) ++parts;
+    return parts <= root_parts;
+  }
+#endif
+  return false;
+}
+Json RemovePaths(const Json& paths, size_t limit, const std::function<bool()>& current) {
+  if (!paths.is_array() || paths.empty() || paths.size() > limit) return Failure("invalid_request");
+  struct Item { fs::path path; bool recursive; };
+  std::vector<Item> items;
+  items.reserve(paths.size());
+  std::error_code ec;
+  const auto home = fs::canonical(Home(), ec);
+  // 先检查整批；拒绝主目录的上级，避免递归删除绕过保护。
+  for (const auto& value : paths) {
+    if (!current()) return Failure("disconnected");
+    auto path = EntryPath(Text(Json{{"path", value}}, "path"));
+    if (DiskRoot(path) || path.filename() == "." || path.filename() == "..")
+      return Failure("protected_path");
+    const auto status = fs::symlink_status(path, ec);
+    if (ec || !fs::exists(status)) return Failure("remove_failed");
+    const bool link = EntryLink(status);
+    const bool recursive = !link && fs::is_directory(status);
+    if (recursive) {
+      path = fs::canonical(path, ec);
+      if (ec) return Failure("remove_failed");
+      if (DiskRoot(path)) return Failure("protected_path");
+      for (auto protected_dir = home; !protected_dir.empty() && !DiskRoot(protected_dir);
+           protected_dir = protected_dir.parent_path()) {
+        if (fs::equivalent(path, protected_dir, ec)) return Failure("protected_path");
+        if (ec) return Failure("remove_failed");
+      }
+    } else if (!link && !fs::is_regular_file(status)) {
+      return Failure("remove_failed");
+    }
+    items.push_back({std::move(path), recursive});
+  }
+  for (const auto& item : items) {
+    if (!current()) return Failure("disconnected");
+    if (item.recursive) (void)fs::remove_all(item.path, ec);
+    else if (!fs::remove(item.path, ec)) return Failure("remove_failed");
+    if (ec) return Failure("remove_failed");
+  }
+  return {{"ok", true}};
+}
+Json ApplyEntryOperation(const Json& message, size_t remove_limit,
+                         const std::function<bool()>& current) {
+  try {
+    const auto op = message.value("op", "");
+    if (op == "remove") return RemovePaths(message.at("paths"), remove_limit, current);
+    const auto& name = message.at("name");
+    if (!name.is_string() || !ValidEntryName(name.get_ref<const std::string&>()))
+      return Failure("invalid_name");
+    const auto new_name = PathFromUtf8(name.get_ref<const std::string&>());
+    std::error_code ec;
+    fs::path source, target;
+    const bool mkdir = op == "mkdir";
+    const char* failure = mkdir ? "create_directory_failed" : "rename_failed";
+    if (mkdir) target = ExistingDirectory(Text(message, "parent")) / new_name;
+    else {
+      source = EntryPath(Text(message, "path"));
+      if (DiskRoot(source) || !source.has_filename()) return Failure("protected_path");
+      if (source.filename() == "." || source.filename() == "..") return Failure("invalid_path");
+      const auto status = fs::symlink_status(source, ec);
+      if (ec || !fs::exists(status)) return Failure(failure);
+      if (EntryLink(status)) return Failure("symbolic_link");
+      target = source.parent_path() / new_name;
+      if (target == source) return {{"ok", true}, {"path", Utf8(target)}};
+    }
+    if (fs::exists(fs::symlink_status(target, ec))) return Failure("already_exists");
+    if (ec && ec != std::errc::no_such_file_or_directory) return Failure(failure);
+    if (!current()) return Failure("disconnected");
+    if (mkdir) {
+      if (!fs::create_directory(target, ec)) {
+        if (!ec || ec == std::errc::file_exists) return Failure("already_exists");
+        return Failure(failure);
+      }
+    } else {
+      fs::rename(source, target, ec);
+      if (ec) return Failure(failure);
+    }
+    return {{"ok", true}, {"path", Utf8(target)}};
+  } catch (const std::runtime_error& error) {
+    return Failure(error.what());
+  } catch (const std::exception&) {
+    return Failure("invalid_request");
+  }
+}
 fs::path Destination(const fs::path& root, const std::string& relative) {
   auto path = PathFromUtf8(relative);
   if (path.is_absolute() || path.has_root_name()) throw std::runtime_error("invalid_path");
@@ -121,10 +255,10 @@ void FileBrowser::Stop() {
   wake_.notify_all();
   if (worker_.joinable()) worker_.join();
 }
-void FileBrowser::Post(const std::string& peer, std::function<void()> work,
+bool FileBrowser::Post(const std::string& peer, std::function<void()> work,
                        std::weak_ptr<void> copy) {
   std::lock_guard lock(mutex_);
-  if (stopping_ || jobs_.size() >= 512) return;
+  if (stopping_ || jobs_.size() >= 512) return false;
   if (!copy.expired()) {
     auto& preparations = copy_preparations_[peer].local;
     std::erase_if(preparations, [](const auto& pending) { return pending.expired(); });
@@ -139,6 +273,7 @@ void FileBrowser::Post(const std::string& peer, std::function<void()> work,
     work();
   });
   wake_.notify_one();
+  return true;
 }
 void FileBrowser::Run() {
   for (;;) {
@@ -350,12 +485,12 @@ void FileBrowser::Copy(const std::string& peer, const std::vector<std::string>& 
     size_t bytes = overhead;
     for (const auto& path : paths) {
       const auto path_bytes = Json(path).dump(-1, ' ', false, Json::error_handler_t::replace).size();
-      if (overhead + path_bytes > kCopyBatchBytes) {
+      if (overhead + path_bytes > kBrowserBatchBytes) {
         Publish(peer, 0, Failure("invalid_request"));
         return;
       }
       if (batch.size() == kCopyBatchPaths ||
-          (!batch.empty() && bytes + 1 + path_bytes > kCopyBatchBytes)) {
+          (!batch.empty() && bytes + 1 + path_bytes > kBrowserBatchBytes)) {
         job->batches.push_back(std::move(batch));
         batch = Json::array();
         bytes = overhead;
@@ -411,6 +546,77 @@ void FileBrowser::FinishDownloadPreparation(const std::string& peer) {
   if (it != copy_preparations_.end() && it->second.downloads_awaiting_notice)
     --it->second.downloads_awaiting_notice;
 }
+uint32_t FileBrowser::CreateDirectory(const std::string& peer, const std::string& parent_dir,
+                                      const std::string& name, bool local) {
+  return ManageEntries(peer, {{"op", "mkdir"}, {"parent", parent_dir}, {"name", name}}, local);
+}
+uint32_t FileBrowser::RenameEntry(const std::string& peer, const std::string& path,
+                                  const std::string& new_name, bool local) {
+  return ManageEntries(peer, {{"op", "rename"}, {"path", path}, {"name", new_name}}, local);
+}
+uint32_t FileBrowser::RemoveEntries(const std::string& peer, const std::vector<std::string>& paths,
+                                    bool local) {
+  return ManageEntries(peer, {{"op", "remove"}, {"paths", paths}}, local);
+}
+uint32_t FileBrowser::ManageEntries(const std::string& peer, Json message, bool local) {
+  const auto id = next_id_++;
+  if (!Post(peer, [this, peer, id, local, message = std::move(message)] {
+        const auto generation = active_generation_;
+        const auto current = [this, &peer, generation] { return Current(peer, generation); };
+        if (local) {
+          auto result = ApplyEntryOperation(message, kMaxRemoveEntries, current);
+          if (current()) Publish(peer, id, std::move(result));
+          return;
+        }
+        if (message.at("op") != "remove") {
+          Request(peer, message, [this, peer, id](const Json& result) { Publish(peer, id, result); });
+          return;
+        }
+        const auto& paths = message.at("paths");
+        if (paths.empty() || paths.size() > kMaxRemoveEntries) {
+          Publish(peer, id, Failure("invalid_request"));
+          return;
+        }
+        auto job = std::make_shared<RemoveJob>();
+        job->id = id;
+        // 按最终控制帧的转义长度和最长请求编号计算预算。
+        const auto overhead = Json{{"op", "remove"}, {"paths", Json::array()},
+            {"type", "file_browser"}, {"version", 1}, {"id", UINT32_MAX}}
+            .dump(-1, ' ', false, Json::error_handler_t::replace).size();
+        auto batch = Json::array();
+        size_t bytes = overhead;
+        for (const auto& path : paths) {
+          const auto path_bytes = path.dump(-1, ' ', false, Json::error_handler_t::replace).size();
+          if (overhead + path_bytes > kBrowserBatchBytes) {
+            Publish(peer, id, Failure("invalid_request"));
+            return;
+          }
+          if (batch.size() == kRemoveBatchPaths ||
+              (!batch.empty() && bytes + 1 + path_bytes > kBrowserBatchBytes)) {
+            job->batches.push_back(std::move(batch));
+            batch = Json::array();
+            bytes = overhead;
+          }
+          if (!batch.empty()) ++bytes;
+          batch.push_back(path);
+          bytes += path_bytes;
+        }
+        job->batches.push_back(std::move(batch));
+        RemoveNext(peer, job);
+      })) Publish(peer, id, Failure("busy"));
+  return id;
+}
+void FileBrowser::RemoveNext(const std::string& peer, const std::shared_ptr<RemoveJob>& job) {
+  Request(peer, {{"op", "remove"}, {"paths", std::move(job->batches[job->next++])}},
+      [this, peer, job](const Json& result) {
+        if (!Current(peer, active_generation_)) return;
+        if (!result.value("ok", false) || job->next == job->batches.size()) {
+          Publish(peer, job->id, result);
+          return;
+        }
+        RemoveNext(peer, job);
+      });
+}
 void FileBrowser::CancelTransfer(const std::string& peer, uint32_t id) {
   Post(peer, [this, peer, id] {
     Request(peer, {{"op", "cancel"}, {"file_id", id}}, [this, peer](const Json& result) {
@@ -461,7 +667,18 @@ FileBrowser::Json FileBrowser::Directory(const std::string& value, const std::fu
 #endif
       return {{"ok", true}, {"path", value}, {"parent", ""}, {"entries", entries}, {"truncated", false}};
     }
-    auto path = ExistingDirectory(value.empty() ? Utf8(Home()) : value);
+    const char* shortcut = nullptr;
+    if (value == "@desktop") shortcut = "Desktop";
+    else if (value == "@downloads") shortcut = "Downloads";
+    else if (value == "@documents") shortcut = "Documents";
+    auto requested = value;
+    if (value.empty() || shortcut) {
+      auto home = Home();
+      std::error_code shortcut_error;
+      if (shortcut && fs::is_directory(home / shortcut, shortcut_error)) home /= shortcut;
+      requested = Utf8(home);
+    }
+    const auto path = ExistingDirectory(requested);
     std::error_code ec;
     fs::directory_iterator it(path, ec), end;
     if (ec) return Failure("directory_unavailable");
@@ -476,7 +693,7 @@ FileBrowser::Json FileBrowser::Directory(const std::string& value, const std::fu
       std::error_code error;
       const auto status = it->symlink_status(error);
       if (error) continue;
-      const bool link = fs::is_symlink(status);
+      const bool link = EntryLink(status);
       const bool directory = it->is_directory(error);
       if (!directory && !link && !fs::is_regular_file(status)) continue;
       uint64_t size = 0;
@@ -550,7 +767,11 @@ void FileBrowser::Serve(const std::string& peer, const Json& message) {
   try {
     const auto op = Text(message, "op");
     if (op == "list") result = DirectoryPage(peer, message);
-    else if (op == "list_cancel") {
+    else if (op == "mkdir" || op == "rename" || op == "remove") {
+      const auto generation = active_generation_;
+      result = ApplyEntryOperation(message, kRemoveBatchPaths,
+          [this, &peer, generation] { return Current(peer, generation); });
+    } else if (op == "list_cancel") {
       const auto [token, _] = ParseCursor(Text(message, "cursor"));
       directory_snapshots_.erase({peer, token});
       result = {{"ok", true}};

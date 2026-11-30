@@ -221,21 +221,14 @@ int ConfigCenter::Load() {
       ini_->GetBoolValue(section_, "enable_self_hosted", enable_self_hosted_);
 
   const char* signal_server_host_value =
-      ini_->GetValue(section_, "signal_server_host", nullptr);
-  if (signal_server_host_value != nullptr &&
-      strlen(signal_server_host_value) > 0) {
+      ini_->GetValue(section_, "signal_server_host", "");
+  if (*signal_server_host_value) {
     signal_server_host_ = signal_server_host_value;
+    const long port = ini_->GetLongValue(section_, "signal_server_port", 0);
+    signal_server_port_ = port >= 1 && port <= 65535 ? static_cast<int>(port) : 0;
   } else {
-    signal_server_host_ = "";
-  }
-  const char* signal_server_port_value =
-      ini_->GetValue(section_, "signal_server_port", nullptr);
-  if (signal_server_port_value != nullptr &&
-      strlen(signal_server_port_value) > 0) {
-    signal_server_port_ =
-        static_cast<int>(ini_->GetLongValue(section_, "signal_server_port", 0));
-  } else {
-    signal_server_port_ = 0;
+    signal_server_host_ = kDefaultSelfHostedServerHost;
+    signal_server_port_ = kDefaultSelfHostedServerPort;
   }
   enable_autostart_ =
       ini_->GetBoolValue(section_, "enable_autostart", enable_autostart_);
@@ -435,8 +428,11 @@ int ConfigCenter::ApplySharedHostConfig(const std::string& contents) {
   if (host.LoadData(contents.c_str(), contents.size()) < 0 ||
       host.GetLongValue(section_, "shared_identity_config_version", 0) != 1) return -1;
   const bool self_hosted = host.GetBoolValue(section_, "enable_self_hosted", false);
-  const std::string server = host.GetValue(section_, "signal_server_host", "");
-  const long port = host.GetLongValue(section_, "signal_server_port", 0);
+  const char* server_value = host.GetValue(section_, "signal_server_host", "");
+  const bool prefill_endpoint = !self_hosted && !*server_value;
+  const std::string server = prefill_endpoint ? kDefaultSelfHostedServerHost : server_value;
+  const long port = prefill_endpoint ? kDefaultSelfHostedServerPort
+                                     : host.GetLongValue(section_, "signal_server_port", 0);
   const long turn = host.GetLongValue(section_, "turn_mode", static_cast<long>(turn_mode_));
   const bool realtime_rc = host.GetBoolValue(section_, "desktop_realtime_rate_control",
       host.GetBoolValue(section_, "nvenc_single_pass", desktop_realtime_rate_control_.load()));

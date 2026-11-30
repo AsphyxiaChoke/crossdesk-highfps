@@ -21,6 +21,9 @@
 
 namespace crossdesk {
 
+inline constexpr char kDefaultSelfHostedServerHost[] = "100.111.33.73";
+inline constexpr int kDefaultSelfHostedServerPort = 9099;
+
 class ConfigCenter {
  public:
   enum class LANGUAGE {
@@ -145,9 +148,9 @@ class ConfigCenter {
   int relay_start_bitrate_bps_ = kDefaultRelayStartBitrateBps;
   static constexpr bool kDefaultDisableReceiverPaddingProbing = false;
   bool disable_receiver_padding_probing_ = kDefaultDisableReceiverPaddingProbing;
-  std::string signal_server_host_ = "";
+  std::string signal_server_host_ = kDefaultSelfHostedServerHost;
   std::string signal_server_host_default_ = "api.crossdesk.cn";
-  int signal_server_port_ = 0;
+  int signal_server_port_ = kDefaultSelfHostedServerPort;
   int server_port_default_ = 9099;
   bool enable_self_hosted_ = false;
   bool enable_autostart_ = false;

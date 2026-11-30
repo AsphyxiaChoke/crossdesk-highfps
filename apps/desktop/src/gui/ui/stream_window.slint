@@ -30,6 +30,11 @@ export global StreamStrings {
     in-out property <string> settings: "Settings";
     in-out property <string> mouse-sensitivity: "Pointer sensitivity";
     in-out property <string> wheel-sensitivity: "Scroll sensitivity";
+    in-out property <string> game-mouse: "Game Mouse";
+    in-out property <string> game-mouse-auto: "Auto";
+    in-out property <string> game-mouse-lock: "Lock";
+    in-out property <string> game-mouse-off: "Off";
+    in-out property <string> game-mouse-shortcut: "Ctrl+Alt+M to release or resume";
     in-out property <string> remote-resolution: "Resolution";
     in-out property <string> video-settings-unavailable: "The remote device does not support live video settings";
     in-out property <string> video-quality: "Video quality";
@@ -84,6 +89,8 @@ export global StreamStrings {
     // NetEase UU-style dark Control Center strings.
     in-out property <string> uu-control-center: "Control Center";
     in-out property <string> uu-display-section: "Displays";
+    in-out property <string> uu-match-window: "Fit Window";
+    in-out property <string> uu-reconnecting: "Reconnecting...";
     in-out property <string> uu-mouse-on: "Mouse On";
     in-out property <string> uu-mouse-off: "Mouse Off";
     in-out property <string> uu-audio-on: "Audio On";
@@ -443,6 +450,7 @@ export component StreamWindow inherits Window {
     in property <image> frame;
     in property <bool> has-frame: false;
     in property <string> status-text: "";
+    in property <bool> reconnecting: false;
     in property <string> receiving-text: "";
     in property <string> service-warning: "";
     private property <bool> service-warning-expired: false;
@@ -501,6 +509,7 @@ export component StreamWindow inherits Window {
     in property <bool> remote-resolution-enabled: false;
     in property <string> remote-resolution-feedback: "";
     callback change-remote-resolution(int);
+    callback match-window-resolution;
     in property <bool> fullscreen-enabled: false;
     in-out property <bool> fullscreen-transitioning: false;
     pure callback fullscreen-video-inset(length, length) -> length;
@@ -547,6 +556,10 @@ export component StreamWindow inherits Window {
     callback scroll-input(length, length, length, length);
     callback key-input(string, bool, bool, bool, bool, bool);
     callback keyboard-focus-changed(bool);
+    in property <bool> game-mouse-available: false;
+    in property <int> game-mouse-mode: 0;
+    in property <bool> game-mouse-locked: false;
+    callback select-game-mouse-mode(int);
 
     // UU Floating Capsule + One-Page Dark Control Center state.
     private property <bool> control-expanded: false;
@@ -606,6 +619,8 @@ export component StreamWindow inherits Window {
         104px + (root.sensitivity-error != "" ? 22px : 0px);
     private property <length> panel-content-height:
         root.quick-grid-offset-y + 106px + 8px + root.sensitivity-card-height + 8px + 32px + 12px;
+    private property <length> panel-scroll-height:
+        root.panel-content-height + (root.game-mouse-available ? 92px : 0px);
 
     private property <length> available-below:
         max(0px, video.height - control.y - control.height - 16px);
@@ -667,7 +682,11 @@ export component StreamWindow inherits Window {
 
     private property <bool> control-menu-open: root.control-expanded;
     out property <bool> local-input-active: root.modal-visible || root.control-menu-open;
+    out property <bool> game-mouse-local-blocked: root.local-input-active || root.control-drag-pending;
 
+    changed game-mouse-locked => {
+        if root.game-mouse-locked { root.clear-control-handoff(); }
+    }
     changed video-menu-open => {
         if self.video-menu-open != root.control-expanded {
             root.control-expanded = self.video-menu-open;
@@ -845,11 +864,13 @@ export component StreamWindow inherits Window {
             if root.remote-button-down(button) {
                 root.set-remote-button(button, false);
                 root.pointer-input(button, kind, x, y);
-                if !root.remote-pointer-active { root.hand-off-control-pointer(x, y, true); }
+                if !root.game-mouse-locked && !root.remote-pointer-active {
+                    root.hand-off-control-pointer(x, y, true);
+                }
             }
         } else if root.window-active && root.mouse-control-enabled && !root.modal-visible {
             let remote-target = root.remote-pointer-active
-                || (!root.control-menu-open && !root.is-local-control-area(x, y));
+                || (!root.control-menu-open && (root.game-mouse-locked || !root.is-local-control-area(x, y)));
             if kind == PointerEventKind.down && remote-target
                 && button != PointerEventButton.other && !root.awaiting-control-hover {
                 root.native-approach-distance = -1px;
@@ -857,10 +878,10 @@ export component StreamWindow inherits Window {
                 input-focus.focus();
                 root.set-remote-button(button, true);
                 root.pointer-input(button, kind, x, y);
-                if !already-grabbed && root.hand-off-control-pointer(x, y, false) {
+                if !root.game-mouse-locked && !already-grabbed && root.hand-off-control-pointer(x, y, false) {
                     root.set-remote-button(button, false);
                 }
-            } else if kind == PointerEventKind.move && remote-target {
+            } else if kind == PointerEventKind.move && remote-target && !root.game-mouse-locked {
                 root.awaiting-control-hover = false;
                 if root.approaching-native-control(x, y) { return; }
                 root.pointer-input(button, kind, x, y);
@@ -871,10 +892,12 @@ export component StreamWindow inherits Window {
 
     function route-remote-scroll(dx: length, dy: length, x: length, y: length) {
         if root.window-active && root.mouse-control-enabled && !root.control-menu-open && !root.awaiting-control-hover
-            && !root.is-local-control-area(x, y) {
+            && (root.game-mouse-locked || !root.is-local-control-area(x, y)) {
             root.native-approach-distance = -1px;
             root.scroll-input(dx, dy, x, y);
-            if !root.remote-pointer-active { root.hand-off-control-pointer(x, y, false); }
+            if !root.game-mouse-locked && !root.remote-pointer-active {
+                root.hand-off-control-pointer(x, y, false);
+            }
         }
     }
 
@@ -1123,9 +1146,14 @@ export component StreamWindow inherits Window {
                 visible: root.has-frame && !root.native-video-enabled;
             }
 
+            if root.reconnecting: Rectangle {
+                width: parent.width;
+                height: parent.height;
+                background: #00000066;
+            }
             Text {
-                visible: !root.has-frame && (root.receiving-text != "" || root.status-text != "");
-                text: root.receiving-text != "" ? root.receiving-text : root.status-text;
+                visible: root.reconnecting || (!root.has-frame && (root.receiving-text != "" || root.status-text != ""));
+                text: root.reconnecting ? root.status-text : root.receiving-text != "" ? root.receiving-text : root.status-text;
                 color: root.receiving-text != "" ? #ffffffea : white;
                 font-size: root.receiving-text != "" ? 14px : ImGuiFontStyle.prominent;
                 horizontal-alignment: center;
@@ -1172,7 +1200,8 @@ export component StreamWindow inherits Window {
                     private property <bool> over-local-control: root.is-local-control-area(self.mouse-x, self.mouse-y);
                     private property <bool> remote-hover-or-grab: root.remote-pointer-active
                         || (self.has-hover && !self.over-local-control);
-                    mouse-cursor: self.over-local-control && !root.remote-pointer-active ? MouseCursor.default
+                    mouse-cursor: root.game-mouse-locked ? MouseCursor.none
+                        : self.over-local-control && !root.remote-pointer-active ? MouseCursor.default
                         : RemoteCursor.adjusted && root.mouse-control-enabled ? MouseCursor.none : root.remote-cursor-active
                         ? RemoteCursor.shape(root.remote-cursor-shape) : MouseCursor.default;
                     changed remote-hover-or-grab => {
@@ -1193,7 +1222,8 @@ export component StreamWindow inherits Window {
 
             if root.remote-pointer-active || root.control-drag-pending: TouchArea {
                 z: 15;
-                mouse-cursor: root.control-drag-pending
+                mouse-cursor: root.game-mouse-locked ? MouseCursor.none
+                    : root.control-drag-pending
                     ? (root.control-hand-cursor-supported ? MouseCursor.pointer : MouseCursor.default)
                     : RemoteCursor.adjusted ? MouseCursor.none
                     : root.remote-cursor-active ? RemoteCursor.shape(root.remote-cursor-shape)
@@ -1213,7 +1243,19 @@ export component StreamWindow inherits Window {
                 }
             }
 
-            if pointer.remote-hover-or-grab && root.mouse-control-enabled && !root.modal-visible && !root.control-menu-open: AdjustedPointer {
+            if root.game-mouse-locked && !root.local-input-active: TouchArea {
+                z: 20;
+                mouse-cursor: MouseCursor.none;
+                pointer-event(event) => {
+                    root.route-remote-pointer(event.button, event.kind, self.mouse-x, self.mouse-y);
+                }
+                scroll-event(event) => {
+                    root.route-remote-scroll(event.delta-x, event.delta-y, self.mouse-x, self.mouse-y);
+                    accept
+                }
+            }
+
+            if !root.game-mouse-locked && pointer.remote-hover-or-grab && root.mouse-control-enabled && !root.modal-visible && !root.control-menu-open: AdjustedPointer {
                 z: 16; shape: root.remote-cursor-active ? root.remote-cursor-shape : 0;
             }
 
@@ -1335,13 +1377,13 @@ export component StreamWindow inherits Window {
                     width: root.panel-width;
                     height: root.panel-height;
                     viewport-width: root.panel-width;
-                    viewport-height: root.panel-content-height;
+                    viewport-height: root.panel-scroll-height;
                     horizontal-scrollbar-policy: always-off;
                     vertical-scrollbar-policy: as-needed;
 
                     VerticalLayout {
                         width: root.panel-width;
-                        height: root.panel-content-height;
+                        height: root.panel-scroll-height;
                         padding: 12px;
                         padding-right: root.panel-content-height > root.panel-height ? 22px : 12px;
                         spacing: 8px;
@@ -1451,42 +1493,79 @@ export component StreamWindow inherits Window {
                                 font-size: 11px;
                                 vertical-alignment: center;
                             }
-                            FlatSurface {
+                            HorizontalLayout {
                                 height: 28px;
-                                background: !root.remote-resolution-enabled ? #161b26
-                                    : res-btn-touch.pressed ? UuStyle.item-pressed
-                                    : res-btn-touch.has-hover ? UuStyle.item-hover : UuStyle.item-bg;
-                                outline-color: root.resolution-list-open && root.remote-resolution-enabled
-                                    ? UuStyle.accent-hover : UuStyle.item-border;
-                                border-radius: 7px;
-                                Text {
-                                    x: 10px;
-                                    width: parent.width - 32px;
-                                    height: parent.height;
-                                    text: root.resolution-selection >= 0 && root.resolution-selection < root.remote-resolutions.length
-                                        ? root.remote-resolutions[root.resolution-selection] : "—";
-                                    color: root.remote-resolution-enabled ? UuStyle.text-primary : UuStyle.text-disabled;
-                                    font-size: 11.5px;
-                                    overflow: elide;
-                                    vertical-alignment: center;
+                                spacing: 6px;
+                                FlatSurface {
+                                    height: 28px;
+                                    horizontal-stretch: 1;
+                                    background: !root.remote-resolution-enabled ? #161b26
+                                        : res-btn-touch.pressed ? UuStyle.item-pressed
+                                        : res-btn-touch.has-hover ? UuStyle.item-hover : UuStyle.item-bg;
+                                    outline-color: root.resolution-list-open && root.remote-resolution-enabled
+                                        ? UuStyle.accent-hover : UuStyle.item-border;
+                                    border-radius: 7px;
+                                    Text {
+                                        x: 10px;
+                                        width: parent.width - 32px;
+                                        height: parent.height;
+                                        text: root.resolution-selection >= 0 && root.resolution-selection < root.remote-resolutions.length
+                                            ? root.remote-resolutions[root.resolution-selection] : "—";
+                                        color: root.remote-resolution-enabled ? UuStyle.text-primary : UuStyle.text-disabled;
+                                        font-size: 11.5px;
+                                        overflow: TextOverflow.elide;
+                                        vertical-alignment: TextVerticalAlignment.center;
+                                    }
+                                    Text {
+                                        x: parent.width - 22px;
+                                        width: 14px;
+                                        height: parent.height;
+                                        text: root.resolution-list-open ? FontAwesomeIcons.angle-up : FontAwesomeIcons.angle-down;
+                                        color: UuStyle.text-muted;
+                                        font-family: "Font Awesome 6 Free";
+                                        font-weight: 900;
+                                        font-size: 10px;
+                                        horizontal-alignment: TextHorizontalAlignment.center;
+                                        vertical-alignment: TextVerticalAlignment.center;
+                                    }
+                                    res-btn-touch := TouchArea {
+                                        enabled: root.remote-resolution-enabled;
+                                        mouse-cursor: root.remote-resolution-enabled ? MouseCursor.pointer : MouseCursor.default;
+                                        scroll-event(event) => { return EventResult.accept; }
+                                        clicked => { root.resolution-list-open = !root.resolution-list-open; }
+                                    }
                                 }
-                                Text {
-                                    x: parent.width - 22px;
-                                    width: 14px;
-                                    height: parent.height;
-                                    text: root.resolution-list-open ? FontAwesomeIcons.angle-up : FontAwesomeIcons.angle-down;
-                                    color: UuStyle.text-muted;
-                                    font-family: "Font Awesome 6 Free";
-                                    font-weight: 900;
-                                    font-size: 10px;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                }
-                                res-btn-touch := TouchArea {
-                                    enabled: root.remote-resolution-enabled;
-                                    mouse-cursor: root.remote-resolution-enabled ? MouseCursor.pointer : MouseCursor.default;
-                                    scroll-event(event) => { accept }
-                                    clicked => { root.resolution-list-open = !root.resolution-list-open; }
+                                FlatSurface {
+                                    width: 88px;
+                                    height: 28px;
+                                    border-radius: 7px;
+                                    background: !fit-touch.enabled ? #161b26
+                                        : fit-touch.pressed ? UuStyle.item-pressed
+                                        : fit-touch.has-hover ? UuStyle.item-hover : UuStyle.item-bg;
+                                    outline-color: UuStyle.item-border;
+                                    accessible-role: AccessibleRole.button;
+                                    accessible-label: StreamStrings.uu-match-window;
+                                    accessible-enabled: fit-touch.enabled;
+                                    accessible-action-default => { if fit-touch.enabled { root.match-window-resolution(); } }
+                                    Text {
+                                        width: parent.width;
+                                        height: parent.height;
+                                        text: StreamStrings.uu-match-window;
+                                        color: fit-touch.enabled ? UuStyle.text-primary : UuStyle.text-disabled;
+                                        font-size: 11.5px;
+                                        horizontal-alignment: TextHorizontalAlignment.center;
+                                        vertical-alignment: TextVerticalAlignment.center;
+                                        accessible-role: AccessibleRole.none;
+                                    }
+                                    fit-touch := TouchArea {
+                                        enabled: root.remote-resolution-enabled && root.remote-resolutions.length > 0;
+                                        mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+                                        scroll-event(event) => { return EventResult.accept; }
+                                        clicked => {
+                                            root.resolution-list-open = false;
+                                            root.match-window-resolution();
+                                        }
+                                    }
                                 }
                             }
                             if root.resolution-list-open && root.remote-resolution-enabled: FlatSurface {
@@ -1804,6 +1883,30 @@ export component StreamWindow inherits Window {
                                         root.close-control-menus();
                                         root.disconnect();
                                     }
+                                }
+                            }
+                        }
+                        if root.game-mouse-available: FlatSurface {
+                            height: 84px;
+                            background: UuStyle.card-bg;
+                            outline-color: UuStyle.card-border;
+                            border-radius: 10px;
+                            VerticalLayout {
+                                padding: 10px;
+                                spacing: 5px;
+                                UuSegmentRow {
+                                    label: StreamStrings.game-mouse;
+                                    options: [StreamStrings.game-mouse-auto, StreamStrings.game-mouse-lock, StreamStrings.game-mouse-off];
+                                    selected: root.game-mouse-mode;
+                                    choose(index) => { root.select-game-mouse-mode(index); }
+                                }
+                                Text {
+                                    height: 15px;
+                                    text: StreamStrings.game-mouse-shortcut;
+                                    color: UuStyle.text-muted;
+                                    font-size: 10.5px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
                                 }
                             }
                         }

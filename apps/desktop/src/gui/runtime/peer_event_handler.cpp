@@ -128,8 +128,13 @@ void PeerEventHandler::OnSignalMessage(const char* message, size_t size,
   if (type == "user_join_transmission" && j.contains("status") &&
       j["status"] == "failed" && j.contains("transmission_id") &&
       j["transmission_id"].is_string()) {
-    const auto props = runtime->FindRemoteSession(j["transmission_id"].get<std::string>());
-    if (props && !props->closing_) props->connection_auth_.Rejected(j);
+    const auto remote = j["transmission_id"].get<std::string>();
+    std::shared_lock lock(runtime->remote_sessions_mutex_);
+    const auto found = runtime->remote_sessions_.find(remote);
+    if (found != runtime->remote_sessions_.end() && !found->second->closing_ &&
+        found->second->peer_events_.get() == handler) {
+      found->second->connection_auth_.Rejected(j);
+    }
   } else if (type == "announcements_changed") {
     runtime->announcements_.Refresh(j.contains("reset_pages") && j["reset_pages"] == true);
   } else if (type == "announcements") {
@@ -325,11 +330,14 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
   else if (disconnected)
     runtime->transfers_.Cancel(handler, remote_id);
   std::shared_ptr<GuiRuntime::RemoteSession> props;
+  MiniRtcPeerPtr* viewer_peer = nullptr;
   {
     std::shared_lock lock(runtime->remote_sessions_mutex_);
     auto it = runtime->remote_sessions_.find(remote_id);
     if (it != runtime->remote_sessions_.end()) {
+      if (it->second->peer_events_.get() != handler || it->second->closing_) return;
       props = it->second;
+      viewer_peer = props->peer_;
     }
   }
 
@@ -383,7 +391,7 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
           const auto msg = runtime->BuildHostInformation(true,
               runtime->remote_resolutions_.Get(props->device_preference_key_));
           const int ret =
-              MiniRtcSendReliableDataFrame(props->peer_, msg.data(), msg.size(),
+              MiniRtcSendReliableDataFrame(viewer_peer, msg.data(), msg.size(),
                                     runtime->control_data_label_.c_str());
           if (ret != 0) {
             LOG_WARN("Host information send failed, ret={}", ret);
@@ -404,6 +412,7 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
         {
           std::lock_guard lock(props->remote_version_mutex_);
           props->remote_host_info_received_ = false;
+          props->remote_relative_mouse_supported_ = false;
           props->remote_app_version_.clear();
           props->remote_platform_ = HostPlatform::Unknown;
           props->remote_update_dismissed_ = false;
@@ -443,6 +452,10 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
           props->remote_cursor_state_received_ = false;
           props->cursor_presentation_ = {};
         }
+
+        // 保留最后一帧作为短暂掉线期间的背景。
+        if (status != MiniRtcConnectionStatus::MiniRtcConnectionClosed &&
+            props->CanAutoReconnect()) break;
 
         std::shared_ptr<std::vector<unsigned char>> native_snapshot;
         int native_snapshot_width = 0;
@@ -652,6 +665,9 @@ std::string GuiRuntime::BuildHostInformation(bool advertise_trust,
   action.i.supports_video_settings = true;
   action.i.supports_video_codec_status = true;
   action.i.supports_text_input = devices_.SupportsTextInput();
+#ifdef _WIN32
+  action.i.supports_relative_mouse = true;
+#endif
   action.i.supports_deskhub_preview = true;
   action.i.supports_deskhub_resolution = true;
   action.i.supports_deskhub_fps15 = true;

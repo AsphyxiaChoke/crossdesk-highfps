@@ -1,4 +1,5 @@
 #include "keyboard_capturer.h"
+#include "../../gui/game_mouse_capture.h"
 
 #include <string>
 #include <vector>
@@ -114,6 +115,7 @@ int PlatformKeyboardCapturer::Unhook() {
   capture_window_ = nullptr;
   local_keys_down_.fill(false);
   captured_keys_.fill({});
+  game_mouse_hotkey_down_ = false;
   return 0;
 }
 
@@ -324,6 +326,10 @@ bool PlatformKeyboardCapturer::HandleKeyboardInput(
     }
   }
 
+  if (key_code == 'M' && game_mouse_hotkey_down_) {
+    if (!is_down) game_mouse_hotkey_down_ = false;
+    return foreground_window == capture_window_;
+  }
   if (foreground_window != capture_window_) {
     // This event goes to Windows, even if focus changed before the UI thread
     // has noticed. Remember ownership in case focus returns before Unhook().
@@ -333,6 +339,16 @@ bool PlatformKeyboardCapturer::HandleKeyboardInput(
     return false;
   }
   ForwardLocalModifiers();
+  // 不把快捷键的 M 发给远端；Ctrl 和 Alt 仍按原路径配对发送。
+  if (key_code == 'M' && is_down && !local_keys_down_['M'] &&
+      !captured_keys_['M'].key_code &&
+      (captured_keys_[VK_LCONTROL].key_code || captured_keys_[VK_RCONTROL].key_code) &&
+      (captured_keys_[VK_LMENU].key_code || captured_keys_[VK_RMENU].key_code) &&
+      GetPropW(capture_window_, kGameMouseHotkeyProperty) &&
+      PostMessageW(capture_window_, kGameMouseHotkeyMessage, 0, 0)) {
+    game_mouse_hotkey_down_ = true;
+    return true;
+  }
   const bool release_local = !is_down && local_keys_down_[key_code];
   if (!is_down) local_keys_down_[key_code] = false;
   ForwardKey(key_code, is_down, keyboard.scanCode, extended);

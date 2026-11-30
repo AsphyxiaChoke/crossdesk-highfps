@@ -53,11 +53,14 @@ enum MouseFlag {
 enum KeyFlag { key_down = 0, key_up };
 enum ServiceCommandFlag { send_sas = 0, lock_workstation };
 
+inline constexpr float kMaxRelativeMouseDelta = 16384.0f;
+
 struct Mouse {
   float x;
   float y;
   int s;
   MouseFlag flag;
+  bool relative = false;
 };
 
 struct Key {
@@ -152,6 +155,7 @@ struct HostInfo {
   bool supports_file_browser;
   bool supports_file_clipboard;
   int file_clipboard_version;
+  bool supports_relative_mouse;
 };
 
 struct ServiceStatus {
@@ -235,7 +239,7 @@ inline constexpr std::size_t kMaxTextInputBytes = 16 * 1024;
 struct RemoteAction {
   ControlType type = ControlType::invalid;
   union {
-    Mouse m;
+    Mouse m{};
     Key k;
     KeyboardState ks;
     CursorState cs;

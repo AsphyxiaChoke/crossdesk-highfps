@@ -60,6 +60,7 @@ class PlatformKeyboardCapturer final : public KeyboardCapturer {
   HHOOK retired_hook_ = nullptr;
   std::array<bool, 256> local_keys_down_{};
   std::array<KeyboardKey, 256> captured_keys_{};
+  bool game_mouse_hotkey_down_ = false;
   std::thread capture_thread_;
   DWORD capture_thread_id_ = 0;
   bool capture_start_complete_ = false;

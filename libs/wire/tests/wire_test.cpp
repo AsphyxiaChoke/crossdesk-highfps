@@ -71,8 +71,50 @@ int main() {
                    parsed_mouse.m.x == mouse.m.x &&
                    parsed_mouse.m.y == mouse.m.y &&
                    parsed_mouse.m.s == mouse.m.s &&
-                   parsed_mouse.m.flag == mouse.m.flag,
-               "mouse JSON round trip changed fields");
+                   parsed_mouse.m.flag == mouse.m.flag &&
+                   !parsed_mouse.m.relative &&
+                   mouse.to_json().find("relative") == std::string::npos,
+               "legacy mouse JSON should keep the original fields");
+
+  crossdesk::RemoteAction relative_mouse{};
+  relative_mouse.type = crossdesk::ControlType::mouse;
+  relative_mouse.m = {-16384.0f, 13.5f, 0, crossdesk::MouseFlag::move, true};
+  ok &= Expect(parsed_mouse.from_json(relative_mouse.to_json()) &&
+                   parsed_mouse.m.relative && parsed_mouse.m.x == -16384.0f &&
+                   parsed_mouse.m.y == 13.5f &&
+                   parsed_mouse.m.flag == crossdesk::MouseFlag::move,
+               "relative mouse move should preserve signed deltas");
+  for (const auto flag : {crossdesk::MouseFlag::left_down,
+                         crossdesk::MouseFlag::right_up,
+                         crossdesk::MouseFlag::middle_down,
+                         crossdesk::MouseFlag::wheel_horizontal}) {
+    relative_mouse.m = {0.0f, 0.0f, -1, flag, true};
+    ok &= Expect(parsed_mouse.from_json(relative_mouse.to_json()) &&
+                     parsed_mouse.m.relative && parsed_mouse.m.x == 0.0f &&
+                     parsed_mouse.m.y == 0.0f && parsed_mouse.m.flag == flag &&
+                     parsed_mouse.m.s == -1,
+                 "relative mouse action should carry no position");
+  }
+  ok &= Expect(parsed_mouse.from_json(mouse.to_json()) && !parsed_mouse.m.relative,
+               "legacy event must clear relative mode when reusing the decoder");
+
+  relative_mouse.m = {1.0f, 16384.5f, 0, crossdesk::MouseFlag::move, true};
+  ok &= Expect(relative_mouse.to_json().empty(),
+               "relative mouse must not encode a delta outside the bounds");
+  relative_mouse.m.y = std::numeric_limits<float>::quiet_NaN();
+  ok &= Expect(relative_mouse.to_json().empty(),
+               "relative mouse must not encode a non-finite delta");
+  for (const std::string dx : {"16385", "-16385", "3.5e38", "null"}) {
+    ok &= Expect(!parsed_mouse.from_json(
+                     "{\"type\":0,\"mouse\":{\"x\":" + dx +
+                     ",\"y\":0,\"s\":0,\"flag\":0,\"relative\":true}}"),
+                 "relative mouse must reject an invalid decoded delta");
+  }
+
+  ok &= Expect(!parsed_mouse.from_json(
+                   "{\"type\":0,\"mouse\":{\"x\":0,\"y\":0,\"s\":0,"
+                   "\"flag\":999,\"relative\":true}}"),
+               "relative mouse must reject an unsupported flag");
 
   crossdesk::RemoteAction cursor{};
   cursor.type = crossdesk::ControlType::cursor_state;
@@ -159,9 +201,11 @@ int main() {
 
   auto advertised = crossdesk::MakeHostInformation("Host", {}, true,
                                                    "1.5.3-20260928");
+  advertised.i.supports_relative_mouse = true;
   ok &= Expect(parsed_host.from_json(advertised.to_json()) &&
+                   parsed_host.i.supports_relative_mouse &&
                    std::string(parsed_host.i.app_version) == "1.5.3-20260928",
-               "host factory should advertise the app version");
+               "host information should keep explicit relative mouse support");
   crossdesk::FreeRemoteAction(parsed_host);
   crossdesk::FreeRemoteAction(advertised);
 
@@ -217,8 +261,9 @@ int main() {
         "{\"type\":3,\"host_info\":{\"host_name\":\"Legacy\","
         "\"display_num\":0,\"displays\":[]" + version_field + "}}";
     ok &= Expect(parsed_host.from_json(message) &&
-                     parsed_host.i.app_version[0] == '\0',
-                 "unknown optional app version should remain empty");
+                     parsed_host.i.app_version[0] == '\0' &&
+                     !parsed_host.i.supports_relative_mouse,
+                 "legacy host information must not imply relative mouse support");
     crossdesk::FreeRemoteAction(parsed_host);
   }
   advertised = crossdesk::MakeHostInformation("Host", {}, false,

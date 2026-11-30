@@ -49,6 +49,11 @@ void SessionCallbackGate::StopAccepting() {
   accepting_callbacks_ = false;
 }
 
+bool SessionCallbackGate::IsDrained() const {
+  std::lock_guard lock(mutex_);
+  return !accepting_callbacks_ && running_callbacks_ == 0;
+}
+
 void SessionCallbackGate::Close() {
   std::unique_lock lock(mutex_);
   accepting_callbacks_ = false;

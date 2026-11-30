@@ -9,6 +9,36 @@
 #include "runtime/gui_runtime.h"
 
 namespace crossdesk {
+namespace {
+constexpr size_t kMaxConcurrentFileSends = 6;
+constexpr auto kSendRateSampleInterval = std::chrono::milliseconds(500);
+using SendStatus = gui_detail::FileTransferState::FileTransferStatus;
+
+// 调用方持有列表锁。最新收到确认的活跃文件优先，否则沿用仍在发送的文件。
+void RefreshSendSummary(gui_detail::FileTransferState& state,
+                        const gui_detail::FileTransferState::FileTransferInfo& updated,
+                        bool prefer_updated) {
+  const auto current_id = state.current_file_id_.load();
+  const gui_detail::FileTransferState::FileTransferInfo* current = nullptr;
+  const gui_detail::FileTransferState::FileTransferInfo* newest = nullptr;
+  uint64_t rate = 0;
+  for (const auto index : state.active_send_rows_) {
+    const auto& info = state.file_transfer_list_[index];
+    if (info.status != SendStatus::Sending) continue;
+    rate += info.rate_bps;
+    newest = &info;
+    if (info.file_id == current_id) current = &info;
+  }
+  if (prefer_updated && updated.status == SendStatus::Sending) current = &updated;
+  if (!current) current = newest;
+  if (!current && updated.status == SendStatus::Completed) current = &updated;
+  state.file_send_rate_bps_ = static_cast<uint32_t>((std::min)(
+      rate, static_cast<uint64_t>((std::numeric_limits<uint32_t>::max)())));
+  state.file_sent_bytes_ = current ? current->sent_bytes : 0;
+  state.file_total_bytes_ = current ? current->file_size : 0;
+  state.current_file_id_ = current ? current->file_id : 0;
+}
+}  // namespace
 
 FileTransferManager::FileTransferManager(GuiRuntime& owner)
     : owner_(owner), browser_(
@@ -72,199 +102,173 @@ bool FileTransferManager::ProcessSelectedFile(const std::string& path,
   // same identity, including repeated sends of the same path.
   const auto id = file_id ? file_id : file_transfer::Session::NextFileId();
   {
-    std::lock_guard lock(state.file_transfer_list_mutex_);
+    std::lock_guard queue_lock(state.file_queue_mutex_);
+    std::lock_guard list_lock(state.file_transfer_list_mutex_);
     FileTransferState::FileTransferInfo info;
     const auto name = file_path.filename().u8string();
     info.file_name.assign(name.begin(), name.end());
     info.remote_id = props ? props->remote_id_ : remote_id;
     info.file_path = file_path; info.file_size = size;
     info.file_id = id;
-    info.status = FileTransferState::FileTransferStatus::Queued;
+    info.status = SendStatus::Queued;
+    const auto index = state.file_transfer_list_.size();
     state.file_transfer_list_.push_back(std::move(info));
-  }
-  state.file_transfer_window_visible_ = true;
-  {
-    std::lock_guard lock(state.file_queue_mutex_);
-    state.file_send_queue_.push({file_path, file_label, props ? props->remote_id_ : remote_id, id});
+    state.file_send_queue_.push({file_path, file_label, props ? props->remote_id_ : remote_id, id, index});
+    state.file_transfer_window_visible_ = true;
   }
   ProcessQueue(props);
   return true;
 }
 
-void FileTransferManager::ProcessQueue(std::shared_ptr<RemoteSession> props) {
+void FileTransferManager::ProcessQueue(const std::shared_ptr<RemoteSession>& props) {
   std::lock_guard workers_lock(workers_mutex_);
   auto& state = state_for(props);
-  if (stopping_ || state.file_sending_) return;
-  FileTransferState::QueuedFile file;
-  {
-    std::lock_guard lock(state.file_queue_mutex_);
-    if (state.file_send_queue_.empty()) return;
-    file = state.file_send_queue_.front(); state.file_send_queue_.pop();
-    state.file_sending_ = true;
-  }
+  std::lock_guard queue_lock(state.file_queue_mutex_);
+  if (stopping_ || state.file_send_queue_.empty() ||
+      state.active_send_count_.load() >= kMaxConcurrentFileSends) return;
   std::erase_if(workers_, [](auto& worker) {
     return worker.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
   });
-  workers_.push_back(std::async(std::launch::async, [this, props, file] {
-    auto& state = state_for(props);
-    const auto id = file.file_id;
-    MiniRtcPeerPtr* peer;
-    std::shared_ptr<PeerEventHandler> events;
-    {
-      std::shared_lock lock(owner_.remote_sessions_mutex_);
-      peer = props ? props->peer_ : owner_.peer_;
-      events = props ? props->peer_events_ : owner_.peer_events_;
-    }
-    if (!props && file.remote_id.rfind("lan/", 0) == 0) {
-      events = owner_.ControllerEvents(file.remote_id);
-      peer = events ? events->DirectPeer() : nullptr;
-    }
-    auto session = std::make_shared<file_transfer::Session>(
-        [this, peer, events, file, props](const char*, const char* data, size_t size) {
-          if (!peer || !events || (props && props->closing_) ||
-              (!props && !owner_.IsAuthorizedController(file.remote_id))) return -1;
-          auto callback = events->EnterCallback();
-          if (!callback || !events->DataAllowed()) return -1;
-          const auto wire_id = events->WireId(file.remote_id);
-          return PeerSendReliableDataFrameToPeer(
-              peer, data, size, file.file_label.c_str(),
-              wire_id.data(), wire_id.size());
-        }, file_transfer::Session::Progress{});
-    state.file_sent_bytes_ = 0; state.file_total_bytes_ = 0; state.file_send_rate_bps_ = 0;
-    state.current_file_id_ = id;
-    const auto started_at = std::chrono::steady_clock::now();
-    auto next_rate_update = started_at + std::chrono::seconds(1);
-    {
-      std::lock_guard lock(state.file_transfer_mutex_);
-      state.file_send_start_time_ = state.file_send_last_update_time_ = started_at;
-      state.file_send_last_bytes_ = 0;
-    }
-    bool cancelled = false;
-    {
-      std::lock_guard lock(state.file_transfer_list_mutex_);
-      for (auto& info : state.file_transfer_list_) {
-        if (info.file_id == id) {
-          cancelled = info.status == FileTransferState::FileTransferStatus::Cancelled;
-          if (!cancelled) info.status = FileTransferState::FileTransferStatus::Sending;
-          info.file_id = id; info.sent_bytes = 0;
-          break;
-        }
-      }
-    }
-    const auto name = file.file_path.filename().u8string();
-    bool started = false;
-    {
-      std::lock_guard lock(sessions_mutex_);
-      const auto closed = disconnected_.find(events.get());
-      const bool disconnected = closed != disconnected_.end() &&
-          (closed->second.count("") || closed->second.count(file.remote_id));
-      if (!cancelled && !stopping_ && peer && events && events->IsActive() && !disconnected &&
-          (!props || !props->closing_) && !file.remote_id.empty()) {
-        started = session->Start(file.file_path, std::string(name.begin(), name.end()),
-                                 file_transfer::Session::Clock::now(), id);
-        if (started) senders_.emplace(id, Sender{session, events, file.remote_id});
-      }
-    }
-    uint64_t previous = UINT64_MAX;
-    auto progress = file_transfer::SendState{id, 0, 0,
-        cancelled ? file_transfer::Status::Cancelled : file_transfer::Status::Failed};
-    if (cancelled && peer && events && (!props || !props->closing_) &&
-        (props || owner_.IsAuthorizedController(file.remote_id))) {
-      auto callback = events->EnterCallback();
-      if (callback && events->DataAllowed()) {
-        // A queued browser file already reserved a destination on the peer.
-        // Release that reservation even though no data chunk was ever sent.
-        const auto packet = EncodeFileCancel(id, 0);
-        const auto wire_id = events->WireId(file.remote_id);
-        PeerSendReliableDataFrameToPeer(peer, packet.data(), packet.size(),
-            file.file_label.c_str(), wire_id.data(), wire_id.size());
-      }
-    }
-    if (started) {
-      do {
-        {
-          std::lock_guard lock(state.file_transfer_list_mutex_);
-          for (const auto& info : state.file_transfer_list_) if (info.file_id == id) {
-            cancelled = info.status == FileTransferState::FileTransferStatus::Cancelling;
-            break;
-          }
-        }
-        if (cancelled) session->CancelSend();
-        else if (stopping_ || !events->IsActive() || (props && props->closing_)) session->Cancel();
-        const bool pumped = session->Pump();
-        progress = session->Snapshot();
-        const auto now = std::chrono::steady_clock::now();
-        const bool rate_due = now >= next_rate_update;
-        if (progress.acknowledged != previous || rate_due ||
-            progress.status != file_transfer::Status::Sending) {
-          UpdateProgress(state, progress, now);
-          previous = progress.acknowledged;
-          if (rate_due) next_rate_update = now + std::chrono::seconds(1);
-        }
-        if (progress.status != file_transfer::Status::Sending) break;
-        if (!pumped) {
-          std::unique_lock lock(wake_mutex_);
-          wake_.wait_for(lock, std::chrono::milliseconds(5));
-        }
-      } while (true);
-    }
-    {
-      std::lock_guard lock(sessions_mutex_);
-      senders_.erase(id);
-    }
-    {
-      std::lock_guard lock(state.file_transfer_list_mutex_);
-      for (auto& info : state.file_transfer_list_) if (info.file_id == id) {
-        const bool cancelled = progress.status == file_transfer::Status::Cancelled ||
-            info.status == FileTransferState::FileTransferStatus::Cancelled ||
-            info.status == FileTransferState::FileTransferStatus::Cancelling;
-        info.status = progress.status == file_transfer::Status::Completed
-            ? FileTransferState::FileTransferStatus::Completed
-            : cancelled ? FileTransferState::FileTransferStatus::Cancelled
-                        : FileTransferState::FileTransferStatus::Failed;
-        info.rate_bps = 0;
-        if (info.status == FileTransferState::FileTransferStatus::Completed) info.sent_bytes = info.file_size;
-        break;
-      }
-    }
-    if (progress.status != file_transfer::Status::Completed) {
-      state.file_transfer_window_visible_ = false;
-      state.file_sent_bytes_ = 0; state.file_total_bytes_ = 0;
-      state.file_send_rate_bps_ = 0; state.current_file_id_ = 0;
-    } else state.file_transfer_window_visible_ = true;
-    state.file_sending_ = false;
-    // Only the worker advances the queue, after all sends for this file drained.
-    ProcessQueue(props);
-  }));
+  while (!state.file_send_queue_.empty() &&
+         state.active_send_count_.load() < kMaxConcurrentFileSends) {
+    auto file = std::move(state.file_send_queue_.front());
+    state.file_send_queue_.pop();
+    ++state.active_send_count_;
+    state.file_sending_ = true;
+    workers_.push_back(std::async(std::launch::async,
+        [this, props, file = std::move(file)] { SendQueuedFile(props, file); }));
+  }
 }
 
-void FileTransferManager::UpdateProgress(FileTransferState& state,
-    const file_transfer::SendState& progress,
-    std::chrono::steady_clock::time_point now) {
-  state.file_sent_bytes_ = progress.acknowledged; state.file_total_bytes_ = progress.total;
-  uint32_t rate = state.file_send_rate_bps_.load();
+void FileTransferManager::SendQueuedFile(const std::shared_ptr<RemoteSession>& props,
+                                        const FileTransferState::QueuedFile& file) {
+  auto& state = state_for(props);
+  const auto id = file.file_id;
+  const auto index = file.list_index;
+  MiniRtcPeerPtr* peer;
+  std::shared_ptr<PeerEventHandler> events;
   {
-    std::lock_guard lock(state.file_transfer_mutex_);
-    const auto elapsed = now - state.file_send_last_update_time_;
-    // Progress follows every ACK; speed uses one full sample per second for
-    // this file. Sample even without new ACKs so a stalled transfer reads zero.
-    if (elapsed >= std::chrono::seconds(1)) {
-      const double seconds = std::chrono::duration<double>(elapsed).count();
-      const auto bytes = progress.acknowledged >= state.file_send_last_bytes_
-          ? progress.acknowledged - state.file_send_last_bytes_ : 0;
-      const double measured = bytes * 8.0 / seconds;
-      rate = static_cast<uint32_t>((std::min)(measured,
-          static_cast<double>((std::numeric_limits<uint32_t>::max)())));
-      state.file_send_rate_bps_ = rate;
-      state.file_send_last_bytes_ = progress.acknowledged;
-      state.file_send_last_update_time_ = now;
+    std::shared_lock lock(owner_.remote_sessions_mutex_);
+    peer = props ? props->peer_ : owner_.peer_;
+    events = props ? props->peer_events_ : owner_.peer_events_;
+  }
+  if (!props && file.remote_id.rfind("lan/", 0) == 0) {
+    events = owner_.ControllerEvents(file.remote_id);
+    peer = events ? events->DirectPeer() : nullptr;
+  }
+  const auto send = [this, peer, events, props, &state, remote = file.remote_id,
+                     label = file.file_label](const char*, const char* data, size_t size) {
+    if (!peer || !events || (props && props->closing_) ||
+        (!props && !owner_.IsAuthorizedController(remote))) return -1;
+    auto callback = events->EnterCallback();
+    if (!callback || !events->DataAllowed()) return -1;
+    const auto wire_id = events->WireId(remote);
+    // 同一连接只串行交给传输层；各文件独立读取、等待确认和填充窗口。
+    std::lock_guard wire_lock(state.file_send_wire_mutex_);
+    return PeerSendReliableDataFrameToPeer(peer, data, size, label.c_str(),
+                                         wire_id.data(), wire_id.size());
+  };
+  auto session = std::make_shared<file_transfer::Session>(send, file_transfer::Session::Progress{});
+  bool cancelled;
+  {
+    std::lock_guard lock(state.file_transfer_list_mutex_);
+    auto& info = state.file_transfer_list_[index];
+    cancelled = info.status == SendStatus::Cancelled;
+    if (!cancelled) {
+      info.status = SendStatus::Sending;
+      state.active_send_rows_.push_back(index);
+      RefreshSendSummary(state, info, true);
     }
   }
-  std::lock_guard lock(state.file_transfer_list_mutex_);
-  for (auto& info : state.file_transfer_list_) if (info.file_id == progress.id) {
-    info.sent_bytes = progress.acknowledged; info.file_size = progress.total; info.rate_bps = rate;
-    break;
+  const auto name = file.file_path.filename().u8string();
+  bool started = false;
+  {
+    std::lock_guard lock(sessions_mutex_);
+    const auto closed = disconnected_.find(events.get());
+    const bool disconnected = closed != disconnected_.end() &&
+        (closed->second.count("") || closed->second.count(file.remote_id));
+    if (!cancelled && !stopping_ && peer && events && events->IsActive() && !disconnected &&
+        (!props || !props->closing_) && !file.remote_id.empty()) {
+      started = session->Start(file.file_path, std::string(name.begin(), name.end()),
+                               file_transfer::Session::Clock::now(), id);
+      if (started) senders_.emplace(id, Sender{session, events, file.remote_id});
+    }
   }
+  auto progress = file_transfer::SendState{id, 0, 0,
+      cancelled ? file_transfer::Status::Cancelled : file_transfer::Status::Failed};
+  if (cancelled) {
+    // 排队文件可能已在接收端预留目标目录；即使未发首块也要撤销该预留。
+    const auto packet = EncodeFileCancel(id, 0);
+    send(kFileStream, packet.data(), packet.size());
+  }
+  if (started) {
+    auto last_rate_time = std::chrono::steady_clock::now();
+    uint64_t last_rate_bytes = 0;
+    uint64_t previous = UINT64_MAX;
+    uint32_t local_rate_bps = 0;
+    for (;;) {
+      {
+        std::lock_guard lock(state.file_transfer_list_mutex_);
+        cancelled = state.file_transfer_list_[index].status == SendStatus::Cancelling;
+      }
+      if (cancelled) session->CancelSend();
+      else if (stopping_ || !events->IsActive() || (props && props->closing_)) session->Cancel();
+      const auto pumped = session->PumpBurst(16);
+      progress = session->Snapshot();
+      if (progress.status != file_transfer::Status::Sending) break;
+      const auto now = std::chrono::steady_clock::now();
+      const auto elapsed = now - last_rate_time;
+      const bool rate_due = elapsed >= kSendRateSampleInterval;
+      if (rate_due) {
+        const auto bytes = progress.acknowledged - last_rate_bytes;
+        const double seconds = std::chrono::duration<double>(elapsed).count();
+        const auto rate = static_cast<double>(bytes) * 8.0 / seconds;
+        local_rate_bps = static_cast<uint32_t>((std::min)(rate,
+            static_cast<double>((std::numeric_limits<uint32_t>::max)())));
+        last_rate_bytes = progress.acknowledged;
+        last_rate_time = now;
+      }
+      if (progress.acknowledged != previous || rate_due) {
+        std::lock_guard lock(state.file_transfer_list_mutex_);
+        auto& info = state.file_transfer_list_[index];
+        info.sent_bytes = progress.acknowledged;
+        info.file_size = progress.total;
+        if (info.status == SendStatus::Sending) info.rate_bps = local_rate_bps;
+        RefreshSendSummary(state, info, progress.acknowledged != previous);
+        previous = progress.acknowledged;
+      }
+      if (!pumped) {
+        std::unique_lock lock(wake_mutex_);
+        wake_.wait_for(lock, std::chrono::milliseconds(5));
+      }
+    }
+    std::lock_guard lock(sessions_mutex_);
+    senders_.erase(id);
+  }
+  {
+    std::lock_guard lock(state.file_transfer_list_mutex_);
+    auto& info = state.file_transfer_list_[index];
+    if (started) {
+      info.file_size = progress.total;
+      info.sent_bytes = progress.acknowledged;
+    }
+    if (progress.status == file_transfer::Status::Completed) info.status = SendStatus::Completed;
+    else if (progress.status == file_transfer::Status::Cancelled ||
+             info.status == SendStatus::Cancelled || info.status == SendStatus::Cancelling)
+      info.status = SendStatus::Cancelled;
+    else info.status = SendStatus::Failed;
+    info.rate_bps = 0;
+    std::erase(state.active_send_rows_, index);
+    RefreshSendSummary(state, info, false);
+  }
+  {
+    std::lock_guard lock(state.file_queue_mutex_);
+    if (--state.active_send_count_ == 0 && state.file_send_queue_.empty()) {
+      state.file_sending_ = false;
+      state.file_transfer_window_visible_ = progress.status == file_transfer::Status::Completed;
+    }
+  }
+  ProcessQueue(props);
 }
 
 bool FileTransferManager::CancelSend(uint32_t file_id) {
@@ -274,8 +278,10 @@ bool FileTransferManager::CancelSend(uint32_t file_id) {
     for (auto& info : state.file_transfer_list_) {
       if (info.file_id != file_id || info.receiving) continue;
       if (info.status != Status::Queued && info.status != Status::Sending) return false;
-      info.status = info.status == Status::Queued ? Status::Cancelled : Status::Cancelling;
+      const bool sending = info.status == Status::Sending;
+      info.status = sending ? Status::Cancelling : Status::Cancelled;
       info.rate_bps = 0;
+      if (sending) RefreshSendSummary(state, info, false);
       return true;
     }
     return false;
@@ -598,7 +604,12 @@ bool FileTransferManager::HasActiveTransfersForPeer(const std::string& remote) {
         });
   };
   const auto props = owner_.FindRemoteSession(remote);
-  if (props && has_active(props->file_transfer_)) return true;
+  if (props) {
+    auto& state = props->file_transfer_;
+    std::lock_guard lock(state.file_queue_mutex_);
+    // 列表的取消状态可能先于取消包送达，仍需保留连接直到队列和工作线程收尾。
+    if (state.active_send_count_.load() || !state.file_send_queue_.empty()) return true;
+  }
   if (has_active(global_state_) || has_active(received_state_)) return true;
   const auto events = props ? props->peer_events_ : owner_.ControllerEvents(remote);
   if (!events) return false;

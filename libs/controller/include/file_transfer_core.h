@@ -25,6 +25,8 @@
 
 namespace crossdesk::file_transfer {
 
+inline constexpr uint64_t kDefaultMaxInFlightBytes = 8ULL * 1024 * 1024;
+
 // UI, RTC peers and platform permissions stay in the adapters. Only mobile
 // adapters transfer ownership of disposable picker copies to this engine.
 struct Options {
@@ -111,7 +113,7 @@ class Session {
     return true;
   }
 
-  // At most one chunk per pump; bound queued but unacknowledged bytes to 1 MiB.
+  // 单步最多发送一个块，并限制尚未确认的数据量。
   bool Pump(Clock::time_point now = Clock::now()) {
     std::vector<FileTransferAck> expired;
     std::vector<char> chunk;
@@ -133,7 +135,7 @@ class Session {
       if (outgoing_) {
         auto& file = *outgoing_;
         if (now - file.updated >= timeout_) FinishSend(false);
-        else if (!file.last && file.sent - file.acked < 1024 * 1024) {
+        else if (!file.last && file.sent - file.acked < kDefaultMaxInFlightBytes) {
           std::array<char, kFileChunkSize> payload{};
           const auto size = static_cast<uint32_t>((std::min<uint64_t>)(payload.size(), file.total - file.sent));
           if (size) file.input.read(payload.data(), size);
@@ -159,6 +161,12 @@ class Session {
       if (outgoing_ && outgoing_->id == id) FinishSend(false);
     }
     return !chunk.empty();
+  }
+
+  size_t PumpBurst(size_t max_chunks = 16, Clock::time_point now = Clock::now()) {
+    size_t sent = 0;
+    while (sent < max_chunks && Sending() && Pump(now)) ++sent;
+    return sent;
   }
 
   void Ack(const char* data, size_t size, Clock::time_point now = Clock::now()) {
@@ -380,12 +388,14 @@ class Session {
       // Some public folder providers disallow links. Exclusively create the
       // destination so a failed copy can remove only the file we just created.
 #if defined(_WIN32)
-      std::FILE* output = _wfopen(file.path.c_str(), L"wbx");
+      std::FILE* output = nullptr;
+      const int open_error = _wfopen_s(&output, file.path.c_str(), L"wbx");
 #else
       std::FILE* output = std::fopen(file.path.c_str(), "wbx");
+      const int open_error = output ? 0 : errno;
 #endif
       if (!output) {
-        if (errno == EEXIST) continue;
+        if (open_error == EEXIST) continue;
         return false;
       }
       std::ifstream input(file.partial, std::ios::binary);

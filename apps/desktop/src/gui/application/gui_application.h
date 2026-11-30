@@ -100,6 +100,10 @@ private:
   void SyncStreamWindows();
   void InitializeStreamWindow(StreamView& view);
   void SyncStreamWindow(StreamView& view);
+#ifdef _WIN32
+  void SyncGameMouseCapture(StreamView& view);
+  void FlushGameMouseMovement(StreamView& view);
+#endif
   void ShowStreamWindow(const std::shared_ptr<RemoteSession>& session);
   void SyncStreamVideoFrame(StreamView& view, std::optional<double> timer_lateness_ms);
   void SyncVideoFrameGapStats();
@@ -141,8 +145,8 @@ private:
   void CloseDisconnectedSessions();
   void ResetPointerMotion();
   std::optional<VideoPoint> MapRemotePointer(RemoteSession& session, float x, float y);
-  void SendPointerInput(int button, int kind, float x, float y);
-  void SendScrollInput(float delta_x, float delta_y, float x, float y);
+  void SendPointerInput(int button, int kind, float x, float y, bool relative = false);
+  void SendScrollInput(float delta_x, float delta_y, float x, float y, bool relative = false);
   void SendKeyInput(const std::string &text, bool pressed, bool control,
                     bool alt, bool shift, bool meta);
   void Cleanup();

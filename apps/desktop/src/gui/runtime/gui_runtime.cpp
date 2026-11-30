@@ -86,13 +86,15 @@ GuiRuntime::~GuiRuntime() {
 
 void GuiRuntime::SendRemoteInput(const RemoteAction& action, float wheel_delta) {
   const bool mouse = action.type == ControlType::mouse;
-  const bool mouse_move = mouse && action.m.flag == MouseFlag::move;
+  const bool relative_mouse = mouse && action.m.relative;
+  const bool absolute_move = mouse && action.m.flag == MouseFlag::move && !relative_mouse;
   if (!mouse && action.type != ControlType::keyboard &&
       action.type != ControlType::keyboard_state)
     return;
   const std::string& target_id = controlled_remote_id_;
   if (target_id.empty()) return;
   const bool group = gallery_group_control_id_ == target_id;
+  if (relative_mouse && group) return;
   const bool releasing = mouse
       ? action.m.flag == MouseFlag::left_up ||
         action.m.flag == MouseFlag::right_up ||
@@ -115,6 +117,7 @@ void GuiRuntime::SendRemoteInput(const RemoteAction& action, float wheel_delta) 
   auto message = wheel ? std::string{} : action.to_json();
   for (const auto& [id, props] : remote_sessions_) {
     if ((!group && id != target_id) || !available(props)) continue;
+    if (relative_mouse && !props->remote_relative_mouse_supported_) continue;
     if (wheel) {
       const int steps = props->scroll_.Consume(action.m.flag == MouseFlag::wheel_vertical,
           wheel_delta, config_center_->GetWheelSensitivityPercent(props->device_preference_key_));
@@ -125,16 +128,15 @@ void GuiRuntime::SendRemoteInput(const RemoteAction& action, float wheel_delta) 
       scaled.m.s = steps;
       message = scaled.to_json();
     }
+    if (message.empty()) continue;
     if (mouse) {
       std::lock_guard cursor_lock(props->remote_cursor_state_mutex_);
       props->cursor_presentation_.NoteInput(SDL_GetTicks());
     }
     // Reuse exactly the leader's mapped coordinates and key metadata. Neither
     // gallery filters nor the follower's preview dimensions affect input.
-    // Move updates supersede old positions and must not wait for KCP retries.
-    // Use the negotiated unreliable stream; clicks and wheel events remain
-    // on the reliable mouse stream, with their own absolute coordinates.
-    const int result = mouse_move
+    // 绝对移动可由下一位置覆盖；相对增量与按键、滚轮走同一可靠通道。
+    const int result = absolute_move
         ? MiniRtcSendDataFrame(props->peer_, message.data(), message.size(),
                         props->data_label_.c_str())
         : MiniRtcSendReliableDataFrame(

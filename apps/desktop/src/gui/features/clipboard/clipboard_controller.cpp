@@ -1,4 +1,5 @@
 #include "features/clipboard/clipboard_controller.h"
+#include "features/clipboard/clipboard_image_wire.h"
 
 #include <SDL3/SDL_clipboard.h>
 #include <SDL3/SDL_error.h>
@@ -40,9 +41,14 @@ uint32_t ClipboardController::event_type() const { return event_type_; }
 void ClipboardController::Initialize() {
   last_text_.clear();
   deferred_local_session_.reset();
+  ResetLocalImage();
 #ifndef __OHOS__
   last_files_ = Clipboard::GetFiles().value_or(std::vector<std::string>{});
   last_files_change_ = Clipboard::ChangeCount();
+  if (const auto png = Clipboard::GetImagePng()) {
+    last_image_hash_ = clipboard_image::Hash(*png);
+    last_image_change_ = Clipboard::ChangeCount();
+  }
 #endif
   local_files_ = false;
   deferred_file_session_.reset();
@@ -59,6 +65,7 @@ void ClipboardController::Initialize() {
 void ClipboardController::Shutdown() {
   events_enabled_.store(false, std::memory_order_release);
   StopFiles();
+  ResetLocalImage();
   deferred_local_session_.reset();
   {
     std::lock_guard lock(web_sessions_mutex_);
@@ -252,6 +259,7 @@ void ClipboardController::ApplyPendingRemoteText() {
   }
   ApplyPendingWrite();
   ApplyPendingFiles();
+  ApplyPendingImage();
   std::deque<std::function<void(std::optional<std::string>)>> reads;
   {
     std::lock_guard lock(pending_mutex_);
@@ -309,6 +317,7 @@ void ClipboardController::ApplyPendingWrite() {
   // SDL will normally emit SDL_EVENT_CLIPBOARD_UPDATE for this write. Update
   // the baseline first so that event cannot echo the text back to the sender.
   last_text_ = std::move(*pending_text);
+  ResetLocalImage();
   ++clipboard_revision_;
   last_files_.clear(); local_files_ = false;
   deferred_file_session_.reset();
@@ -338,6 +347,7 @@ void ClipboardController::HandleLocalUpdate(bool external_event) {
     if (changed) {
       ++clipboard_revision_;
       last_files_ = std::move(files); last_text_.clear(); local_files_ = true;
+      ResetLocalImage();
       deferred_local_session_.reset(); deferred_file_session_.reset();
     }
     SendLocalFiles(changed);
@@ -349,6 +359,9 @@ void ClipboardController::HandleLocalUpdate(bool external_event) {
     last_files_.clear(); local_files_ = false; deferred_file_session_.reset();
     SendLocalFiles(true);
   }
+#ifndef __OHOS__
+  if (HandleLocalImage(external_event)) return;
+#endif
   if (!SDL_HasClipboardText()) {
     if (!last_text_.empty()) ++clipboard_revision_;
     last_text_.clear();
@@ -383,6 +396,46 @@ void ClipboardController::HandleLocalUpdate(bool external_event) {
   }
 
   SendToPeers(text);
+}
+
+void ClipboardController::ResetLocalImage() {
+  last_image_hash_.reset();
+  last_image_change_ = 0;
+  deferred_image_.clear();
+  deferred_image_session_.reset();
+}
+
+bool ClipboardController::HandleLocalImage(bool external_event) {
+#ifndef __OHOS__
+  const uint64_t change = Clipboard::ChangeCount();
+  // Linux 没有剪贴板序号，收到 SDL 的外部变更事件后再取一次 PNG。
+  if (last_image_hash_ && ((change && change == last_image_change_) ||
+                           (!change && !external_event))) {
+    SendDeferredLocalImage();
+    return true;
+  }
+  auto png = Clipboard::GetImagePng();
+  if (!png) {
+    if (last_image_hash_) ++clipboard_revision_;
+    ResetLocalImage();
+    return false;
+  }
+  last_image_change_ = Clipboard::ChangeCount();
+  const uint64_t hash = clipboard_image::Hash(*png);
+  if (last_image_hash_ == hash) {
+    SendDeferredLocalImage();
+    return true;
+  }
+  last_image_hash_ = hash;
+  ++clipboard_revision_;
+  last_text_.clear();
+  deferred_local_session_.reset();
+  SendLocalImage(std::move(*png));
+  return true;
+#else
+  (void)external_event;
+  return false;
+#endif
 }
 
 void ClipboardController::SendDeferredLocalText() {

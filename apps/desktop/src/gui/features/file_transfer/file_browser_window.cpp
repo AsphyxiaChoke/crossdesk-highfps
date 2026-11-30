@@ -9,6 +9,7 @@ extern unsigned char fa_solid_900_ttf[];
 extern unsigned int fa_solid_900_ttf_len;
 #include "ui/model_update.h"
 #include "localization.h"
+#include "filesystem_utf8.h"
 #include "application/window_geometry.h"
 #include "application/window_presentation.h"
 #if defined(__APPLE__)
@@ -18,6 +19,10 @@ extern unsigned int fa_solid_900_ttf_len;
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <ole2.h>
+#include <shellapi.h>
+#include <wrl/implements.h>
+#undef CreateDirectory
 #else
 #include <SDL3/SDL.h>
 #endif
@@ -28,7 +33,7 @@ constexpr size_t kMaxVisibleTaskRows = 256;
 slint::SharedString S(std::string_view value) { return slint::SharedString(value); }
 std::string Size(uint64_t bytes) {
   const char* units[] = {"B", "KB", "MB", "GB", "TB"};
-  double value = bytes; int unit = 0;
+  double value = static_cast<double>(bytes); int unit = 0;
   while (value >= 1024 && unit < 4) { value /= 1024; ++unit; }
   char text[64]; std::snprintf(text, sizeof(text), unit ? "%.1f %s" : "%.0f %s", value, units[unit]);
   return text;
@@ -46,7 +51,154 @@ bool Matches(const std::string& text, const std::string& filter) {
   return std::search(text.begin(), text.end(), filter.begin(), filter.end(),
       [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); }) != text.end();
 }
+std::string Utf8Path(const std::filesystem::path& path) {
+  const auto utf8 = path.u8string();
+  return {utf8.begin(), utf8.end()};
 }
+int HexDigit(unsigned char ch) {
+  if (ch >= '0' && ch <= '9') return ch - '0';
+  ch = static_cast<unsigned char>(std::tolower(ch));
+  if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+  return -1;
+}
+bool AsciiEqual(std::string_view left, std::string_view right) {
+  return std::equal(left.begin(), left.end(), right.begin(), right.end(),
+      [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); });
+}
+std::string DecodeDropPath(std::string_view value) {
+  if (value.empty() || value.front() == '#' || value.find('\0') != std::string_view::npos) return {};
+  if (!AsciiEqual(value.substr(0, 7), "file://")) return std::string(value);
+  value.remove_prefix(7);
+  std::string path;
+  if (!value.starts_with('/')) {
+    const auto slash = value.find('/');
+    if (slash == std::string_view::npos) return {};
+    if (AsciiEqual(value.substr(0, slash), "localhost")) value.remove_prefix(slash);
+    else {
+#if defined(_WIN32)
+      path = "//";
+#else
+      return {};
+#endif
+    }
+  }
+  for (size_t i = 0; i < value.size(); ++i) {
+    if (value[i] != '%') { path += value[i]; continue; }
+    if (value.size() - i < 3) return {};
+    const auto high = HexDigit(static_cast<unsigned char>(value[i + 1]));
+    const auto low = HexDigit(static_cast<unsigned char>(value[i + 2]));
+    if (high < 0 || low < 0 || (!high && !low)) return {};
+    path += static_cast<char>(high * 16 + low);
+    i += 2;
+  }
+#if defined(_WIN32)
+  if (path.size() > 3 && path[0] == '/' && path[2] == ':' && path[3] == '/')
+    path.erase(0, 1);
+#endif
+  return path;
+}
+}
+#if defined(_WIN32)
+// Slint 1.17 的 winit 后端不把系统文件拖放转给 DropArea，只在本窗口接入 CF_HDROP。
+struct FileBrowserWindow::WindowsDropRegistration {
+  using ClassicCom = Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>;
+  struct Target final : Microsoft::WRL::RuntimeClass<ClassicCom, IDropTarget> {
+    Target(FileBrowserWindow& browser, HWND hwnd) : owner(&browser), window(hwnd) {}
+
+    HRESULT STDMETHODCALLTYPE DragEnter(IDataObject* data, DWORD, POINTL point, DWORD* effect) override {
+      auto format = FileFormat();
+      file_drop = data && data->QueryGetData(&format) == S_OK;
+      return DragOver(0, point, effect);
+    }
+    HRESULT STDMETHODCALLTYPE DragOver(DWORD, POINTL point, DWORD* effect) override {
+      if (!effect) return E_POINTER;
+      *effect = file_drop && Side(point) >= 0 ? *effect & DROPEFFECT_COPY : DROPEFFECT_NONE;
+      return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE DragLeave() override {
+      file_drop = false;
+      return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Drop(IDataObject* data, DWORD, POINTL point, DWORD* effect) override {
+      if (!effect) return E_POINTER;
+      const auto copy_allowed = (*effect & DROPEFFECT_COPY) != 0;
+      *effect = DROPEFFECT_NONE;
+      file_drop = false;
+      const auto side = Side(point);
+      if (!copy_allowed || side < 0 || !data) return S_OK;
+      try {
+        auto format = FileFormat();
+        STGMEDIUM storage{};
+        if (FAILED(data->GetData(&format, &storage))) return S_OK;
+        const std::unique_ptr<STGMEDIUM, decltype(&ReleaseStgMedium)> medium(&storage, &ReleaseStgMedium);
+        if (storage.tymed != TYMED_HGLOBAL || !storage.hGlobal) return S_OK;
+        const auto drop = reinterpret_cast<HDROP>(storage.hGlobal);
+        const auto count = DragQueryFileW(drop, UINT_MAX, nullptr, 0);
+        if (side == 1 && count > kMaxTransferTopLevelPaths) {
+          if (owner) owner->Notice(owner->Error("too_many_drop_paths"), true);
+          return S_OK;
+        }
+        std::vector<std::string> paths;
+        const auto limit = (std::min)(count, static_cast<UINT>(kMaxTransferTopLevelPaths));
+        paths.reserve(limit);
+        for (UINT i = 0; i < limit; ++i) {
+          const auto length = DragQueryFileW(drop, i, nullptr, 0);
+          if (!length) continue;
+          std::wstring filename(static_cast<size_t>(length) + 1, L'\0');
+          if (!DragQueryFileW(drop, i, filename.data(), length + 1)) continue;
+          filename.resize(length);
+          paths.push_back(Utf8Path(std::filesystem::path(filename)));
+        }
+        if (owner && owner->DropExternalPaths(side == 1, paths)) *effect = DROPEFFECT_COPY;
+      } catch (const std::exception&) {
+        return E_FAIL;
+      }
+      return S_OK;
+    }
+
+    FileBrowserWindow* owner;
+
+   private:
+    static FORMATETC FileFormat() {
+      return {CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+    }
+    int Side(POINTL point) const {
+      if (!owner || !owner->Visible()) return -1;
+      POINT client{point.x, point.y};
+      if (!ScreenToClient(window, &client)) return -1;
+      const float scale = owner->window_->window().scale_factor();
+      if (!(scale > 0.0f)) return -1;
+      return owner->window_->invoke_external_drop_target(
+          static_cast<float>(client.x) / scale, static_cast<float>(client.y) / scale);
+    }
+    HWND window;
+    bool file_drop = false;
+  };
+
+  WindowsDropRegistration(FileBrowserWindow& owner, HWND hwnd) : window(hwnd) {
+    if (FAILED(OleInitialize(nullptr))) return;
+    ole_initialized = true;
+    target = Microsoft::WRL::Make<Target>(owner, window);
+    if (!target) return;
+    auto result = RegisterDragDrop(window, target.Get());
+    // winit 原生目标已注册，但其文件事件在 Slint 后端被忽略。
+    if (result == DRAGDROP_E_ALREADYREGISTERED && SUCCEEDED(RevokeDragDrop(window)))
+      result = RegisterDragDrop(window, target.Get());
+    registered = SUCCEEDED(result);
+  }
+  ~WindowsDropRegistration() {
+    if (target) target->owner = nullptr;
+    if (registered) RevokeDragDrop(window);
+    target.Reset();
+    if (ole_initialized) OleUninitialize();
+  }
+
+  HWND window;
+  Microsoft::WRL::ComPtr<Target> target;
+  bool ole_initialized = false, registered = false;
+};
+#endif
+
 std::string FileBrowserWindow::Tr(const char* chinese, const char* english) const { return chinese_ ? chinese : english; }
 FileBrowserWindow::FileBrowserWindow(FileTransferManager& transfers, std::string remote,
     bool controller, int language)
@@ -172,6 +324,20 @@ FileBrowserWindow::FileBrowserWindow(FileTransferManager& transfers, std::string
     return QueueTransfer(payload->remote, *payload->paths, payload->target_directory);
   });
   window_->on_cancel_drag([this] { CancelDrag(); });
+  window_->on_operation([this](bool remote, Operation kind, slint::SharedString path) {
+    OpenOperation(remote, kind, std::string(path));
+  });
+  window_->on_submit_operation([this](slint::SharedString name) { SubmitOperation(std::string(name)); });
+  window_->on_cancel_operation([this] { CancelOperation(); });
+  window_->on_send_entry([this](bool remote, slint::SharedString path) {
+    TransferEntry(remote, std::string(path));
+  });
+  window_->on_accept_external_drop([](const slint::DataTransfer& data) {
+    return !data.has_user_data() && data.has_plain_text();
+  });
+  window_->on_external_drop([this](bool remote, const slint::DataTransfer& data) {
+    return DropExternalText(remote, data);
+  });
   window_->on_transfer([this](bool download) { Transfer(download); });
   window_->on_cancel_task([this](int id) { transfers_.CancelBrowserTransfer(remote_, static_cast<uint32_t>(id)); });
   window_->on_clear_finished([this] {
@@ -183,11 +349,21 @@ FileBrowserWindow::FileBrowserWindow(FileTransferManager& transfers, std::string
   });
   window_->window().on_close_requested([this] {
     show_pending_ = false;
+    CancelOperation();
     CancelDrag();
+#if defined(_WIN32)
+    windows_drop_.reset();
+#endif
     window_->hide(); return slint::CloseRequestResponse::KeepWindowShown;
   });
   Navigate(false, ""); Navigate(true, "");
 }
+FileBrowserWindow::~FileBrowserWindow() {
+#if defined(_WIN32)
+  windows_drop_.reset();
+#endif
+}
+
 void FileBrowserWindow::SetPeerName(const std::string& name) {
   const auto text = S(name.empty() ? Tr("远端设备", "Remote device") : name);
   if (window_->get_peer_name() != text) window_->set_peer_name(text);
@@ -266,13 +442,16 @@ void FileBrowserWindow::ShowWhenReady() {
   if (!ConfigureWhiteWindowChrome(window_->window().appkit_view())) return;
 #endif
   if (!CenterOnScreen()) return;
+#if defined(_WIN32)
+  windows_drop_ = std::make_unique<WindowsDropRegistration>(*this, window_->window().win32_hwnd());
+#endif
   show_pending_ = false;
   window_->show();
 }
 void FileBrowserWindow::OpenDirectory(bool remote, const std::string& path) {
   const auto& pane = panes_[remote];
-  if (!SessionConnected() || !pane.loaded || pane.busy || !pane.error.empty() ||
-      window_->get_drag_active()) return;
+  if (!SessionConnected() || !pane.loaded || pane.busy || pane.operation_request ||
+      !pane.error.empty() || window_->get_drag_active() || operation_dialog_) return;
   // Resolve the menu target by path, never by a row index that can change.
   const auto entry = std::find_if(pane.entries.begin(), pane.entries.end(), [&](const auto& item) {
     return item.row.directory && std::string_view(item.row.path) == path;
@@ -283,6 +462,7 @@ void FileBrowserWindow::Navigate(bool remote, const std::string& path, bool tree
   if (window_->get_drag_active()) CancelDrag();
   if (remote && !transfers_.BrowserConnected(remote_)) { Notice(Error("disconnected"), true); return; }
   auto& pane = panes_[remote];
+  if (pane.operation_request) return;
   for (auto it = requests_.begin(); it != requests_.end();) {
     if (it->second.remote == remote && it->second.tree == tree &&
         (!tree || it->second.path == path)) {
@@ -294,7 +474,7 @@ void FileBrowserWindow::Navigate(bool remote, const std::string& path, bool tree
   requests_[id] = {remote, tree, path};
   if (!tree) {
     pane.request = id; pane.busy = true; pane.error.clear(); pane.loading.clear();
-    pane.selected.clear(); UpdatePane(remote);
+    pane.select_after_list.clear(); pane.selected.clear(); UpdatePane(remote);
   }
 }
 void FileBrowserWindow::SortEntries(Pane& pane) {
@@ -332,8 +512,9 @@ void FileBrowserWindow::UpdatePane(bool remote) {
     rows.push_back(std::move(entry));
   }
   ui::UpdateModelRows(*pane.rows, std::move(rows));
-  const auto summary = pane.busy
-      ? pane.loading.empty() ? Tr("正在读取目录…", "Loading folder…") : pane.loading
+  const bool busy = pane.busy || pane.operation_request != 0;
+  const auto summary = pane.operation_request ? Tr("正在处理…", "Applying changes…")
+      : pane.busy ? (pane.loading.empty() ? Tr("正在读取目录…", "Loading folder…") : pane.loading)
       : std::to_string(pane.rows->row_count()) + Tr(" 项", " items");
   const bool up = pane.loaded && !pane.parent.empty() && pane.path != pane.parent;
   const bool all = selectable > 0 && pane.selected.size() == selectable;
@@ -343,7 +524,7 @@ void FileBrowserWindow::UpdatePane(bool remote) {
     window_->set_remote_current_path(S(pane.path));
     window_->set_remote_filter(S(pane.filter));
     window_->set_remote_hidden(pane.show_hidden);
-    window_->set_remote_busy(pane.busy); window_->set_remote_status(S(summary));
+    window_->set_remote_busy(busy); window_->set_remote_status(S(summary));
     window_->set_remote_error(S(pane.error)); window_->set_remote_up(up);
     window_->set_remote_selected(static_cast<int>(pane.selected.size())); window_->set_remote_all(all);
   } else {
@@ -352,7 +533,7 @@ void FileBrowserWindow::UpdatePane(bool remote) {
     window_->set_local_current_path(S(pane.path));
     window_->set_local_filter(S(pane.filter));
     window_->set_local_hidden(pane.show_hidden);
-    window_->set_local_busy(pane.busy); window_->set_local_status(S(summary));
+    window_->set_local_busy(busy); window_->set_local_status(S(summary));
     window_->set_local_error(S(pane.error)); window_->set_local_up(up);
     window_->set_local_selected(static_cast<int>(pane.selected.size())); window_->set_local_all(all);
   }
@@ -381,12 +562,14 @@ void FileBrowserWindow::UpdateTree(bool remote) {
     append(append, pane.path, Name(pane.path), 0);
   ui::UpdateModelRows(*pane.tree, std::move(rows));
 }
+bool FileBrowserWindow::DirectoryReady(bool remote) const {
+  const auto& pane = panes_[remote];
+  const auto input = remote ? window_->get_remote_path() : window_->get_local_path();
+  return pane.loaded && !pane.busy && !pane.operation_request && pane.error.empty() &&
+      !pane.path.empty() && pane.path != "@roots" && std::string_view(input) == pane.path;
+}
 bool FileBrowserWindow::TransferReady() const {
-  return window_->get_connected() && panes_[0].loaded && panes_[1].loaded &&
-      !panes_[0].busy && !panes_[1].busy && panes_[0].error.empty() && panes_[1].error.empty() &&
-      panes_[0].path != "@roots" && panes_[1].path != "@roots" &&
-      std::string(window_->get_local_path()) == panes_[0].path &&
-      std::string(window_->get_remote_path()) == panes_[1].path;
+  return window_->get_connected() && !operation_dialog_ && DirectoryReady(false) && DirectoryReady(true);
 }
 bool FileBrowserWindow::SessionConnected() const {
   // A peer can reconnect with the same ID between UI ticks. Its old window
@@ -454,7 +637,8 @@ void FileBrowserWindow::CancelDrag() {
 }
 bool FileBrowserWindow::QueueTransfer(bool download, const std::vector<std::string>& paths,
                                       const std::string& destination) {
-  if (paths.empty() || !TransferReady() || !SessionConnected()) return false;
+  if (paths.empty() || !DirectoryReady(!download) || destination != panes_[!download].path ||
+      !SessionConnected() || operation_dialog_) return false;
   transfers_.browser().Copy(remote_, paths, destination, download);
   Notice(Tr("正在准备传输 → ", "Preparing transfer → ") + destination, false);
   panes_[download].selected.clear(); UpdatePane(download);
@@ -466,8 +650,141 @@ void FileBrowserWindow::Transfer(bool download) {
   const std::vector<std::string> paths(source.selected.begin(), source.selected.end());
   QueueTransfer(download, paths, panes_[!download].path);
 }
+void FileBrowserWindow::TransferEntry(bool remote, const std::string& path) {
+  if (!TransferReady()) return;
+  const auto& source = panes_[remote];
+  const auto row = std::find_if(source.entries.begin(), source.entries.end(), [&](const auto& entry) {
+    return !entry.row.link && std::string_view(entry.row.path) == path;
+  });
+  if (row == source.entries.end()) return;
+  if (source.selected.contains(path)) Transfer(remote);
+  else QueueTransfer(remote, {path}, panes_[!remote].path);
+}
+void FileBrowserWindow::OpenOperation(bool remote, Operation kind, const std::string& path) {
+  if (operation_dialog_ || window_->get_drag_active() || !DirectoryReady(remote) || !SessionConnected()) return;
+  const auto& pane = panes_[remote];
+  EntryOperation action{kind, remote, pane.path, {}};
+  std::string item_name;
+  if (kind != Operation::NewFolder) {
+    if (!path.empty() && (kind == Operation::Rename || !pane.selected.contains(path)))
+      action.paths.push_back(path);
+    else action.paths.assign(pane.selected.begin(), pane.selected.end());
+    if (action.paths.empty() || (kind == Operation::Rename && action.paths.size() != 1)) return;
+    if (action.paths.size() > kMaxRemoveEntries) { Notice(Error("too_many_remove_entries"), true); return; }
+    if (action.paths.size() == 1) {
+      const auto entry = std::find_if(pane.entries.begin(), pane.entries.end(), [&](const auto& item) {
+        return !item.row.link && std::string_view(item.row.path) == action.paths.front();
+      });
+      if (entry == pane.entries.end()) return;
+      item_name = std::string(entry->row.name);
+    }
+  }
+  const bool removing = kind == Operation::Remove;
+  std::string detail;
+  if (removing) {
+    const auto object = action.paths.size() == 1
+        ? Tr("“", "\"") + item_name + Tr("”", "\"")
+        : std::to_string(action.paths.size()) + Tr(" 项", " items");
+    if (remote) detail = Tr("将删除远端", "Delete ") + object +
+        Tr("。", " from the remote computer?");
+    else detail = Tr("将删除本机", "Delete ") + object +
+        Tr("。", " from this computer?");
+  }
+  operation_dialog_ = std::move(action);
+  window_->set_operation_name(S(kind == Operation::Rename ? item_name : ""));
+  window_->set_operation_detail(S(detail));
+  window_->set_operation_delete(removing);
+  window_->set_operation_title(S(removing ? Tr("确认删除", "Confirm deletion")
+      : kind == Operation::Rename ? Tr("重命名", "Rename") : Tr("新建文件夹", "New folder")));
+  window_->invoke_focus_operation();
+  UpdateAvailability();
+}
+void FileBrowserWindow::SubmitOperation(const std::string& name) {
+  if (!operation_dialog_ || (operation_dialog_->kind != Operation::Remove && name.empty())) return;
+  auto action = std::move(*operation_dialog_);
+  CancelOperation();
+  if (!SessionConnected() || !DirectoryReady(action.remote) || panes_[action.remote].path != action.directory) {
+    Notice(Error("directory_unavailable"), true);
+    return;
+  }
+  auto& browser = transfers_.browser();
+  auto& pane = panes_[action.remote];
+  const bool local = !action.remote;
+  switch (action.kind) {
+    case Operation::NewFolder:
+      pane.operation_request = browser.CreateDirectory(remote_, action.directory, name, local);
+      break;
+    case Operation::Rename:
+      pane.operation_request = browser.RenameEntry(remote_, action.paths.front(), name, local);
+      break;
+    case Operation::Remove:
+      pane.operation_request = browser.RemoveEntries(remote_, action.paths, local);
+      break;
+  }
+  pane.operation = action.kind;
+  UpdatePane(action.remote);
+}
+void FileBrowserWindow::CancelOperation() {
+  if (!operation_dialog_) return;
+  operation_dialog_.reset();
+  window_->set_operation_title(S(""));
+  window_->invoke_focus_browser();
+  UpdateAvailability();
+}
+bool FileBrowserWindow::DropExternalText(bool remote, const slint::DataTransfer& data) {
+  if (data.has_user_data()) return false;
+  const auto text = data.plain_text();
+  if (!text) return false;
+  std::string_view remaining(*text);
+  if (remaining.starts_with("\xEF\xBB\xBF")) remaining.remove_prefix(3);
+  std::vector<std::string> paths;
+  while (!remaining.empty()) {
+    const auto newline = remaining.find('\n');
+    auto line = remaining.substr(0, newline);
+    if (line.ends_with('\r')) line.remove_suffix(1);
+    auto path = DecodeDropPath(line);
+    if (!path.empty()) paths.push_back(std::move(path));
+    if (newline == std::string_view::npos) break;
+    remaining.remove_prefix(newline + 1);
+  }
+  return DropExternalPaths(remote, paths);
+}
+bool FileBrowserWindow::DropExternalPaths(bool remote, const std::vector<std::string>& paths) {
+  if (!SessionConnected() || operation_dialog_ || window_->get_drag_active() ||
+      (remote && !DirectoryReady(true)) || (!remote && panes_[0].operation_request)) return false;
+  std::vector<std::string> sources;
+  for (const auto& text : paths) {
+    if (text.empty() || text.find('\0') != std::string::npos) continue;
+    std::filesystem::path path;
+    try { path = PathFromUtf8(text); } catch (const std::exception&) { continue; }
+    if (!path.is_absolute()) continue;
+    std::error_code ec;
+    const auto status = std::filesystem::status(path, ec);
+    if (ec || (!std::filesystem::is_directory(status) && !std::filesystem::is_regular_file(status))) continue;
+    if (remote) {
+      sources.push_back(text);
+      if (sources.size() > kMaxTransferTopLevelPaths) {
+        Notice(Error("too_many_drop_paths"), true);
+        return false;
+      }
+    } else {
+      path = std::filesystem::canonical(path, ec);
+      if (ec) continue;
+      SelectSource(false);
+      if (std::filesystem::is_directory(status)) Navigate(false, Utf8Path(path));
+      else {
+        Navigate(false, Utf8Path(path.parent_path()));
+        panes_[0].select_after_list = Utf8Path(path.filename());
+      }
+      window_->invoke_focus_browser();
+      return true;
+    }
+  }
+  return remote && QueueTransfer(false, sources, panes_[1].path);
+}
 void FileBrowserWindow::Notice(const std::string& message, bool error) {
   window_->set_notice(S(message)); window_->set_notice_error(error);
+  window_->invoke_show_notice();
 }
 std::string FileBrowserWindow::Error(const std::string& code) const {
   if (code == "timeout") return Tr("远端未响应，请确认两端已更新至支持文件浏览的版本后重试。", "Peer did not respond. Update both ends to a version that supports file browsing, then retry.");
@@ -482,6 +799,15 @@ std::string FileBrowserWindow::Error(const std::string& code) const {
   if (code == "file_unreadable") return Tr("文件无法读取，可能已移动或无访问权限。", "Cannot read a file. It may have moved or access was denied.");
   if (code == "busy") return Tr("请求较多，请稍后重试。", "Too many pending requests. Try again shortly.");
   if (code == "already_finished") return Tr("任务已结束，无需取消。", "This transfer has already finished.");
+  if (code == "invalid_name") return Tr("名称无效，请输入不含特殊符号且不以空格或句点结尾的名称。", "Enter a valid name without reserved characters or trailing spaces or periods.");
+  if (code == "already_exists") return Tr("目标位置已有同名文件或文件夹。", "A file or folder with that name already exists.");
+  if (code == "protected_path") return Tr("无法修改受保护的目录。", "This directory is protected.");
+  if (code == "create_directory_failed") return Tr("无法新建文件夹，请检查目标目录权限。", "Cannot create the folder. Check the destination permissions.");
+  if (code == "rename_failed") return Tr("无法重命名，项目可能已移动、被占用或无修改权限。", "Cannot rename the item. It may have moved, be in use, or be protected.");
+  if (code == "remove_failed") return Tr("无法删除全部所选项。目录将刷新，请查看剩余项目。", "Some selected items could not be deleted. Refreshing the folder to show what remains.");
+  if (code == "too_many_remove_entries") return Tr("每次最多删除 256 项，请减少选择。", "Select at most 256 items to delete at a time.");
+  if (code == "too_many_drop_paths") return Tr("每次最多拖入 4096 项，请分批拖入。", "Drop at most 4096 items at a time.");
+  if (code == "unsupported") return Tr("远端版本暂不支持此文件管理操作，请更新远端版本。", "The remote version does not support this file operation. Update the remote app.");
   return Tr("操作失败，请检查所选路径与文件权限后重试。", "Operation failed. Check the paths and file permissions, then retry.");
 }
 bool FileBrowserWindow::Tick() {
@@ -492,8 +818,12 @@ bool FileBrowserWindow::Tick() {
     disconnected_ = true;
     show_pending_ = false;
     window_->set_connected(false);
+    CancelOperation();
     CancelDrag();
     requests_.clear();
+#if defined(_WIN32)
+    windows_drop_.reset();
+#endif
     window_->hide();
     return false;
   }
@@ -510,6 +840,22 @@ bool FileBrowserWindow::Tick() {
                     : Tr("已加入传输队列", "Added to transfer queue")
                   : Error(event.result.value("error", "unknown")), !ok);
       if (ok) refresh_at_ = now + std::chrono::seconds(1);
+      continue;
+    }
+    if (event.id == panes_[0].operation_request || event.id == panes_[1].operation_request) {
+      const bool remote = event.id == panes_[1].operation_request;
+      auto& pane = panes_[remote];
+      pane.operation_request = 0;
+      const bool ok = event.result.value("ok", false);
+      const auto error = event.result.value("error", "");
+      if (ok || (pane.operation == Operation::Remove && error != "unsupported")) {
+        Navigate(remote, pane.path);
+      } else UpdatePane(remote);
+      if (ok) {
+        if (pane.operation == Operation::NewFolder) Notice(Tr("已新建文件夹", "Folder created"), false);
+        else if (pane.operation == Operation::Rename) Notice(Tr("已重命名", "Item renamed"), false);
+        else Notice(Tr("已删除所选项", "Selected items deleted"), false);
+      } else Notice(Error(error), true);
       continue;
     }
     const auto found = requests_.find(event.id);
@@ -571,6 +917,17 @@ bool FileBrowserWindow::Tick() {
           pane.path = path; pane.parent = event.result.at("parent").get<std::string>();
           if (request.path.empty()) pane.home = path;
           pane.entries = std::move(sortable); pane.error.clear(); pane.loaded = true;
+          if (!pane.select_after_list.empty()) {
+            const auto found_entry = std::find_if(pane.entries.begin(), pane.entries.end(), [&](const auto& entry) {
+              return !entry.row.link && std::string_view(entry.row.name) == pane.select_after_list;
+            });
+            if (found_entry != pane.entries.end()) {
+              pane.filter.clear();
+              if (pane.select_after_list.starts_with('.')) pane.show_hidden = true;
+              pane.selected.insert(std::string(found_entry->row.path));
+            }
+            pane.select_after_list.clear();
+          }
           SortEntries(pane);
           pane.expanded.insert(path);
         }
@@ -643,7 +1000,8 @@ bool FileBrowserWindow::Tick() {
       (failed_count ? " · " + std::to_string(failed_count) + Tr(" 项失败", " failed") : "");
   window_->set_task_summary(S(summary));
   ui::UpdateModelRows(*tasks_, std::move(rows));
-  if (!window_->get_drag_active() && refresh_at_ != std::chrono::steady_clock::time_point{} && now >= refresh_at_) {
+  if (!operation_dialog_ && !window_->get_drag_active() &&
+      refresh_at_ != std::chrono::steady_clock::time_point{} && now >= refresh_at_) {
     refresh_at_ = {};
     for (int side = 0; side < 2; ++side)
       if (panes_[side].loaded && !panes_[side].busy && panes_[side].selected.empty() &&

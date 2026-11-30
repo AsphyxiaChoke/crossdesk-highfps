@@ -110,7 +110,7 @@ DeskHub connections are muted by default. Enable sound with **Select → More �
 
 ## Session controls
 
-Each connection opens its own control window. The first connection uses the default window size. Reconnecting restores the last windowed size for that device. You can view multiple devices at once. Focus a window to direct keyboard and mouse input to that device. Closing a control window disconnects that device and leaves the other connections running. If DeskHub is using the device, its preview stays connected. Expand the control bar if it is collapsed, and hover over icons to see their tooltips.
+Each connection opens its own control window. The first connection uses the default window size. Reconnecting restores the last windowed size for that device. You can view multiple devices at once. Focus a window to direct keyboard and mouse input to that device. Closing a control window disconnects that device and leaves the other connections running. If an established standalone session loses its connection, the window stays open for up to four attempts within 15 seconds. Disconnecting manually, an authentication refusal, or expiry ends the session. If DeskHub is using the device, its preview stays connected. Expand the control bar if it is collapsed, and hover over icons to see their tooltips.
 
 | Control | Action |
 | --- | --- |
@@ -119,7 +119,7 @@ Each connection opens its own control window. The first connection uses the defa
 | Mouse | Enable / release remote mouse control |
 | Speaker | Play / mute remote audio |
 | Folder | Open the dual-pane file browser and transfer files or folders between local and remote directories |
-| Video settings | Adjust video quality, capture frame rate, supported remote display resolution, and video preference |
+| Video settings | Adjust video quality, capture frame rate, supported remote display resolution, and video preference. **Fit Window** uses the current video area in physical pixels, choosing the nearest aspect ratio first and then the nearest pixel area. |
 | Network statistics | Inspect traffic, packet loss, frame rate, resolution, direct / relay mode, encryption status, the remote encoder, and the local decoder |
 | Privacy screen | Enable or disable the host's privacy screen; hover to see its status and available actions |
 | Fullscreen | Enter / exit fullscreen |
@@ -128,6 +128,8 @@ Each connection opens its own control window. The first connection uses the defa
 When a controller connects, the host shows **Controlled** and the number of connected devices to the left of the **☰** menu in the upper-right corner of the main window. Select **Controlled** to open a dropdown listing the controllers. From there you can send a file or disconnect a session. Click outside the dropdown or press Esc to close it.
 
 Desktop clients synchronize text clipboard contents. Configure the receiving directory under **Settings → General → File Save Path**. Closing the main window hides it and keeps the app running; use the system tray or menu-bar exit command to quit completely.
+
+With screenshot sharing available on both desktop clients, copy a screenshot and return to the control window, then paste it into an app on the other computer that accepts images. You can also copy a screenshot remotely and paste it locally. The PNG limit is 16 MiB. Windows accepts PNG and bitmap formats, macOS accepts PNG and TIFF, and Linux uses the PNG format offered by the screenshot tool. File lists take precedence when the clipboard offers both files and an image.
 
 Windows, macOS, and Linux desktop clients support bidirectional file copy and paste when both ends use a version with on-demand pasting. Copy files in the system file manager and return to the current remote session to synchronize the file list only. The transfer starts when you paste on the other computer, using the context menu or `Ctrl+V` on Windows/Linux and `⌘V` in macOS Finder. A compact receiving progress card appears on the destination computer, and the original paste continues automatically after downloading; no second paste is needed. You can also copy remotely and paste locally without opening the transfer window.
 
@@ -153,7 +155,11 @@ Network statistics show the host encoder and controller decoder actually in use,
 
 Open the folder button in the session toolbar to view local and remote file lists side by side. Enter a path, go to the parent directory, filter by name, select files or folders, then click **Send to remote** / **Send to local**, or drag between panes. The destination directory must exist; conflicting names are saved under an alternate name. Remote directory browsing requires a compatible host.
 
-The task list shows transfer status and progress, with controls to cancel unfinished tasks and clear completed records. Paths, filenames, and completion states in the image are illustrative.
+Use the toolbar in either pane to open Home, Desktop, Downloads, Docs, or Drives. A missing shortcut folder opens that computer's home folder. Use the toolbar or a file's context menu to create folders, rename items, or delete them. **F5** refreshes both panes, **F2** renames the selected item, and **Del** opens the confirmation dialog. You can delete up to 256 items at a time. Deletion cannot be undone. Remote file operations require support on the other computer.
+
+On Windows, drop files or folders from File Explorer into the remote pane to upload them to its current folder, preserving the folder structure. Drop into the local pane to open the folder or select the file in its parent folder.
+
+Each desktop file transfer session sends up to six files at once and starts queued files as slots become free. The task list shows transfer status and progress, with controls to cancel unfinished tasks and clear completed records. Paths, filenames, and completion states in the image are illustrative.
 
 <p align="center">
   <img src="images/desktop-files-en.png" width="960" alt="File transfer window with local and remote file lists, transfer direction, and task status; all data is illustrative" />
@@ -164,6 +170,18 @@ The task list shows transfer status and progress, with controls to cancel unfini
 After connecting, open **Video settings** (the sliders icon) in the toolbar. Choose low / medium / high quality, **30 / 60 fps**, and frame-rate priority / quality priority / balanced adaptation. Changes are sent to the current host without reconnecting; actual results depend on the network, device, and encoder. For older hosts that do not support live video settings, the menu explains the limitation and disables the options.
 
 Adjust horizontal and vertical scrolling under **Video settings → Scroll sensitivity**. The controller remembers the value for each host and restores it on reconnect. DeskHub group control uses each host’s own scroll sensitivity.
+
+### Game Mouse
+
+When both Windows devices support relative mouse input, open **UU Control Center** in the standalone remote window and scroll down to **Game Mouse**:
+
+- **Auto** (default): Locks the mouse for continuous camera movement when the host hides its cursor. When holding Alt or opening a map or menu makes the host cursor visible, normal pointing returns. Lock resumes when the host hides the cursor again.
+- **Lock**: Keeps relative movement active for applications that do not report cursor visibility correctly.
+- **Off**: Keeps normal pointing active.
+
+Press **Ctrl+Alt+M** to release the mouse temporarily, and press it again to resume the selected mode. The mouse also releases on focus loss, minimize, open panels or dialogs, and disconnection. Use **Pointer sensitivity** to adjust camera movement.
+
+For an installed Windows host, update the client, background service, and session helper together.
 
 For Windows, macOS, and Linux X11 hosts, **Video settings → Resolution** also lists supported desktop resolutions for the selected monitor. Changes take effect without reconnecting; when the last controller disconnects, the display mode from before the first change is restored. Linux requires X11 capture and a RandR-capable display server. Wayland, XWayland, and custom scaling or panning configurations are not supported. Choices come from the monitor or virtual display server; no additional modes are created for virtual screens that expose only one mode.
 

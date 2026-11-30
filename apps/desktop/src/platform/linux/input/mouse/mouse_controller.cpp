@@ -105,6 +105,7 @@ int PlatformMouseController::SendMouseCommand(RemoteAction remote_action,
   if (remote_action.type != ControlType::mouse) {
     return 0;
   }
+  if (remote_action.m.relative) return -1;
 
   if (use_wayland_portal_) {
     const int ret = SendWaylandMouseCommand(remote_action, display_index);

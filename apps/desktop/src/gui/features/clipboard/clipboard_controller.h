@@ -16,6 +16,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include "clipboard.h"
 #include "clipboard_file_transfer.h"
@@ -68,7 +69,15 @@ private:
   struct WebSession;
   struct FileSession;
   bool FileSessionActive(const std::string& remote_id, const std::shared_ptr<FileSession>& session);
+  bool SendFileChannelPacket(const std::string& remote_id,
+                             const std::shared_ptr<FileSession>& session,
+                             std::string_view packet);
   void SendLocalFiles(bool changed);
+  bool HandleLocalImage(bool external_event);
+  void SendLocalImage(std::vector<uint8_t> png);
+  void SendDeferredLocalImage();
+  void ResetLocalImage();
+  void ApplyPendingImage();
   void ApplyPendingFiles();
   void StopFiles();
   void ClearFileOffer();
@@ -111,6 +120,19 @@ private:
     uint32_t token;
   };
   std::optional<PendingFiles> pending_files_;
+  struct PendingImage {
+    std::string remote;
+    std::weak_ptr<FileSession> session;
+    std::vector<uint8_t> png;
+    uint64_t revision;
+  };
+  std::optional<PendingImage> pending_image_;
+  // 以下图片发送和去重状态只在 UI 线程使用。
+  std::optional<uint64_t> last_image_hash_;
+  uint64_t last_image_change_ = 0;
+  uint32_t next_image_token_ = 0;
+  std::vector<uint8_t> deferred_image_;
+  std::weak_ptr<gui_detail::RemoteSession> deferred_image_session_;
   std::optional<PendingFiles> file_offer_;
   std::mutex file_progress_mutex_;
   std::atomic<uint64_t> next_file_progress_id_{0};

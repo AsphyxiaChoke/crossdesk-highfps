@@ -9,6 +9,9 @@
 
 #include "clipboard_file_promise.h"
 
+#include <array>
+#include <cstddef>
+#include <cstring>
 #include <functional>
 #include <cstdint>
 #include <optional>
@@ -16,6 +19,14 @@
 #include <vector>
 
 namespace crossdesk {
+
+inline constexpr size_t kMaxClipboardImageBytes = 16 * 1024 * 1024;
+
+inline bool IsClipboardPng(const uint8_t* data, size_t size) {
+  constexpr std::array<uint8_t, 8> signature{137, 80, 78, 71, 13, 10, 26, 10};
+  return data && size >= signature.size() && size <= kMaxClipboardImageBytes &&
+         std::memcmp(data, signature.data(), signature.size()) == 0;
+}
 
 class Clipboard {
  public:
@@ -34,6 +45,9 @@ class Clipboard {
   // over a file manager's accompanying text representation. No move/delete.
   static std::optional<std::vector<std::string>> GetFiles();
   static bool SetFiles(const std::vector<std::string>& paths);
+  // 只在 UI 线程调用；同时存在文件列表时优先处理文件。
+  static std::optional<std::vector<uint8_t>> GetImagePng();
+  static bool SetImagePng(const uint8_t* data, size_t size);
   static uint64_t ChangeCount();
   // Publish metadata only. File contents are requested by an actual OS paste.
   // Keep enumerators distinct from X11 macros, including None and Success.
