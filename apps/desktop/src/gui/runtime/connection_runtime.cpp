@@ -42,6 +42,17 @@ bool GuiRuntime::HasActiveSession() {
                      });
 }
 
+void GuiRuntime::ConfigureFileOnlySession(const std::shared_ptr<RemoteSession>& props) {
+  props->file_only_ = true;
+  props->file_only_open_pending_ = true;
+  props->file_only_browser_opened_ = false;
+  props->file_only_connected_at_ = {};
+  props->stream_window_open_ = false;
+  props->control_mouse_ = false;
+  props->enable_mouse_control_ = false;
+  MuteRemoteAudio(props);
+}
+
 void GuiRuntime::MuteRemoteAudio(const std::shared_ptr<RemoteSession>& props) {
   if (!props) return;
   std::lock_guard delivery_lock(audio_delivery_mutex_);
@@ -106,8 +117,9 @@ void GuiRuntime::HandlePendingRejoins() {
     // report its result even when this device is absent from the presence
     // cache (for example, a newly added DeskHub device). A failed presence
     // probe has no auth callback and would leave the prompt validating forever.
-    ConnectTo(props->remote_id_, props->remote_password_,
-              props->remember_password_, true, props->wall_managed_.load());
+    const bool file_only = props->file_only_.load();
+    ConnectTo(props->remote_id_, props->remote_password_, props->remember_password_,
+              true, props->wall_managed_.load() && !file_only, file_only);
   }
 }
 
@@ -117,6 +129,7 @@ void GuiRuntime::CancelPendingConnection(const std::string& remote_id) {
   std::lock_guard lock(pending_presence_probe_mutex_);
   if (pending_presence_remote_id_ != remote_id) return;
   pending_presence_probe_ = false;
+  pending_presence_file_only_ = false;
   pending_presence_result_ready_ = false;
   pending_presence_online_ = false;
   pending_presence_remote_id_.clear();
@@ -128,6 +141,7 @@ void GuiRuntime::HandlePendingPresenceProbe() {
   bool has_action = false;
   bool should_connect = false;
   bool remember_password = false;
+  bool file_only = false;
   std::string remote_id;
   std::string password;
 
@@ -142,8 +156,10 @@ void GuiRuntime::HandlePendingPresenceProbe() {
     remote_id = pending_presence_remote_id_;
     password = pending_presence_password_;
     remember_password = pending_presence_remember_password_;
+    file_only = pending_presence_file_only_;
 
     pending_presence_probe_ = false;
+    pending_presence_file_only_ = false;
     pending_presence_result_ready_ = false;
     pending_presence_online_ = false;
     pending_presence_remote_id_.clear();
@@ -156,7 +172,7 @@ void GuiRuntime::HandlePendingPresenceProbe() {
   }
 
   if (should_connect) {
-    ConnectTo(remote_id, password.c_str(), remember_password, true);
+    ConnectTo(remote_id, password.c_str(), remember_password, true, false, file_only);
     return;
   }
 
@@ -177,6 +193,7 @@ void GuiRuntime::HandlePresenceProbeTimeout() {
       presence_probe_timed_out = true;
       presence_remote_id = pending_presence_remote_id_;
       pending_presence_probe_ = false;
+      pending_presence_file_only_ = false;
       pending_presence_result_ready_ = false;
       pending_presence_online_ = false;
       pending_presence_remote_id_.clear();
@@ -267,7 +284,8 @@ void GuiRuntime::HandleScreenLock() {
 
 int GuiRuntime::RequestSingleDevicePresence(const std::string& remote_id,
                                             const char* password,
-                                            bool remember_password) {
+                                            bool remember_password,
+                                            bool file_only) {
   if (!signal_connected_ || !peer_) {
     return -1;
   }
@@ -275,6 +293,7 @@ int GuiRuntime::RequestSingleDevicePresence(const std::string& remote_id,
   {
     std::lock_guard<std::mutex> lock(pending_presence_probe_mutex_);
     pending_presence_probe_ = true;
+    pending_presence_file_only_ = file_only;
     pending_presence_result_ready_ = false;
     pending_presence_online_ = false;
     pending_presence_probe_started_at_ = std::chrono::steady_clock::now();
@@ -292,6 +311,7 @@ int GuiRuntime::RequestSingleDevicePresence(const std::string& remote_id,
   if (ret != 0) {
     std::lock_guard<std::mutex> lock(pending_presence_probe_mutex_);
     pending_presence_probe_ = false;
+    pending_presence_file_only_ = false;
     pending_presence_result_ready_ = false;
     pending_presence_online_ = false;
     pending_presence_remote_id_.clear();
@@ -535,7 +555,7 @@ void GuiRuntime::HandleSessionCleanup() {
   }
   for (const auto& [id, request] : reconnects) {
     ConnectTo(id, request.password.c_str(), request.remember_password, false,
-              request.background);
+              request.background, request.file_only);
   }
 }
 
@@ -618,7 +638,7 @@ std::shared_ptr<GuiRuntime::RemoteSession> GuiRuntime::FindRemoteSession(
 
 int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
                           bool remember_password, bool bypass_presence_check,
-                          bool background) {
+                          bool background, bool file_only) {
   // Do not recreate a failed peer or send another probe during a server cooldown.
   if (const auto current = FindRemoteSession(remote_id);
       current && current->connection_auth_.Get().retry_after > 0) {
@@ -629,7 +649,7 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
   }
   if (session_cleanup_tasks_.count(remote_id)) {
     pending_reconnects_[remote_id] = {password ? password : "",
-                                      remember_password, background};
+                                      remember_password, background, file_only};
     LOG_INFO("Reconnect queued until previous peer is destroyed");
     return 0;
   }
@@ -638,7 +658,7 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
   if (!background && !bypass_presence_check &&
       !device_presence_cache_.IsOnline(remote_id)) {
     int ret = RequestSingleDevicePresence(remote_id, password,
-                                          remember_password);
+                                          remember_password, file_only);
     if (ret != 0) {
       offline_warning_text_ =
           localization::device_offline[localization_language_index_];
@@ -684,7 +704,7 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
         pending_reconnects_[remote_id] = {
             keep_stored_password ? std::string(stale->remote_password_)
                                  : std::string(password),
-            remember_password, background};
+            remember_password, background, file_only};
         CloseRemoteSession(stale);
         LOG_INFO("Reconnecting after terminal peer status {}",
                  static_cast<int>(status));
@@ -709,11 +729,12 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
         props->device_preference_key_ = nlohmann::json::array({"signal",
             config_center_->GetSignalServerHost(), config_center_->GetSignalServerPort(),
             remote_id}).dump();
+        const bool desktop_enabled = !background && !file_only;
         props->wall_managed_ = background;
-        props->stream_window_open_ = !background;
-        props->control_mouse_ = !background;
-        props->enable_mouse_control_ = !background;
-        props->audio_capture_button_pressed_ = !background;
+        props->stream_window_open_ = desktop_enabled;
+        props->control_mouse_ = desktop_enabled;
+        props->enable_mouse_control_ = desktop_enabled;
+        props->audio_capture_button_pressed_ = desktop_enabled;
         memcpy(&props->params_, &params_, sizeof(MiniRtcParams));
         props->params_.user_id = props->local_id_.c_str();
         props->peer_events_ = std::make_shared<PeerEventHandler>(*this);
@@ -766,8 +787,13 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
     // This also covers reusing a foreground connection that is awaiting auth.
     props->wall_managed_ = true;
     MuteRemoteAudio(props);
+  } else if (file_only) {
+    if (!props->connection_established_) ConfigureFileOnlySession(props);
   } else {
+    if (props->file_only_.exchange(false)) props->enable_mouse_control_ = true;
+    props->file_only_open_pending_ = false;
     props->stream_window_open_ = true;
+    props->control_mouse_ = true;
   }
   if (!props->connection_established_) {
     if (!background) show_connection_status_window_ = true;

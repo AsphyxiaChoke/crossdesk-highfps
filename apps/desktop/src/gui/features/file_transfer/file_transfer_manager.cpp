@@ -23,7 +23,7 @@ FileTransferManager::FileTransferManager(GuiRuntime& owner)
           std::shared_ptr<PeerEventHandler> events;
           { std::lock_guard lock(browser_mutex_); events = browser_peers_[remote]; }
           const auto receiver = ReceiverFor(events.get(), remote);
-          return receiver && receiver->ReserveDirectory(id, directory);
+          return receiver && receiver->ReserveDirectory(id, directory, kMaxTransferFiles);
         },
         [this](const auto& remote, uint32_t id) {
           if (!BrowserConnected(remote)) return false;
@@ -582,8 +582,36 @@ FileTransferManager::BrowserTransfers(const std::string& remote) {
   };
   collect(global_state_); collect(received_state_);
   if (auto props = owner_.FindRemoteSession(remote)) collect(props->file_transfer_);
-  std::sort(result.begin(), result.end(), [](const auto& a, const auto& b) { return a.file_id > b.file_id; });
   return result;
+}
+
+bool FileTransferManager::HasActiveTransfersForPeer(const std::string& remote) {
+  if (browser_.HasCopyPreparation(remote)) return true;
+  using Status = FileTransferState::FileTransferStatus;
+  const auto has_active = [&](FileTransferState& state) {
+    std::lock_guard lock(state.file_transfer_list_mutex_);
+    return std::any_of(state.file_transfer_list_.rbegin(), state.file_transfer_list_.rend(),
+        [&](const auto& info) {
+          return info.remote_id == remote &&
+              (info.status == Status::Queued || info.status == Status::Sending ||
+               info.status == Status::Receiving || info.status == Status::Cancelling);
+        });
+  };
+  const auto props = owner_.FindRemoteSession(remote);
+  if (props && has_active(props->file_transfer_)) return true;
+  if (has_active(global_state_) || has_active(received_state_)) return true;
+  const auto events = props ? props->peer_events_ : owner_.ControllerEvents(remote);
+  if (!events) return false;
+  std::shared_ptr<FileReceiver> receiver;
+  {
+    std::lock_guard lock(sessions_mutex_);
+    const auto peers = receivers_.find(events.get());
+    if (peers == receivers_.end()) return false;
+    const auto found = peers->second.find(remote);
+    if (found == peers->second.end()) return false;
+    receiver = found->second.session;
+  }
+  return receiver && receiver->HasPendingReceive();
 }
 
 }  // namespace crossdesk

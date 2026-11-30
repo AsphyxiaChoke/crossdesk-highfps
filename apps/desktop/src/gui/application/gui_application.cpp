@@ -1191,6 +1191,7 @@ struct GuiApplication::SlintUi {
   slint::Timer timer;
   std::shared_ptr<void> file_dialog_lifetime = std::make_shared<int>(0);
   bool file_dialog_open = false;
+  bool lan_connect_file_only_ = false;
   std::future<feedback::ExportResult> diagnostic_export;
   std::string diagnostic_saved_path;
   WindowDragState main_drag, gallery_drag;
@@ -2007,10 +2008,11 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     }
     return true;
   });
-  main->on_lan_prepare_connect([this, main](slint::SharedString endpoint) {
+  main->on_lan_prepare_connect([this, main](slint::SharedString endpoint, bool file_only) {
     try {
       const auto [address, port] = lan::ParseEndpoint(Trim(std::string(endpoint)), 52888);
       if (!LanAvailable()) return UiText(lan_error_.empty() ? "Busy" : lan_error_);
+      ui_->lan_connect_file_only_ = file_only;
       main->set_lan_remote_address(UiText(address));
       main->set_lan_remote_port(UiText(std::to_string(port)));
       main->set_lan_retry_after(lan_->RetryAfter(address, port));
@@ -2034,6 +2036,7 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     }
   });
   main->on_lan_cancel_connect([this, main] {
+    ui_->lan_connect_file_only_ = false;
     if (lan_ && lan_connecting_) lan_->Close(lan_connecting_);
     lan_connecting_.reset();
     main->set_lan_connecting(false);
@@ -2045,7 +2048,7 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
                               slint::SharedString password, bool remember) {
     try {
       ConnectLan(std::string(address), lan::ParsePort(std::string(port)),
-                 std::string(password), remember);
+                 std::string(password), remember, ui_->lan_connect_file_only_);
     } catch (const std::exception& error) {
       lan_error_ = error.what();
     }
@@ -2054,11 +2057,15 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
   });
   main->on_connect_requested(
       [this](slint::SharedString id) { ConnectFromUi(std::string(id)); });
+  main->on_file_transfer_requested(
+      [this](slint::SharedString id) { ConnectFromUi(std::string(id), true); });
   main->on_format_remote_id([](slint::SharedString value) {
     return UiText(FormatRemotePeerIdInput(std::string_view(value)));
   });
   main->on_recent_connect(
       [this](slint::SharedString id) { ConnectFromUi(std::string(id)); });
+  main->on_recent_file_transfer(
+      [this](slint::SharedString id) { ConnectFromUi(std::string(id), true); });
   main->on_recent_disconnect([this](slint::SharedString id) {
     const std::string remote_id(id);
     if (auto props = FindRemoteSession(remote_id);
@@ -2651,6 +2658,7 @@ void GuiApplication::Tick() {
     ui_->main->set_lan_password_pending(lan_->password_pending());
     ui_->main->set_lan_listening(lan_->listening());
     if (lan_connecting_ && lan_connecting_->authorized) {
+      ui_->lan_connect_file_only_ = false;
       ui_->main->set_lan_open(false);
       lan_connecting_.reset();
     } else if (lan_connecting_ && lan_connecting_->closing) {
@@ -2877,6 +2885,31 @@ void GuiApplication::Tick() {
     }
   }
   SyncStreamWindows();
+  std::vector<std::shared_ptr<RemoteSession>> pending_file_browsers;
+  {
+    std::shared_lock lock(remote_sessions_mutex_);
+    for (const auto& [_, props] : remote_sessions_) {
+      if (props && !props->closing_ && props->file_only_open_pending_ &&
+          props->connection_established_)
+        pending_file_browsers.push_back(props);
+    }
+  }
+  for (const auto& props : pending_file_browsers) {
+    if (props->closing_ || !props->connection_established_) continue;
+    if (props->file_only_connected_at_ == std::chrono::steady_clock::time_point{})
+      props->file_only_connected_at_ = now;
+    bool host_info_received;
+    {
+      std::lock_guard lock(props->remote_version_mutex_);
+      host_info_received = props->remote_host_info_received_;
+    }
+    // 等待远端先报告文件浏览能力；很早的版本会用单文件选择器。
+    if (host_info_received || now - props->file_only_connected_at_ >= 1500ms) {
+      props->file_only_open_pending_ = false;
+      props->file_only_browser_opened_ = true;
+      OpenFileManager(props->remote_id_);
+    }
+  }
   SyncVideoFrameGapStats();
 #if defined(__APPLE__)
   UpdateVideoFrameScheduler();
@@ -2889,6 +2922,23 @@ void GuiApplication::Tick() {
       if (it->second->Visible())
         it->second->SetPeerName(SessionDisplayName(it->first));
       ++it;
+    }
+  }
+  if (!ui_->file_dialog_open) {
+    std::vector<std::string> file_only_sessions;
+    {
+      std::shared_lock lock(remote_sessions_mutex_);
+      for (const auto& [id, props] : remote_sessions_) {
+        if (props && props->file_only_ && props->file_only_browser_opened_ &&
+            !props->stream_window_open_ && !props->wall_managed_ && !props->closing_)
+          file_only_sessions.push_back(id);
+      }
+    }
+    for (const auto& id : file_only_sessions) {
+      const auto browser = ui_->file_browsers.find(id);
+      if (browser != ui_->file_browsers.end() && browser->second->IsOpenOrPending())
+        continue;
+      if (!transfers_.HasActiveTransfersForPeer(id)) DisconnectSession(id);
     }
   }
   SyncClipboardFileNotification();
@@ -5247,6 +5297,7 @@ void GuiApplication::ApplySettingsFromConfig(bool reconnect) {
     {
       std::lock_guard lock(pending_presence_probe_mutex_);
       pending_presence_probe_ = false;
+      pending_presence_file_only_ = false;
       pending_presence_result_ready_ = false;
       pending_presence_remote_id_.clear();
       pending_presence_password_.clear();
@@ -5337,21 +5388,45 @@ void GuiApplication::ApplySettingsFromConfig(bool reconnect) {
   }
 }
 
-void GuiApplication::ConnectFromUi(const std::string& input) {
+void GuiApplication::ConnectFromUi(const std::string& input, bool file_only) {
   ui_->gallery_auth_id.clear();
-  if (input.rfind("lan-", 0) == 0) {
-    if (!LanAvailable()) return;
-    if (auto existing = FindRemoteSession(input);
-        existing && existing->connection_established_) {
-      ShowStreamWindow(existing);
-      return;
+  if (!file_only) ui_->lan_connect_file_only_ = false;
+  const auto reuse_connected = [this, file_only](const std::shared_ptr<RemoteSession>& existing) {
+    if (!existing || existing->closing_ || !existing->connection_established_) return false;
+    if (file_only) {
+      // 刚连上的仅文件会话仍由 Tick 等待远端能力，重复点击无需提前打开。
+      if (!existing->file_only_open_pending_) OpenFileManager(existing->remote_id_);
+      return true;
     }
+    if (existing->file_only_.exchange(false)) {
+      existing->file_only_open_pending_ = false;
+      existing->control_mouse_ = true;
+      existing->enable_mouse_control_ = true;
+    }
+    ShowStreamWindow(existing);
+    return true;
+  };
+
+  if (input.rfind("lan-", 0) == 0) {
+    if (!LanAvailable() || reuse_connected(FindRemoteSession(input))) return;
     for (const auto& [_, recent] : recent_connections_)
       if (recent.remote_id == input && !recent.lan.address.empty()) {
         ui_->main->invoke_request_lan_connection(
-            UiText(lan::FormatEndpoint(recent.lan.address, recent.lan.port)));
+            UiText(lan::FormatEndpoint(recent.lan.address, recent.lan.port)), file_only);
         return;
       }
+    return;
+  }
+  if (file_only && ui_->main->get_lan_mode()) {
+    std::string lan_id;
+    try {
+      const auto [address, port] = lan::ParseEndpoint(Trim(input), 52888);
+      lan_id = Thumbnail::LanRecordId(address, port);
+    } catch (const std::runtime_error&) {
+      // 由原有 LAN 连接入口显示地址验证错误。
+    }
+    if (reuse_connected(FindRemoteSession(lan_id))) return;
+    ui_->main->invoke_request_lan_connection(UiText(input), true);
     return;
   }
   const std::string remote_id = CompactPeerId(input);
@@ -5361,20 +5436,16 @@ void GuiApplication::ConnectFromUi(const std::string& input) {
     return;
   }
   ui_->main->set_connection_input_error("");
-  if (auto existing = FindRemoteSession(remote_id);
-      existing && !existing->closing_ && existing->connection_established_) {
-    ShowStreamWindow(existing);
-    return;
-  }
+  if (reuse_connected(FindRemoteSession(remote_id))) return;
 
   for (const auto& [_, connection] : recent_connections_) {
     if (connection.remote_id == remote_id) {
       ConnectTo(remote_id, connection.password.c_str(),
-                connection.remember_password);
+                connection.remember_password, false, false, file_only);
       return;
     }
   }
-  ConnectTo(remote_id, "", false);
+  ConnectTo(remote_id, "", false, false, false, file_only);
 }
 
 void GuiApplication::ShowStreamWindow(const std::shared_ptr<RemoteSession>& session) {
@@ -6886,7 +6957,8 @@ void GuiApplication::SyncGallery() {
     std::shared_lock lock(remote_sessions_mutex_);
     std::vector<std::string> active;
     for (const auto& [id, props] : remote_sessions_)
-      if (props && !props->closing_ && !ui_->gallery_hidden_active_ids.count(id) &&
+      if (props && !props->closing_ && (!props->file_only_ || props->wall_managed_) &&
+          !ui_->gallery_hidden_active_ids.count(id) &&
           std::find(ids.begin(), ids.end(), id) == ids.end())
         active.push_back(id);
     std::sort(active.begin(), active.end());
@@ -6969,7 +7041,7 @@ void GuiApplication::SyncGallery() {
     else if (props && !tile.connected)
       tile.status = UiText(ConnectionStatusText(
           props->connection_status_.load(), localization_language_index_));
-    if (preview && visible && tile.connected) {
+    if (preview && visible && tile.connected && (!props->file_only_ || props->wall_managed_)) {
       preview_ids.insert(id);
       const auto viewport = ui_->gallery_focus == id
           ? gallery_viewport : gallery_preview_viewport;
@@ -7081,7 +7153,7 @@ void GuiApplication::SyncGallery() {
       }
       if (props->preview_subscription_supported_ &&
           props->connection_status_ == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
-        if (wall_mode && !ui_->gallery_hidden_active_ids.count(id))
+        if (wall_mode && !props->file_only_ && !ui_->gallery_hidden_active_ids.count(id))
           props->wall_managed_ = true;
         // Keep session quality and audio; wall bandwidth, resolution and
         // cadence requests never overwrite session preferences.

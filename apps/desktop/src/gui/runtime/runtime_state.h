@@ -205,6 +205,7 @@ struct ConnectionState {
     std::string password;
     bool remember_password = false;
     bool background = false;
+    bool file_only = false;
   };
   std::unordered_map<std::string, PendingReconnect> pending_reconnects_;
 
@@ -221,6 +222,7 @@ struct ConnectionState {
   std::string selected_server_remote_id_;
   std::mutex pending_presence_probe_mutex_;
   bool pending_presence_probe_ = false;
+  bool pending_presence_file_only_ = false;
   bool pending_presence_result_ready_ = false;
   bool pending_presence_online_ = false;
   std::chrono::steady_clock::time_point pending_presence_probe_started_at_;

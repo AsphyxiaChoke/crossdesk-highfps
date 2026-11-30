@@ -6,7 +6,6 @@
 #include <charconv>
 #include <cstdlib>
 #include <ctime>
-#include <fstream>
 #include <set>
 #include <stdexcept>
 #include <string_view>
@@ -17,6 +16,9 @@ using Json = FileBrowser::Json;
 namespace fs = std::filesystem;
 constexpr size_t kPageEntries = 512;
 constexpr size_t kPageBytes = 45000;
+constexpr size_t kCopyBatchPaths = 256;
+constexpr size_t kCopyBatchBytes = 40000;
+constexpr auto kDownloadPreparationIdle = std::chrono::seconds(30);
 fs::path PathFromUtf8(std::string_view value) {
   return fs::path(std::u8string(value.begin(), value.end()));
 }
@@ -112,15 +114,22 @@ FileBrowser::FileBrowser(Send send, Enqueue enqueue, Reserve reserve, Cancel can
 FileBrowser::~FileBrowser() { Stop(); }
 void FileBrowser::Stop() {
   { std::lock_guard lock(mutex_); stopping_ = true; jobs_.clear();
+    copy_preparations_.clear();
     for (const auto& [_, listing] : listings_) listing->cancelled = true;
     listings_.clear();
   }
   wake_.notify_all();
   if (worker_.joinable()) worker_.join();
 }
-void FileBrowser::Post(const std::string& peer, std::function<void()> work) {
+void FileBrowser::Post(const std::string& peer, std::function<void()> work,
+                       std::weak_ptr<void> copy) {
   std::lock_guard lock(mutex_);
   if (stopping_ || jobs_.size() >= 512) return;
+  if (!copy.expired()) {
+    auto& preparations = copy_preparations_[peer].local;
+    std::erase_if(preparations, [](const auto& pending) { return pending.expired(); });
+    preparations.push_back(std::move(copy));
+  }
   const auto generation = generations_[peer];
   jobs_.push_back([this, peer, generation, work = std::move(work)] {
     { std::lock_guard lock(mutex_);
@@ -175,7 +184,8 @@ bool FileBrowser::SendMessage(const std::string& peer, Json message) {
   message["type"] = "file_browser"; message["version"] = 1;
   return send_(peer, message);
 }
-void FileBrowser::Publish(const std::string& peer, uint32_t id, Json result) {
+void FileBrowser::Publish(const std::string& peer, uint32_t id, Json result,
+                          size_t copy_batches) {
   std::lock_guard lock(mutex_);
   auto& events = events_[peer];
   if (id) {
@@ -186,7 +196,7 @@ void FileBrowser::Publish(const std::string& peer, uint32_t id, Json result) {
       }
     }
   }
-  if (events.size() < 512) events.push_back({id, std::move(result)});
+  if (events.size() < 512) events.push_back({id, std::move(result), copy_batches});
 }
 std::vector<FileBrowser::Event> FileBrowser::TakeEvents(const std::string& peer) {
   std::lock_guard lock(mutex_);
@@ -201,6 +211,7 @@ void FileBrowser::Disconnect(const std::string& peer) {
   {
     std::lock_guard lock(mutex_);
     ++generations_[peer]; events_.erase(peer);
+    copy_preparations_.erase(peer);
     std::erase_if(listings_, [&](auto& entry) {
       if (entry.second->peer != peer) return false;
       entry.second->cancelled = true;
@@ -317,11 +328,88 @@ void FileBrowser::ListPage(const std::shared_ptr<Listing>& listing) {
 }
 void FileBrowser::Copy(const std::string& peer, const std::vector<std::string>& paths,
                        const std::string& destination, bool download) {
-  Post(peer, [this, peer, paths, destination, download] {
-    if (download) Request(peer, {{"op", "copy"}, {"paths", paths}, {"destination", destination}},
-        [this, peer](const Json& result) { Publish(peer, 0, result); });
-    else Upload(peer, paths, destination);
-  });
+  if (!download) {
+    auto job = std::make_shared<UploadJob>();
+    Post(peer, [this, peer, paths, destination, job] {
+      Upload(peer, paths, destination, job);
+    }, job);
+    return;
+  }
+  auto job = std::make_shared<DownloadJob>();
+  Post(peer, [this, peer, paths, destination, job] {
+    if (paths.empty() || paths.size() > kMaxTransferTopLevelPaths || destination.empty()) {
+      Publish(peer, 0, Failure("invalid_request"));
+      return;
+    }
+    job->destination = destination;
+    // 预算包含 JSON 转义、目标路径和最长的请求编号。
+    const auto overhead = Json{{"op", "copy"}, {"paths", Json::array()},
+        {"destination", destination}, {"type", "file_browser"}, {"version", 1},
+        {"id", UINT32_MAX}}.dump(-1, ' ', false, Json::error_handler_t::replace).size();
+    auto batch = Json::array();
+    size_t bytes = overhead;
+    for (const auto& path : paths) {
+      const auto path_bytes = Json(path).dump(-1, ' ', false, Json::error_handler_t::replace).size();
+      if (overhead + path_bytes > kCopyBatchBytes) {
+        Publish(peer, 0, Failure("invalid_request"));
+        return;
+      }
+      if (batch.size() == kCopyBatchPaths ||
+          (!batch.empty() && bytes + 1 + path_bytes > kCopyBatchBytes)) {
+        job->batches.push_back(std::move(batch));
+        batch = Json::array();
+        bytes = overhead;
+      }
+      if (!batch.empty()) ++bytes;
+      batch.push_back(path);
+      bytes += path_bytes;
+    }
+    job->batches.push_back(std::move(batch));
+    DownloadNext(peer, job);
+  }, job);
+}
+
+bool FileBrowser::HasCopyPreparation(const std::string& peer) {
+  std::lock_guard lock(mutex_);
+  const auto it = copy_preparations_.find(peer);
+  if (it == copy_preparations_.end()) return false;
+  const auto& preparation = it->second;
+  // copy 回复只表示接单；远端可能还在为这批准备目录和文件。
+  if (preparation.downloads_awaiting_notice && Clock::now() < preparation.download_deadline)
+    return true;
+  return std::any_of(preparation.local.begin(), preparation.local.end(),
+      [](const auto& pending) { return !pending.expired(); });
+}
+
+void FileBrowser::DownloadNext(const std::string& peer, const std::shared_ptr<DownloadJob>& job) {
+  {
+    std::lock_guard lock(mutex_);
+    if (stopping_ || generations_[peer] != active_generation_) return;
+    auto& preparation = copy_preparations_[peer];
+    ++preparation.downloads_awaiting_notice;
+    preparation.download_deadline = Clock::now() + kDownloadPreparationIdle;
+  }
+  Request(peer, {{"op", "copy"}, {"paths", std::move(job->batches[job->next++])},
+                 {"destination", job->destination}},
+      [this, peer, job](const Json& result) {
+        if (!Current(peer, active_generation_)) return;
+        if (!result.value("ok", false)) {
+          FinishDownloadPreparation(peer);
+          Publish(peer, 0, result);
+          return;
+        }
+        if (job->next == job->batches.size()) {
+          Publish(peer, 0, result, job->batches.size());
+          return;
+        }
+        DownloadNext(peer, job);
+      });
+}
+void FileBrowser::FinishDownloadPreparation(const std::string& peer) {
+  std::lock_guard lock(mutex_);
+  const auto it = copy_preparations_.find(peer);
+  if (it != copy_preparations_.end() && it->second.downloads_awaiting_notice)
+    --it->second.downloads_awaiting_notice;
 }
 void FileBrowser::CancelTransfer(const std::string& peer, uint32_t id) {
   Post(peer, [this, peer, id] {
@@ -338,7 +426,10 @@ void FileBrowser::Handle(const std::string& peer, Json message) {
       if (!wide_id || wide_id > UINT32_MAX) return;
       const auto id = static_cast<uint32_t>(wide_id);
       if (message.value("op", "") == "notice") {
-        if (message.at("ok").is_boolean()) Publish(peer, 0, message);
+        if (message.at("ok").is_boolean()) {
+          FinishDownloadPreparation(peer);
+          Publish(peer, 0, message);
+        }
         return;
       }
       if (message.value("op", "") == "reply") {
@@ -476,6 +567,12 @@ void FileBrowser::Serve(const std::string& peer, const Json& message) {
         auto dir = Destination(root, Text(item, "directory"));
         if (id && !reserve_(peer, static_cast<uint32_t>(id), dir)) throw std::runtime_error("directory_not_writable");
       }
+      {
+        std::lock_guard lock(mutex_);
+        const auto it = copy_preparations_.find(peer);
+        if (it != copy_preparations_.end() && it->second.downloads_awaiting_notice)
+          it->second.download_deadline = Clock::now() + kDownloadPreparationIdle;
+      }
       result = {{"ok", true}};
     } else if (op == "cancel") {
       const auto& id = message.at("file_id");
@@ -485,11 +582,14 @@ void FileBrowser::Serve(const std::string& peer, const Json& message) {
       result = {{"ok", true}, {"message", "cancelling"}};
     } else if (op == "copy") {
       const auto& paths = message.at("paths");
-      if (!paths.is_array() || paths.empty() || paths.size() > 256) throw std::runtime_error("invalid_request");
+      if (!paths.is_array() || paths.empty() || paths.size() > kMaxTransferTopLevelPaths)
+        throw std::runtime_error("invalid_request");
       std::vector<std::string> sources;
       for (const auto& path : paths) sources.push_back(Text(Json{{"path", path}}, "path"));
-      Upload(peer, sources, Text(message, "destination"), true,
-             message.contains("transfer_id") ? Text(message, "transfer_id") : "");
+      auto job = std::make_shared<UploadJob>();
+      job->notify_peer = true;
+      if (message.contains("transfer_id")) job->transfer_id = Text(message, "transfer_id");
+      Upload(peer, sources, Text(message, "destination"), job);
       result = {{"ok", true}, {"message", "queued"}};
     } else throw std::runtime_error("unsupported");
   } catch (const std::exception& error) { result = Failure(error.what()); }
@@ -499,20 +599,22 @@ void FileBrowser::Serve(const std::string& peer, const Json& message) {
 }
 
 void FileBrowser::Upload(const std::string& peer, const std::vector<std::string>& paths,
-                         const std::string& destination, bool notify_peer, const std::string& transfer_id) {
-  std::vector<UploadItem> files;
+                         const std::string& destination, const std::shared_ptr<UploadJob>& job) {
+  auto& files = job->files;
   try {
-    if (paths.empty() || paths.size() > 256 || destination.empty()) throw std::runtime_error("invalid_request");
+    if (paths.empty() || paths.size() > kMaxTransferTopLevelPaths || destination.empty())
+      throw std::runtime_error("invalid_request");
     std::set<fs::path> visited;
     const auto add = [&](const fs::path& path, const fs::path& relative) {
       if (!visited.insert(path).second) return;
-      if (files.size() >= 4096) throw std::runtime_error("too_many_files");
+      if (files.size() >= kMaxTransferFiles) throw std::runtime_error("too_many_files");
       const auto status = fs::symlink_status(path);
       if (fs::is_symlink(status)) throw std::runtime_error("symbolic_link");
       if (fs::is_directory(status)) files.push_back({0, "", Utf8(relative)});
       else if (fs::is_regular_file(status)) {
-        std::ifstream input(path, std::ios::binary);
-        if (!input) throw std::runtime_error("file_unreadable");
+        std::error_code size_ec;
+        fs::file_size(path, size_ec);
+        if (size_ec) throw std::runtime_error("file_unreadable");
         files.push_back({file_transfer::Session::NextFileId(), Utf8(path), Utf8(relative.parent_path())});
       } else throw std::runtime_error("unsupported_file");
     };
@@ -528,9 +630,7 @@ void FileBrowser::Upload(const std::string& peer, const std::vector<std::string>
         }
       }
     }
-    auto job = std::make_shared<UploadJob>();
-    job->files = std::move(files); job->destination = destination; job->notify_peer = notify_peer;
-    job->transfer_id = transfer_id;
+    job->destination = destination;
     UploadNext(peer, job);
   } catch (const std::exception& error) {
     Publish(peer, 0, Failure(error.what()));

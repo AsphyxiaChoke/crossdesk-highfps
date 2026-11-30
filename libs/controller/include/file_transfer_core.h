@@ -76,12 +76,21 @@ class Session {
   }
   // A browser destination belongs to one wire ID, never to the whole peer.
   // Keep reservations until consumed: other queued files may take hours.
-  bool ReserveDirectory(uint32_t id, const std::filesystem::path& directory) {
+  bool ReserveDirectory(uint32_t id, const std::filesystem::path& directory,
+                        size_t max_reservations = 8192) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (closed_ || !id || incoming_.count(id) || cancelled_incoming_.count(id) ||
-        destinations_.size() >= 8192)
+        destinations_.size() >= max_reservations)
       return false;
-    return destinations_.emplace(id, directory).second;
+    if (!destinations_.emplace(id, directory).second) return false;
+    last_receive_activity_ = Clock::now();
+    return true;
+  }
+  bool HasPendingReceive(Clock::time_point now = Clock::now()) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    // 目的地已预留但首包未到时也需要保留连接；废弃的预留不能一直阻止断开。
+    return !incoming_.empty() ||
+        (!destinations_.empty() && now - last_receive_activity_ < timeout_);
   }
   bool Start(const std::filesystem::path& path, const std::string& name,
              Clock::time_point now = Clock::now(), uint32_t id = 0) {
@@ -181,6 +190,8 @@ class Session {
       std::lock_guard<std::mutex> lock(mutex_);
       if (closed_) return false;
       ack = ReceiveLocked(chunk, size, now);
+      if (!(ack.flags & 2) && !destinations_.empty())
+        last_receive_activity_ = (std::max)(last_receive_activity_, now);
     }
     SendAck(ack);
     return (ack.flags & 2) == 0;
@@ -474,6 +485,7 @@ class Session {
   std::optional<Outgoing> outgoing_;
   std::map<uint32_t, Incoming> incoming_;
   std::map<uint32_t, std::filesystem::path> destinations_;
+  Clock::time_point last_receive_activity_{};
   std::map<uint32_t, Clock::time_point> cancelled_incoming_;
 };
 

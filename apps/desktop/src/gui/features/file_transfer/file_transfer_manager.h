@@ -49,6 +49,7 @@ class FileTransferManager {
   bool HandleBrowser(const char* data, size_t size, PeerEventHandler* handler,
                      const std::string& remote);
   std::vector<FileTransferState::FileTransferInfo> BrowserTransfers(const std::string& remote);
+  bool HasActiveTransfersForPeer(const std::string& remote);
   void CancelBrowserTransfer(const std::string& remote, uint32_t file_id);
 
  private:

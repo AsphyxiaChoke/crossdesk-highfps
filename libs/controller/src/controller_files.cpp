@@ -33,6 +33,7 @@ struct ControllerFiles::State {
   std::map<std::string, std::string> arguments;
   std::string operation, state = "idle", destination;
   bool download = false, prepared = false;
+  size_t download_batches = 0, queued_download_batches = 0;
   uint32_t sending = 0, completed_receive = 0;
   std::unique_ptr<file_transfer::Session> transfer;
   std::unique_ptr<FileBrowser> browser;
@@ -84,7 +85,7 @@ struct ControllerFiles::State {
           std::error_code error;
           const auto total = fs::file_size(fs::u8path(path), error);
           std::lock_guard lock(mutex);
-          if (error || peer != operation || Terminal(state) || files.size() >= 4096) return false;
+          if (error || peer != operation || Terminal(state) || files.size() >= kMaxTransferFiles) return false;
           files[id] = {{"file_id", id}, {"name", Utf8(fs::u8path(path).filename())},
               {"direction", "upload"}, {"total", total}, {"bytes", 0}, {"state", "queued"}};
           uploads.push_back({id, path});
@@ -93,9 +94,9 @@ struct ControllerFiles::State {
         [this](const std::string &peer, uint32_t id, const fs::path &directory) {
           {
             std::lock_guard lock(mutex);
-            if (!download || peer != operation || Terminal(state) || files.size() >= 4096) return false;
+            if (!download || peer != operation || Terminal(state) || files.size() >= kMaxTransferFiles) return false;
           }
-          if (!transfer->ReserveDirectory(id, directory)) return false;
+          if (!transfer->ReserveDirectory(id, directory, kMaxTransferFiles)) return false;
           {
             std::lock_guard lock(mutex);
             if (peer == operation && !Terminal(state)) {
@@ -233,7 +234,7 @@ json ControllerFiles::Command(const json &request) {
   const auto operation = request.at("operation_id").get<std::string>();
   const auto paths = request.at("paths").get<std::vector<std::string>>();
   auto destination = request.at("destination").get<std::string>();
-  if (paths.empty() || paths.size() > 256 || operation.empty() || destination.empty())
+  if (paths.empty() || paths.size() > kMaxTransferTopLevelPaths || operation.empty() || destination.empty())
     throw std::invalid_argument("INVALID_ARGUMENT");
   if (command == "download") destination = Utf8(fs::canonical(fs::u8path(destination)));
   {
@@ -250,6 +251,7 @@ json ControllerFiles::Command(const json &request) {
     }
     s.arguments[operation] = request.dump();
     s.operation = operation; s.state = "preparing"; s.prepared = false;
+    s.download_batches = 0; s.queued_download_batches = 0;
     s.destination = destination; s.download = command == "download";
     s.files.clear(); s.uploads.clear();
   }
@@ -304,8 +306,15 @@ void ControllerFiles::Tick() {
       if (s.listings.count(event.id)) { event.result["state"] = event.result.value("ok", json{}) == true ? "completed" : "failed"; s.listings[event.id] = std::move(event.result); }
     } else if (!s.operation.empty() && !Terminal(s.state)) {
       if (event.result.value("ok", json{}) == false) s.state = "failed";
-      if (event.result.value("message", json{}) == "queued" &&
-          (!s.download || event.result.value("op", json{}) == "notice")) s.prepared = true;
+      const bool queued = event.result.value("message", json{}) == "queued";
+      if (s.download) {
+        // copy 回复只确认远端接到请求；每批还会单独确认文件全部入队。
+        if (event.copy_batches != 0) s.download_batches = event.copy_batches;
+        if (queued && event.result.value("op", json{}) == "notice") ++s.queued_download_batches;
+        s.prepared = s.download_batches != 0 && s.queued_download_batches == s.download_batches;
+      } else if (queued) {
+        s.prepared = true;
+      }
     }
   }
   std::optional<State::Upload> next;

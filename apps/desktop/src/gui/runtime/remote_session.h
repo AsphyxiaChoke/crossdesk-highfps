@@ -140,7 +140,7 @@ struct RemoteSession {
   bool exit_ = false;
   bool signal_connected_ = false;
   MiniRtcSignalStatus signal_status_ = MiniRtcSignalStatus::MiniRtcSignalClosed;
-  bool connection_established_ = false;
+  std::atomic<bool> connection_established_{false};
   std::atomic<bool> was_connected_{false};
   // Transport callbacks publish changes; the UI thread persists history.
   std::atomic<bool> recent_connection_dirty_{false};
@@ -182,6 +182,11 @@ struct RemoteSession {
   std::atomic<bool> frame_dirty_{true};
   std::atomic<bool> last_focused_stream_{false};
   std::atomic<bool> stream_window_open_{true};
+  std::atomic<bool> file_only_{false};
+  std::atomic<bool> file_only_open_pending_{false};
+  std::atomic<bool> file_only_browser_opened_{false};
+  // 连接和界面轮询只在 UI 线程记录此时间。
+  std::chrono::steady_clock::time_point file_only_connected_at_{};
   std::string remote_host_name_;
   // Host metadata and dismissal state belong to this connection and are
   // protected by remote_version_mutex_.

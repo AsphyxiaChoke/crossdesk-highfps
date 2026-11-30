@@ -24,6 +24,7 @@ extern unsigned int fa_solid_900_ttf_len;
 
 namespace crossdesk {
 namespace {
+constexpr size_t kMaxVisibleTaskRows = 256;
 slint::SharedString S(std::string_view value) { return slint::SharedString(value); }
 std::string Size(uint64_t bytes) {
   const char* units[] = {"B", "KB", "MB", "GB", "TB"};
@@ -477,7 +478,7 @@ std::string FileBrowserWindow::Error(const std::string& code) const {
   if (code == "invalid_listing" || code == "listing_expired") return Tr("目录列表未能完整加载，请刷新重试。", "The folder listing could not be fully loaded. Refresh to retry.");
   if (code == "directory_not_writable") return Tr("目标目录不可写，请选择其他目录。", "Cannot write to the destination. Choose another folder.");
   if (code == "symbolic_link") return Tr("所选内容包含符号链接，请选择实际文件或目录。", "Selection contains a symbolic link. Select the original files or folders.");
-  if (code == "too_many_files") return Tr("单次最多传输 4096 个文件与目录，请分批选择。", "Select at most 4096 files and folders per transfer.");
+  if (code == "too_many_files") return Tr("单次最多传输 100000 个文件与目录，请分批选择。", "Select at most 100000 files and folders per transfer.");
   if (code == "file_unreadable") return Tr("文件无法读取，可能已移动或无访问权限。", "Cannot read a file. It may have moved or access was denied.");
   if (code == "busy") return Tr("请求较多，请稍后重试。", "Too many pending requests. Try again shortly.");
   if (code == "already_finished") return Tr("任务已结束，无需取消。", "This transfer has already finished.");
@@ -581,12 +582,16 @@ bool FileBrowserWindow::Tick() {
     UpdatePane(request.remote); UpdateTree(request.remote);
   }
   bool new_tasks = false;
-  for (const auto& task : transfers_.BrowserTransfers(remote_)) {
+  for (auto& task : transfers_.BrowserTransfers(remote_)) {
     new_tasks = new_tasks || (!task.receiving && !history_.count(task.file_id));
-    history_[task.file_id] = task;
+    history_.insert_or_assign(task.file_id, std::move(task));
   }
   if (new_tasks) window_->set_tasks_expanded(true);
-  std::vector<ui::BrowserTask> rows;
+  using Task = FileTransferManager::FileTransferState::FileTransferInfo;
+  std::vector<const Task*> priority, recent;
+  priority.reserve(kMaxVisibleTaskRows);
+  recent.reserve(kMaxVisibleTaskRows);
+  size_t total_count = 0, active_count = 0, failed_count = 0;
   for (auto it = history_.rbegin(); it != history_.rend(); ++it) {
     const auto& [id, task] = *it;
     if (task.status == Status::Completed && completed_.insert(id).second)
@@ -594,8 +599,26 @@ bool FileBrowserWindow::Tick() {
     // Received files still trigger directory refresh, but only this computer's
     // outgoing transfers appear in the task list and progress notifications.
     if (task.receiving || dismissed_.count(id)) continue;
+    const bool in_progress = task.status == Status::Sending || task.status == Status::Receiving ||
+        task.status == Status::Cancelling;
+    const bool failed = task.status == Status::Failed;
+    ++total_count;
+    if (in_progress || task.status == Status::Queued) ++active_count;
+    if (failed) ++failed_count;
+    auto& target = in_progress || failed ? priority : recent;
+    if (target.size() < kMaxVisibleTaskRows) target.push_back(&task);
+  }
+  // 先保留传输中和失败的任务，其余位置按编号由新到旧补齐。
+  for (const auto* task : recent) {
+    if (priority.size() == kMaxVisibleTaskRows) break;
+    priority.push_back(task);
+  }
+  std::vector<ui::BrowserTask> rows;
+  rows.reserve(priority.size());
+  for (const auto* selected : priority) {
+    const auto& task = *selected;
     ui::BrowserTask row{};
-    row.id = static_cast<int>(id); row.name = S(task.file_name); row.receiving = task.receiving;
+    row.id = static_cast<int>(task.file_id); row.name = S(task.file_name); row.receiving = task.receiving;
     row.size = S(Size(task.file_size));
     row.active = task.status == Status::Queued || task.status == Status::Sending || task.status == Status::Receiving || task.status == Status::Cancelling;
     row.failed = task.status == Status::Failed;
@@ -615,11 +638,9 @@ bool FileBrowserWindow::Tick() {
     }
     rows.push_back(row);
   }
-  const auto active = std::count_if(rows.begin(), rows.end(), [](const auto& task) { return task.active; });
-  const auto failed = std::count_if(rows.begin(), rows.end(), [](const auto& task) { return task.failed; });
-  const auto summary = std::to_string(rows.size()) + Tr(" 项", " items") +
-      (active ? " · " + std::to_string(active) + Tr(" 项进行中", " active") : "") +
-      (failed ? " · " + std::to_string(failed) + Tr(" 项失败", " failed") : "");
+  const auto summary = std::to_string(total_count) + Tr(" 项", " items") +
+      (active_count ? " · " + std::to_string(active_count) + Tr(" 项进行中", " active") : "") +
+      (failed_count ? " · " + std::to_string(failed_count) + Tr(" 项失败", " failed") : "");
   window_->set_task_summary(S(summary));
   ui::UpdateModelRows(*tasks_, std::move(rows));
   if (!window_->get_drag_active() && refresh_at_ != std::chrono::steady_clock::time_point{} && now >= refresh_at_) {

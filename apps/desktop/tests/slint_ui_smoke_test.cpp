@@ -724,6 +724,7 @@ bool VerifyWorkbenchActions() {
         position, slint::PointerEventButton::Left);
   };
   int copies = 0, visibility_changes = 0, refreshes = 0, connections = 0;
+  std::vector<std::string> file_transfer_targets;
   bool gallery_opened = false;
   window->on_copy_local_id([&] { ++copies; return true; });
   window->on_toggle_password_visibility([&] { ++visibility_changes; });
@@ -732,6 +733,9 @@ bool VerifyWorkbenchActions() {
   window->set_remote_id_input("987 654 321");
   window->on_connect_requested([&](slint::SharedString id) {
     if (id == "987 654 321") ++connections;
+  });
+  window->on_file_transfer_requested([&](slint::SharedString id) {
+    file_transfer_targets.emplace_back(id);
   });
   click(width / 2 - 48, 150);
   click(width / 2 - 118, 216);
@@ -748,11 +752,19 @@ bool VerifyWorkbenchActions() {
   // Space activates the focused primary button; pending state blocks repeats.
   window->window().dispatch_key_press_event(" ");
   window->window().dispatch_key_release_event(" ");
-  if (connections != 2) return false;
+  if (connections != 2 || !file_transfer_targets.empty()) return false;
+  const float file_button_x = width - 54;
+  click(file_button_x, 216);
+  const std::vector<std::string> expected_file_targets{"987 654 321"};
+  if (connections != 2 || file_transfer_targets != expected_file_targets) return false;
   window->set_connection_pending(true);
   click(width * 0.75f - 6, 216);
-  if (connections != 2) return false;
+  click(file_button_x, 216);
+  if (connections != 2 || file_transfer_targets != expected_file_targets) return false;
   window->set_connection_pending(false);
+  window->set_remote_id_input("");
+  click(file_button_x, 216);
+  if (file_transfer_targets != expected_file_targets) return false;
   click(width - 38, 20);
   click(width - 78, 56);
   if (!window->get_settings_open()) return false;
@@ -778,11 +790,19 @@ bool VerifyWorkbenchActions() {
       std::make_shared<slint::VectorModel<crossdesk::ui::RecentConnection>>(
           std::vector{device}));
   bool recent_connected = false;
+  std::string recent_file_target;
   window->on_recent_connect([&](slint::SharedString id) {
     recent_connected = id == "987654321";
   });
+  window->on_recent_file_transfer([&](slint::SharedString id) {
+    recent_file_target = std::string(id);
+  });
   click(100, 344);
-  if (!recent_connected) return false;
+  if (!recent_connected || !recent_file_target.empty()) return false;
+  recent_connected = false;
+  // 卡片从 x=26 开始，文件按钮的中心距右缘 58px。
+  click(26 + window->get_recent_preview_width() - 58, 403);
+  if (recent_connected || recent_file_target != "987654321") return false;
   bool password_submitted = false, cancelled = false;
   window->on_connection_submit_password([&](slint::SharedString value, bool) {
     password_submitted = value == "654321";

@@ -127,6 +127,9 @@ inline int ApplyMainWindowStrings(
   strings.set_copied(
       Text(localization::local_id_copied_to_clipboard[language]));
   strings.set_connect(Text(localization::connect[language]));
+  const auto& file_transfer = localization::file_transfer[language];
+  strings.set_file_transfer(Text(language == localization::kEnglishLanguage
+      ? "File transfer" : file_transfer.substr(0, file_transfer.rfind(':'))));
   strings.set_settings(Text(localization::settings[language]));
   strings.set_about(Text(localization::about[language]));
   strings.set_sponsorship_title(Text(localization::sponsorship_title[language]));

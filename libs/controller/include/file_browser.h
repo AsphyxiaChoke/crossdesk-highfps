@@ -10,6 +10,7 @@
 #include <nlohmann/json.hpp>
 #include <atomic>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <filesystem>
@@ -23,6 +24,9 @@
 
 namespace crossdesk {
 
+inline constexpr size_t kMaxTransferTopLevelPaths = 4096;
+inline constexpr size_t kMaxTransferFiles = 100000;
+
 // Filesystem work is serialized off the UI and RTC threads. The adapter owns
 // connection authorization and the existing reliable file transfer engine.
 class FileBrowser {
@@ -32,13 +36,14 @@ class FileBrowser {
   using Enqueue = std::function<bool(const std::string&, const std::string&, uint32_t)>;
   using Reserve = std::function<bool(const std::string&, uint32_t, const std::filesystem::path&)>;
   using Cancel = std::function<bool(const std::string&, uint32_t)>;
-  struct Event { uint32_t id; Json result; };
+  struct Event { uint32_t id; Json result; size_t copy_batches = 0; };
   FileBrowser(Send send, Enqueue enqueue, Reserve reserve, Cancel cancel = {});
   ~FileBrowser();
   uint32_t List(const std::string& peer, const std::string& path, bool local);
   void CancelList(const std::string& peer, uint32_t id);
   void Copy(const std::string& peer, const std::vector<std::string>& paths,
             const std::string& destination, bool download);
+  bool HasCopyPreparation(const std::string& peer);
   void CancelTransfer(const std::string& peer, uint32_t id);
   void Handle(const std::string& peer, Json message);
   void Disconnect(const std::string& peer);
@@ -67,6 +72,16 @@ class FileBrowser {
     uint64_t generation;
     Clock::time_point expires;
   };
+  struct CopyPreparation {
+    std::vector<std::weak_ptr<void>> local;
+    size_t downloads_awaiting_notice = 0;
+    Clock::time_point download_deadline{};
+  };
+  struct DownloadJob {
+    std::vector<Json> batches;
+    std::string destination;
+    size_t next = 0;
+  };
   struct UploadItem { uint32_t id; std::string path, directory; };
   struct UploadJob {
     std::vector<UploadItem> files;
@@ -75,19 +90,22 @@ class FileBrowser {
     bool notify_peer = false;
     std::string transfer_id;
   };
-  void Post(const std::string& peer, std::function<void()> work);
+  void Post(const std::string& peer, std::function<void()> work,
+            std::weak_ptr<void> copy = {});
   void Run();
   void Request(const std::string& peer, Json message,
                std::function<void(const Json&)> complete);
-  void Publish(const std::string& peer, uint32_t id, Json result);
+  void Publish(const std::string& peer, uint32_t id, Json result,
+               size_t copy_batches = 0);
   void Serve(const std::string& peer, const Json& message);
   void ListPage(const std::shared_ptr<Listing>& listing);
   void FinishList(const std::shared_ptr<Listing>& listing, Json result);
   void ReleaseList(const std::string& peer, const std::string& cursor);
   Json DirectoryPage(const std::string& peer, const Json& message);
+  void DownloadNext(const std::string& peer, const std::shared_ptr<DownloadJob>& job);
+  void FinishDownloadPreparation(const std::string& peer);
   void Upload(const std::string& peer, const std::vector<std::string>& paths,
-              const std::string& destination, bool notify_peer = false,
-              const std::string& transfer_id = {});
+              const std::string& destination, const std::shared_ptr<UploadJob>& job);
   void UploadNext(const std::string& peer, const std::shared_ptr<UploadJob>& job);
   bool Current(const std::string& peer, uint64_t generation);
   void Report(const std::string& peer, Json result, bool notify_peer,
@@ -102,6 +120,7 @@ class FileBrowser {
   bool stopping_ = false;
   std::deque<std::function<void()>> jobs_;
   std::map<std::string, uint64_t> generations_;
+  std::map<std::string, CopyPreparation> copy_preparations_;
   std::map<std::string, std::vector<Event>> events_;
   std::map<uint32_t, std::shared_ptr<Listing>> listings_;
   // Worker-thread state only.

@@ -150,7 +150,8 @@ void GuiRuntime::TickLan() {
   }
 }
 void GuiRuntime::ConnectLan(const std::string& address, unsigned port,
-                            std::string password, bool remember_password) {
+                            std::string password, bool remember_password,
+                            bool file_only) {
   if (!LanAvailable() || (lan_connecting_ && !lan_connecting_->closing))
     return;
   try {
@@ -165,6 +166,7 @@ void GuiRuntime::ConnectLan(const std::string& address, unsigned port,
         Thumbnail::LanRecordId(session->target.address, session->target.port));
     props->lan_session_ = session;
     props->remote_id_ = session->key;
+    if (file_only) ConfigureFileOnlySession(props);
     props->connection_status_ = MiniRtcConnectionStatus::MiniRtcConnectionConnecting;
     props->connection_auth_.Complete();
     {

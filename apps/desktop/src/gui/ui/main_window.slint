@@ -62,6 +62,7 @@ export global UiStrings {
     in-out property <string> refresh-password: "Refresh random password";
     in-out property <string> copied: "Local ID copied to clipboard";
     in-out property <string> connect: "Connect";
+    in-out property <string> file-transfer: "File transfer";
     in-out property <string> settings: "Settings";
     in-out property <string> about: "About";
     in-out property <string> sponsorship-title: "Sponsorship";
@@ -559,14 +560,18 @@ export component MainWindow inherits Window {
     function submit-connection() {
         if root.connection-pending || root.lan-connecting { return; }
         if root.lan-mode {
-            root.request-lan-connection(root.remote-id-input);
+            root.request-lan-connection(root.remote-id-input, false);
         } else { root.connect-requested(root.remote-id-input); }
     }
-    public function request-lan-connection(address: string) {
+    function submit-file-transfer() {
+        if root.connection-pending || root.lan-connecting || root.remote-id-input == "" { return; }
+        root.file-transfer-requested(root.remote-id-input);
+    }
+    public function request-lan-connection(address: string, file-only: bool) {
         if !root.ip-direct-enabled || root.connection-pending || root.lan-connecting || root.lan-open { return; }
         root.lan-access-password = "";
         root.lan-remember-password = false;
-        let error = root.lan-prepare-connect(address);
+        let error = root.lan-prepare-connect(address, file-only);
         root.connection-input-error = error == "Invalid LAN endpoint"
             ? GalleryStrings.texts[55]
             : LanStrings.error-message(error);
@@ -637,7 +642,7 @@ export component MainWindow inherits Window {
     callback lan-reset-password;
     callback lan-copy-text(string) -> bool;
     callback lan-cancel-connect;
-    callback lan-prepare-connect(string) -> string;
+    callback lan-prepare-connect(string, bool) -> string;
     callback lan-connect(string, string, string, bool);
     private property <bool> prompt-password-required: root.lan-open || root.connection-password-required;
     private property <bool> prompt-validating: root.lan-open ? root.lan-connecting : root.connection-validating;
@@ -828,7 +833,9 @@ export component MainWindow inherits Window {
     callback reset-password(string) -> bool;
     callback format-remote-id(string) -> string;
     callback connect-requested(string);
+    callback file-transfer-requested(string);
     callback recent-connect(string);
+    callback recent-file-transfer(string);
     callback recent-disconnect(string);
     callback recent-edit-alias(string, string);
     callback recent-delete(string);
@@ -1765,11 +1772,18 @@ export component MainWindow inherits Window {
                     font-size: 11px; color: root.connection-input-error != "" ? #be3d42 : WorkbenchStyle.muted; wrap: word-wrap;
                 }
                 WorkbenchButton {
-                    x: 16px; y: 158px; width: parent.width - 32px; height: 36px;
+                    x: 16px; y: 158px; width: parent.width - 76px; height: 36px;
                     primary: true;
                     text: root.connection-pending || root.lan-connecting ? GalleryStrings.texts[56] : UiStrings.connect;
                     enabled: !root.connection-pending && !root.lan-connecting;
                     clicked => { root.submit-connection(); }
+                }
+                WorkbenchButton {
+                    x: parent.width - 52px; y: 158px; width: 36px; height: 36px;
+                    icon: FontAwesomeIcons.folder-open;
+                    tooltip: UiStrings.file-transfer; tooltip-above: true;
+                    enabled: !root.connection-pending && !root.lan-connecting;
+                    clicked => { root.submit-file-transfer(); }
                 }
             }
         }
@@ -1943,14 +1957,14 @@ export component MainWindow inherits Window {
                                 SurfaceSeparator { x: 0px; y: 0px; width: parent.width; height: 1px; outline-color: UiSurface.separator; }
                                 Text {
                                     x: 12px; y: 5px; height: 19px;
-                                    width: parent.width - 56px;
+                                    width: parent.width - 84px;
                                     text: connection.display-name;
                                     color: WorkbenchStyle.text;
                                     font-size: 13px; font-weight: 600;
                                     overflow: elide; vertical-alignment: center;
                                 }
                                 Text {
-                                    x: 12px; y: 24px; height: 16px; width: parent.width - 56px;
+                                    x: 12px; y: 24px; height: 16px; width: parent.width - 84px;
                                     text: connection.lan ? connection.endpoint : connection.remote-id; font-size: 11px; color: WorkbenchStyle.muted;
                                     overflow: elide;
                                 }
@@ -2053,6 +2067,18 @@ export component MainWindow inherits Window {
                                         root.delete-from-gallery = false;
                                         root.delete-open = true;
                                     }
+                                }
+                            }
+                            WorkbenchButton {
+                                x: parent.width - 72px; y: 88px;
+                                width: 28px; height: 28px;
+                                soft: true;
+                                icon: FontAwesomeIcons.folder-open;
+                                tooltip: UiStrings.file-transfer; tooltip-above: true;
+                                clicked => {
+                                    root.copy-feedback = CopyFeedback.idle;
+                                    root.recent-tooltip-visible = false;
+                                    root.recent-file-transfer(connection.remote-id);
                                 }
                             }
                             WorkbenchButton {

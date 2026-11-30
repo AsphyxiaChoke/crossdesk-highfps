@@ -24,8 +24,10 @@ class FileReceiver {
   bool OnData(const char* data, size_t size) { return session_.Receive(data, size); }
   void Poll() { session_.Pump(); }
   void Cancel() { session_.Cancel(); }
-  bool ReserveDirectory(uint32_t id, const std::filesystem::path& directory) {
-    return session_.ReserveDirectory(id, directory);
+  bool HasPendingReceive() const { return session_.HasPendingReceive(); }
+  bool ReserveDirectory(uint32_t id, const std::filesystem::path& directory,
+                        size_t max_reservations) {
+    return session_.ReserveDirectory(id, directory, max_reservations);
   }
   // Set once, before the receiver is published to transport callbacks.
   void SetOnSendAck(OnSendAck cb) { on_send_ack_ = std::move(cb); }
