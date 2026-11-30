@@ -613,7 +613,7 @@ void FileBrowser::Upload(const std::string& peer, const std::vector<std::string>
       if (fs::is_directory(status)) files.push_back({0, "", Utf8(relative)});
       else if (fs::is_regular_file(status)) {
         std::error_code size_ec;
-        fs::file_size(path, size_ec);
+        (void)fs::file_size(path, size_ec);
         if (size_ec) throw std::runtime_error("file_unreadable");
         files.push_back({file_transfer::Session::NextFileId(), Utf8(path), Utf8(relative.parent_path())});
       } else throw std::runtime_error("unsupported_file");
