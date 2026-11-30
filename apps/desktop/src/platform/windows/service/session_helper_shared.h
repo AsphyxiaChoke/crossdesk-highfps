@@ -34,11 +34,19 @@ inline std::string_view MouseInputPayload(std::string_view command,
                                           std::string_view absolute_prefix,
                                           std::string_view relative_prefix,
                                           bool& relative) {
-  relative = command.starts_with(relative_prefix);
+  const auto starts_with = [](std::string_view text, std::string_view prefix) {
+    return text.size() >= prefix.size() &&
+           text.compare(0, prefix.size(), prefix) == 0;
+  };
+  const auto ends_with = [](std::string_view text, std::string_view suffix) {
+    return text.size() >= suffix.size() &&
+           text.compare(text.size() - suffix.size(), suffix.size(), suffix) == 0;
+  };
+  relative = starts_with(command, relative_prefix);
   const auto prefix = relative ? relative_prefix : absolute_prefix;
-  if (!command.starts_with(prefix)) return {};
+  if (!starts_with(command, prefix)) return {};
   command.remove_prefix(prefix.size());
-  if (relative != command.ends_with(kRelativeMouseInputSuffix)) return {};
+  if (relative != ends_with(command, kRelativeMouseInputSuffix)) return {};
   if (relative) command.remove_suffix(kRelativeMouseInputSuffix.size());
   return command;
 }

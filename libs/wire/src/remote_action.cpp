@@ -7,6 +7,7 @@
 #include <cstring>
 #include <cmath>
 #include <memory>
+#include <new>
 
 #include <nlohmann/json.hpp>
 
@@ -414,7 +415,7 @@ bool RemoteAction::FromJson(const std::string& json_string,
                           value.at("s").get<int>(), static_cast<MouseFlag>(flag),
                           relative};
         if (mouse.relative && !ValidRelativeMouse(mouse)) return false;
-        std::construct_at(&output.m, mouse);
+        ::new (static_cast<void*>(&output.m)) Mouse(mouse);
         break;
       }
       case ControlType::text_input:
