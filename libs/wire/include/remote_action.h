@@ -180,7 +180,6 @@ struct HostInfo {
   bool supports_file_browser;
   bool supports_file_clipboard;
   int file_clipboard_version;
-  bool supports_relative_mouse;
   // 可选能力：旧对端缺省为 false/空串。
   bool supports_power_actions;
   char mac_address[18];

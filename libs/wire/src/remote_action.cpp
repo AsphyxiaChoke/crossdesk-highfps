@@ -151,7 +151,6 @@ void ResetHostInfo(HostInfo& info) {
   info.supports_file_browser = false;
   info.supports_file_clipboard = false;
   info.file_clipboard_version = 0;
-  info.supports_relative_mouse = false;
   info.supports_power_actions = false;
   info.mac_address[0] = '\0';
   info.supports_gamepad = false;
@@ -450,8 +449,6 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
           {"mac_address", action.i.mac_address},
           {"supports_gamepad", action.i.supports_gamepad},
           {"supports_yuv444", action.i.supports_yuv444}};
-      if (action.i.supports_relative_mouse)
-        object["host_info"]["supports_relative_mouse"] = true;
       if (!action.display_resolutions.empty())
         object["host_info"]["display_resolutions"] =
             DisplayResolutionsJson(action.display_resolutions);
@@ -773,8 +770,6 @@ bool RemoteAction::FromJson(const std::string& json_string,
         output.i.supports_text_input =
             host_info_object.value("supports_text_input", false);
         output.i.supports_native_touch = host_info_object.value("supports_native_touch", false);
-        output.i.supports_relative_mouse =
-            host_info_object.value("supports_relative_mouse", false);
         output.i.supports_high_frame_rate =
             host_info_object.value("supports_high_frame_rate", false);
         output.i.supports_video_settings =
