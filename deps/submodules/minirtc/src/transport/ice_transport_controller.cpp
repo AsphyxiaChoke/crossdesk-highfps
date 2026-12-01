@@ -37,9 +37,7 @@ constexpr int64_t kDesktopFrameAdmissionQueueMs = 80;
 // below. File scope so the capture-side copy, which is measured before the
 // frame reaches the encode queue, can use the same window.
 constexpr int64_t kQueueDelayWindowMs = 1000;
-// Completed frames allowed to wait for the decoder before the receiver holds
-// new ones back. Two keeps the added delay to roughly two decode intervals
-// while still absorbing normal arrival jitter.
+// 普通帧可积压两帧以吸收抖动，关键帧另有恢复余量。
 constexpr int kMaxDecodeBacklog = 2;
 constexpr int64_t kVideoCodecRetryIntervalMs = 1000;
 constexpr int64_t kRelayPacerBurstIntervalMs = 5;
@@ -682,27 +680,35 @@ uint32_t IceTransportController::AddVideoReceiveChannel(
   if (!context->transceiver) {
     std::weak_ptr<IceTransportController> weak_self = shared_from_this();
     auto backlog = std::make_shared<DecodeBacklog>();
+    auto gate = std::make_shared<VideoDecodeGate>();
     auto video_channel = std::make_shared<VideoChannelReceive>(
         channel_name, ssrc, context->rtx_ssrc.value_or(0), clock_, ice_agent_,
         ice_io_statistics_,
-        [weak_self, channel_name, backlog](std::unique_ptr<ReceivedFrame> frame) {
+        [weak_self, channel_name, backlog, gate](
+            std::unique_ptr<ReceivedFrame> frame) {
           if (auto self = weak_self.lock()) {
             backlog->last_submission_ms = self->clock_->CurrentTimeMs();
-            self->OnReceiveCompleteFrame(std::move(frame), channel_name,
-                                         std::make_shared<DecodeReservation>(backlog));
+            const uint64_t frame_generation =
+                gate->OnFrameEnqueued(frame->IsKeyFrame());
+            self->OnReceiveCompleteFrame(
+                std::move(frame), channel_name,
+                std::make_shared<DecodeReservation>(backlog), gate,
+                frame_generation);
           }
         });
-    video_channel->SetFrameAdmissionFunc([weak_self, backlog](bool keyframe) {
+    video_channel->SetFrameAdmissionFunc([weak_self, backlog, gate](bool keyframe) {
       auto self = weak_self.lock();
       if (!self || !self->task_queue_decode_) return false;
       const int queued = self->task_queue_decode_->PendingTasks();
-      if (queued >= kMaxDecodeBacklog) return false;
-      if (backlog->pending < kMaxDecodeBacklog) return true;
-      // A decoder which lost its output callbacks needs a fresh IDR to
-      // reset. Allow one recovery task after the normal output timeout.
-      return keyframe && queued == 0 && backlog->pending == kMaxDecodeBacklog &&
-             self->clock_->CurrentTimeMs() - backlog->last_submission_ms >=
-                 video_recovery::kDecodeOutputTimeoutMs;
+      const int pending = backlog->pending.load();
+      // 输出超时且任务队列已空时，只在关键帧上限处额外放行一次。
+      const bool allow_timeout_recovery =
+          keyframe && queued == 0 && pending == kMaxDecodeBacklog + 2 &&
+          self->clock_->CurrentTimeMs() - backlog->last_submission_ms >=
+              video_recovery::kDecodeOutputTimeoutMs;
+      // 接收器会在释放帧组装锁后处理拒收并限频请求关键帧。
+      return gate->Admit(keyframe, queued, pending, kMaxDecodeBacklog,
+                         allow_timeout_recovery);
     });
     context->transceiver = std::move(video_channel);
   }
@@ -2751,17 +2757,26 @@ int IceTransportController::OnReceiveDataAckRtpPacket(
 
 void IceTransportController::OnReceiveCompleteFrame(
     std::unique_ptr<ReceivedFrame> received_frame, const std::string& channel_name,
-    std::shared_ptr<DecodeReservation> reservation) {
+    std::shared_ptr<DecodeReservation> reservation,
+    std::shared_ptr<VideoDecodeGate> gate, uint64_t frame_generation) {
   if (!task_queue_decode_) {
     LOG_ERROR("Decode task queue is nullptr");
     return;
   }
 
   std::weak_ptr<IceTransportController> weak_self = shared_from_this();
-  task_queue_decode_->PostTask([weak_self, received_frame = std::move(received_frame),
-                                queued = std::move(reservation), channel_name]() mutable {
+  task_queue_decode_->PostTask([weak_self, channel_name, frame_generation,
+                                gate = std::move(gate),
+                                queued_frame = std::move(received_frame),
+                                queued = std::move(reservation)]() mutable {
     // The task queue can retain its last callable while idle.
     auto reservation = std::move(queued);
+    auto received_frame = std::move(queued_frame);
+    if (gate->ShouldSkipBeforeDecode(frame_generation)) {
+      LOG_DEBUG("Skipping obsolete decode frame: stream={} generation={}",
+                channel_name, frame_generation);
+      return;
+    }
     auto self = weak_self.lock();
     if (!self) {
       return;
@@ -2843,7 +2858,8 @@ void IceTransportController::OnReceiveCompleteFrame(
                            remote_user_id.size(), channel_name.data(),
                            channel_name.size(), user_data);
         });
-    if (num_frame_returned < 0 && transceiver) {
+    if (num_frame_returned < 0 &&
+        gate->MarkAwaitingKeyFrame(frame_generation) && transceiver) {
       LOG_WARN("Decoder failed for stream [{}], requesting key frame",
                channel_name);
       transceiver->RequestKeyFrame();
@@ -2864,10 +2880,12 @@ void IceTransportController::OnReceiveCompleteFrame(
           stream_context->last_decode_stall_request_ms = now_ms;
           stream_context->decode_inputs_without_output.store(
               0, std::memory_order_relaxed);
-          LOG_WARN("Decoder delivered no frame for {} inputs on stream [{}]; "
-                   "requesting a key frame",
-                   inputs_without_output, channel_name);
-          transceiver->RequestKeyFrame();
+          if (gate->MarkAwaitingKeyFrame(frame_generation)) {
+            LOG_WARN("Decoder delivered no frame for {} inputs on stream [{}]; "
+                     "requesting a key frame",
+                     inputs_without_output, channel_name);
+            transceiver->RequestKeyFrame();
+          }
         }
       }
     }

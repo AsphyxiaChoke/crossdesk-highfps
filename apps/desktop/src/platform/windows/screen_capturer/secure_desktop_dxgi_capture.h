@@ -49,6 +49,12 @@ class SecureDesktopDxgiCapture {
             D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION,
             device_.GetAddressOf(), nullptr, context_.GetAddressOf());
         if (FAILED(hr)) return hr;
+#ifdef _WIN32
+        Microsoft::WRL::ComPtr<IDXGIDevice1> dxgi_device;
+        if (SUCCEEDED(device_.As(&dxgi_device))) {
+          (void)dxgi_device->SetMaximumFrameLatency(1);
+        }
+#endif
         Microsoft::WRL::ComPtr<IDXGIOutput1> output1;
         hr = output.As(&output1);
         if (FAILED(hr)) return hr;

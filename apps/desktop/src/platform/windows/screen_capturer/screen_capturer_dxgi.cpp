@@ -1,6 +1,9 @@
 #include "screen_capturer_dxgi.h"
 
 #include <display_stream_id.h>
+#ifdef _WIN32
+#include <dxgi1_2.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -294,6 +297,12 @@ bool ScreenCapturerDxgi::CreateDuplicationForMonitor(int monitor_index) {
               monitor_index, (int)hr);
     return false;
   }
+#ifdef _WIN32
+  Microsoft::WRL::ComPtr<IDXGIDevice1> dxgi_device;
+  if (SUCCEEDED(output_device.As(&dxgi_device))) {
+    (void)dxgi_device->SetMaximumFrameLatency(1);
+  }
+#endif
   d3d_context_ = std::move(output_context);
   d3d_device_ = std::move(output_device);
 

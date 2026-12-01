@@ -57,6 +57,12 @@ HRESULT CreateVideoDevice(const GUID& profile, ComPtr<ID3D11Device>& device,
     ComPtr<ID3D10Multithread> multithread;
     if (FAILED(candidate.As(&multithread))) continue;
     multithread->SetMultithreadProtected(TRUE);
+#ifdef _WIN32
+    ComPtr<IDXGIDevice1> dxgi_device;
+    if (SUCCEEDED(candidate.As(&dxgi_device))) {
+      (void)dxgi_device->SetMaximumFrameLatency(1);
+    }
+#endif
     device = candidate;
     context = candidate_context;
     return S_OK;

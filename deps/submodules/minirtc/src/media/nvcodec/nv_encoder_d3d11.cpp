@@ -24,9 +24,14 @@ std::unique_ptr<NvEncoderD3D11> NvEncoderD3D11::Create(uint32_t width,
     if (SUCCEEDED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN,
                                     nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
                                     nullptr, 0, D3D11_SDK_VERSION, &device,
-                                    nullptr, nullptr)))
+                                    nullptr, nullptr))) {
+      ComPtr<IDXGIDevice1> dxgi_device;
+      if (SUCCEEDED(device.As(&dxgi_device))) {
+        (void)dxgi_device->SetMaximumFrameLatency(1);
+      }
       return std::unique_ptr<NvEncoderD3D11>(
           new NvEncoderD3D11(device.Get(), width, height));
+    }
   }
   return {};
 }

@@ -1176,6 +1176,7 @@ bool RtpVideoReceiver::Process() {
     bool soft_stall_started = false;
     bool request_soft_fir = false;
     bool completed_keyframe = false;
+    bool request_decode_keyframe = false;
     uint32_t recovery_timestamp = 0;
     uint64_t recovery_request_generation = 0;
     bool soft_fir_avoided = false;
@@ -1248,13 +1249,24 @@ bool RtpVideoReceiver::Process() {
                  (it->second.is_keyframe || frame_age_ms <= kMaxFrameAssemblyMs)) {
         if (frame_admission_ && !frame_admission_(it->second.is_keyframe)) {
           recovery_admission_stalls_.fetch_add(1, std::memory_order_relaxed);
-          if (!it->second.is_keyframe) break;
-          // A complete IDR can recover a stalled decoder when its output
-          // timeout expires. Start its wait at the first admission refusal.
-          auto& since = it->second.admission_blocked_since_ms;
-          if (!since) since = now_ms;
-          if (now_ms - *since < video_recovery::kDecodeOutputTimeoutMs) break;
-          recovery_timed_out = true;
+          if (!it->second.is_keyframe) {
+            // 丢弃拒收的 P 帧，让后面已经拼好的关键帧能继续出队。
+            request_decode_keyframe = true;
+            awaiting_keyframe_ = true;
+            dropped_timestamp = it->first;
+            dropped_frame = true;
+            if (nack_ && it->second.last_sequence_number)
+              nack_->ClearUpTo(*it->second.last_sequence_number);
+            MarkFrameDiscardedLocked(dropped_timestamp);
+            pending_frames_.erase(it);
+          } else {
+            // A complete IDR can recover a stalled decoder when its output
+            // timeout expires. Start its wait at the first admission refusal.
+            auto& since = it->second.admission_blocked_since_ms;
+            if (!since) since = now_ms;
+            if (now_ms - *since < video_recovery::kDecodeOutputTimeoutMs) break;
+            recovery_timed_out = true;
+          }
         } else {
           if (awaiting_keyframe_ && nack_ && it->second.last_sequence_number) {
             nack_->ClearUpTo(*it->second.last_sequence_number);
@@ -1356,10 +1368,13 @@ bool RtpVideoReceiver::Process() {
     }
 
     if (dropped_frame) {
+      // 关键帧请求会再取接收器的锁，必须在锁外走现有的限频入口。
+      if (request_decode_keyframe) MaybeRetryKeyFrameRequest();
       continue;
     }
 
     if (completed_frame) {
+      completed_frame->SetKeyFrame(completed_keyframe);
       OnCompleteRecoveryFrame(recovery_timestamp, completed_keyframe, now_ms,
                               recovery_request_generation);
       recovery_completed_frames_.fetch_add(1, std::memory_order_relaxed);

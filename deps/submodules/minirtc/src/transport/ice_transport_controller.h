@@ -41,6 +41,7 @@
 #include "transport_feedback_adapter.h"
 #include "video_channel_receive.h"
 #include "video_channel_send.h"
+#include "video_decode_gate.h"
 #include "video_decoder_factory.h"
 #include "video_encoder_factory.h"
 #include "video_encoder_rate_control.h"
@@ -240,7 +241,9 @@ class IceTransportController
   };
   void OnReceiveCompleteFrame(std::unique_ptr<ReceivedFrame> received_frame,
                               const std::string& channel_name,
-                              std::shared_ptr<DecodeReservation> reservation);
+                              std::shared_ptr<DecodeReservation> reservation,
+                              std::shared_ptr<VideoDecodeGate> gate,
+                              uint64_t frame_generation);
 
   class StreamContext {
    public:

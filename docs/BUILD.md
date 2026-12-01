@@ -279,6 +279,21 @@ xmake b -vy crossdesk
 
 “未连接服务器”可能由网络、服务器配置或证书信任引起，不应只通过安装另一份客户端来排查。请按 [常见问题](FAQ.md) 和 [自托管证书说明](SELF_HOSTING.md) 检查。
 
+## 视频低延迟回归验证
+
+在已配置的桌面工程中运行：
+
+```sh
+xmake b video_decode_gate_test
+xmake r video_decode_gate_test
+xmake b crossdesk_wire_test
+xmake r crossdesk_wire_test
+```
+
+解码队列达到普通积压上限时会丢弃后续 P 帧并限频请求关键帧。完整的关键帧可在硬上限内入队；线程取出旧代际的任务时会跳过解码。回归测试覆盖积压、关键帧抢占、解码失败和输出超时放行。
+
+Windows 的 D3D11 设备会尝试将 DXGI 排队上限设为 1；驱动不支持时仍可继续初始化。实机验证使用 Release，在普通桌面、锁屏及支持的硬件编解码路径分别检查画面，并在接收端短时积压后观察画面恢复。
+
 ## 关于 Xmake
 
 ### 安装 Xmake

@@ -106,6 +106,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           xmake r crossdesk_wire_test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          xmake b -vy video_decode_gate_test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          xmake r video_decode_gate_test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           xmake b -vy keyboard_state_wire_test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           xmake r keyboard_state_wire_test

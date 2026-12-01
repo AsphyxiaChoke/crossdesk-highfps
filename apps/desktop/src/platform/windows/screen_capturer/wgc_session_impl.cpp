@@ -1,6 +1,9 @@
 #include "wgc_session_impl.h"
 
 #include <Windows.Graphics.Capture.Interop.h>
+#ifdef _WIN32
+#include <dxgi.h>
+#endif
 
 #include <string>
 
@@ -100,6 +103,12 @@ auto WgcSessionImpl::CreateD3D11Device() {
   }
 
   winrt::check_hresult(hr);
+
+#ifdef _WIN32
+  if (auto dxgi_device = d3d_device.try_as<IDXGIDevice1>()) {
+    (void)dxgi_device->SetMaximumFrameLatency(1);
+  }
+#endif
 
   winrt::com_ptr<::IInspectable> d3d11_device;
   winrt::check_hresult(CreateDirect3D11DeviceFromDXGIDevice(
