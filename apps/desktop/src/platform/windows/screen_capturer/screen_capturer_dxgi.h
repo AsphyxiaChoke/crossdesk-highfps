@@ -42,6 +42,9 @@ class ScreenCapturerDxgi : public ScreenCapturer {
   void SetCursorCapture(bool enabled) {
     show_cursor_.store(enabled, std::memory_order_relaxed);
   }
+  void SetChroma444(bool enabled) override {
+    chroma_444_.store(enabled, std::memory_order_relaxed);
+  }
 
   int Pause(int monitor_index) override;
   int Resume(int monitor_index) override;
@@ -92,6 +95,7 @@ class ScreenCapturerDxgi : public ScreenCapturer {
   std::atomic<bool> paused_{false};
   std::atomic<int> monitor_index_{0};
   std::atomic<bool> show_cursor_{true};
+  std::atomic<bool> chroma_444_{false};
   std::thread thread_;
   int fps_ = 60;
   cb_desktop_data callback_ = nullptr;
@@ -100,6 +104,8 @@ class ScreenCapturerDxgi : public ScreenCapturer {
   unsigned char* nv12_frame_ = nullptr;
   int nv12_width_ = 0;
   int nv12_height_ = 0;
+  struct CapturedI444Frame;
+  std::shared_ptr<CapturedI444Frame> i444_frame_;
   std::vector<uint8_t> rotated_frame_;
 };
 }  // namespace crossdesk

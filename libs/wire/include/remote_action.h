@@ -36,6 +36,7 @@ enum ControlType {
   video_codec_status = 14,
   display_resolution = 15,
   display_resolution_status = 16,
+  gamepad_state = 17,
 };
 
 enum MouseFlag {
@@ -51,7 +52,12 @@ enum MouseFlag {
 };
 
 enum KeyFlag { key_down = 0, key_up };
-enum ServiceCommandFlag { send_sas = 0, lock_workstation };
+enum ServiceCommandFlag {
+  send_sas = 0,
+  lock_workstation = 1,
+  restart_host = 2,
+  shutdown_host = 3,
+};
 
 inline constexpr float kMaxRelativeMouseDelta = 16384.0f;
 
@@ -156,6 +162,11 @@ struct HostInfo {
   bool supports_file_clipboard;
   int file_clipboard_version;
   bool supports_relative_mouse;
+  // 可选能力：旧对端缺省为 false/空串。
+  bool supports_power_actions;
+  char mac_address[18];
+  bool supports_gamepad;
+  bool supports_yuv444;
 };
 
 struct ServiceStatus {
@@ -192,6 +203,19 @@ struct VideoSettings {
   int preference;  // 0: frame rate, 1: quality, 2: balanced
   uint32_t request_id;
   bool accepted;  // Only meaningful in video_settings_status.
+  bool chroma_444 = false;
+};
+
+struct GamepadState {
+  uint8_t index;
+  bool connected;
+  uint16_t buttons;
+  uint8_t left_trigger;
+  uint8_t right_trigger;
+  int16_t left_x;
+  int16_t left_y;
+  int16_t right_x;
+  int16_t right_y;
 };
 
 struct VideoCodecStatus {
@@ -252,6 +276,7 @@ struct RemoteAction {
     PrivacyStatus ps;
     VideoSettings vs;
     VideoCodecStatus vcs;
+    GamepadState gp;
   };
 
   // Committed UTF-8 text. Kept outside the POD union for automatic ownership.

@@ -74,6 +74,7 @@ class MediaCodecConfig {
 
   bool desktop_realtime_rate_control = true;
   bool audio_fec_enabled = false;
+  bool chroma_444 = false;
   int init_width;
   int init_height;
   int init_bitrate;

@@ -410,11 +410,17 @@ void GuiRuntime::CloseRemoteSession(std::shared_ptr<RemoteSession> props) {
           const auto record_id = direct
                                      ? Thumbnail::LanRecordId(target.address, target.port)
                                      : props->remote_id_;
+          std::string reported_mac;
+          {
+            std::lock_guard lock(props->remote_version_mutex_);
+            reported_mac = props->remote_mac_address_;
+          }
           if (thumbnail->SaveToThumbnail(
                   nv12, video_width, video_height, record_id,
                   props->remote_host_name_,
                   props->remember_password_ ? props->remote_password_ : "",
-                  platform, direct ? &target : nullptr, props->history_generation_) != 0) {
+                  platform, direct ? &target : nullptr, props->history_generation_,
+                  reported_mac) != 0) {
             LOG_ERROR("Failed to save recent connection");
           }
         }

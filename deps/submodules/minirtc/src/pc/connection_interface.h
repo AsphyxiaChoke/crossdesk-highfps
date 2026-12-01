@@ -113,7 +113,9 @@ class ConnectionInterface {
   virtual int SetAudioSendPaused(bool) { return -1; }
   virtual int UpdateVideoResolution(int, int) { return -1; }
   virtual int UpdateVideoSettings(MiniRtcVideoQuality, int,
-                                  MiniRtcVideoDegradationPreference) {
+                                  MiniRtcVideoDegradationPreference,
+                                  bool chroma_444 = false) {
+    (void)chroma_444;
     return -1;
   }
   virtual int SendAudioFrame(const MiniRtcAudioFrame* audio_frame,

@@ -35,6 +35,8 @@ export struct RecentConnection {
     thumbnail: image,
     has-thumbnail: bool,
     platform: string,
+    mac-address: string,
+    wol-broadcast-ip: string,
 }
 
 export struct ReleaseNoteBlock {
@@ -843,6 +845,7 @@ export component MainWindow inherits Window {
     callback recent-disconnect(string);
     callback recent-edit-alias(string, string);
     callback recent-delete(string);
+    callback recent-wake(string);
     callback save-settings() -> bool;
     callback cancel-settings;
     callback refresh-autostart-status;
@@ -2087,6 +2090,18 @@ export component MainWindow inherits Window {
                                         root.delete-from-gallery = false;
                                         root.delete-open = true;
                                     }
+                                }
+                            }
+                            if connection.mac-address != "": WorkbenchButton {
+                                x: parent.width - 108px; y: 88px;
+                                width: 28px; height: 28px;
+                                soft: true;
+                                icon: FontAwesomeIcons.power-off;
+                                tooltip: "Wake (WoL)"; tooltip-above: true;
+                                clicked => {
+                                    root.copy-feedback = CopyFeedback.idle;
+                                    root.recent-tooltip-visible = false;
+                                    root.recent-wake(connection.remote-id);
                                 }
                             }
                             WorkbenchButton {

@@ -8,6 +8,9 @@
 #include "minirtc.h"
 #include "native_video_frame.h"
 #include "ws_client.h"
+#if USE_CUDA && (defined(_WIN32) || (defined(__linux__) && defined(__x86_64__)))
+#include "nvcodec_common.h"
+#endif
 
 using nlohmann::json;
 
@@ -267,6 +270,15 @@ int MiniRtcUpdateVideoSettings(MiniRtcPeerPtr* peer_ptr, const char* remote_id,
                                size_t remote_id_size,
                                MiniRtcVideoQuality quality, int frame_rate,
                                MiniRtcVideoDegradationPreference preference) {
+  return MiniRtcUpdateVideoSettingsEx(peer_ptr, remote_id, remote_id_size,
+                                      quality, frame_rate, preference, false);
+}
+
+int MiniRtcUpdateVideoSettingsEx(MiniRtcPeerPtr* peer_ptr, const char* remote_id,
+                                 size_t remote_id_size,
+                                 MiniRtcVideoQuality quality, int frame_rate,
+                                 MiniRtcVideoDegradationPreference preference,
+                                 bool chroma_444) {
   if (!peer_ptr || !peer_ptr->peer_connection || !remote_id ||
       !remote_id_size || quality < MiniRtcVideoQualityLow ||
       quality > MiniRtcVideoQualityHigh ||
@@ -274,7 +286,24 @@ int MiniRtcUpdateVideoSettings(MiniRtcPeerPtr* peer_ptr, const char* remote_id,
       preference > MiniRtcVideoDegradationPreference::Balanced)
     return -1;
   return peer_ptr->peer_connection->UpdateVideoSettings(
-      std::string(remote_id, remote_id_size), quality, frame_rate, preference);
+      std::string(remote_id, remote_id_size), quality, frame_rate, preference,
+      chroma_444);
+}
+
+bool MiniRtcSupportsYuv444Encode(void) {
+#if USE_CUDA && (defined(_WIN32) || (defined(__linux__) && defined(__x86_64__)))
+  return minirtc::CheckIsCudaYuv444EncodeSupported();
+#else
+  return false;
+#endif
+}
+
+bool MiniRtcSupportsYuv444Decode(void) {
+#if USE_CUDA && (defined(_WIN32) || (defined(__linux__) && defined(__x86_64__)))
+  return minirtc::CheckIsCudaYuv444DecodeSupported();
+#else
+  return false;
+#endif
 }
 
 int MiniRtcUpdateVideoBitrateLimit(MiniRtcPeerPtr* peer_ptr,

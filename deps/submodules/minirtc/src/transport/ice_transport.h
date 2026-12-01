@@ -109,7 +109,8 @@ class IceTransport {
   int SetAudioSendPaused(bool paused);
   int UpdateVideoResolution(int width, int height);
   int UpdateVideoSettings(MiniRtcVideoQuality quality, int frame_rate,
-                          MiniRtcVideoDegradationPreference preference);
+                          MiniRtcVideoDegradationPreference preference,
+                          bool chroma_444 = false);
 
   int SendAudioFrame(const MiniRtcAudioFrame* audio_frame,
                      const std::string& stream_name);

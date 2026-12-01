@@ -1,4 +1,7 @@
 #include <SDL3/SDL_timer.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #include "runtime/peer_event_handler.h"
 
@@ -12,6 +15,7 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
@@ -27,6 +31,7 @@
 #include "rd_log.h"
 #include "runtime/gui_runtime.h"
 #include "web_clipboard_protocol.h"
+#include "tools/host_capabilities.h"
 #ifdef __OHOS__
 #include "platform/harmony/input/system_shortcuts.h"
 #endif
@@ -352,15 +357,19 @@ void PeerEventHandler::OnReceiveDataBuffer(
       return;
     const auto& settings = remote_action.vs;
     remote_action.vs.accepted =
-        MiniRtcUpdateVideoSettings(
+        MiniRtcUpdateVideoSettingsEx(
             bound_peer, wire_id.data(), wire_id.size(),
             static_cast<MiniRtcVideoQuality>(settings.quality), settings.frame_rate,
-            static_cast<MiniRtcVideoDegradationPreference>(settings.preference)) == 0;
+            static_cast<MiniRtcVideoDegradationPreference>(settings.preference),
+            settings.chroma_444) == 0;
+    if (remote_action.vs.accepted) {
+      runtime->devices_.SetChroma444(settings.chroma_444);
+    }
     LOG_INFO(
         "Video settings: source={} request={} quality={} fps={} preference={} "
-        "accepted={}",
+        "chroma_444={} accepted={}",
         source_id, settings.request_id, settings.quality, settings.frame_rate,
-        settings.preference, remote_action.vs.accepted);
+        settings.preference, settings.chroma_444, remote_action.vs.accepted);
     remote_action.type = ControlType::video_settings_status;
     const auto message = remote_action.to_json();
     PeerSendReliableDataFrameToPeer(bound_peer, message.data(), message.size(),
@@ -399,6 +408,10 @@ void PeerEventHandler::OnReceiveDataBuffer(
   }
   if (RemoteInputDispatcher::Accepts(remote_action)) {
     if (!runtime->IsAuthorizedController(remote_id)) return;
+    if ((remote_action.type == ControlType::gamepad_state ||
+         (remote_action.type == ControlType::service_command &&
+          remote_action.c.flag >= ServiceCommandFlag::restart_host)) &&
+        source_id != runtime->control_data_label_) return;
     if (remote_action.type == ControlType::text_input &&
         source_id != runtime->keyboard_label_) return;
     if (runtime->remote_input_.Push(remote_id, remote_action) ==
@@ -499,6 +512,11 @@ void PeerEventHandler::OnReceiveDataBuffer(
         std::lock_guard lock(props->remote_version_mutex_);
         props->remote_host_info_received_ = true;
         props->remote_relative_mouse_supported_ = remote_action.i.supports_relative_mouse;
+        props->remote_gamepad_supported_ = remote_action.i.supports_gamepad;
+        props->remote_yuv444_supported_ = remote_action.i.supports_yuv444;
+        props->remote_power_actions_supported_ = remote_action.i.supports_power_actions;
+        // 持久化放在会话收尾的 SaveToThumbnail，避免网络线程写盘和跨线程改 UI 标志。
+        if (remote_action.i.mac_address[0]) props->remote_mac_address_ = remote_action.i.mac_address;
         props->remote_platform_ = remote_action.i.platform;
         props->recent_platform_ = remote_action.i.platform;
         props->remote_app_version_ = IsValidAppVersion(remote_action.i.app_version)
@@ -612,6 +630,18 @@ InputOutcome GuiRuntime::ApplyRemoteInput(const std::string& remote_id,
     privacy_.SuspendForDesktop();
 #endif
   if (remote_action.type == ControlType::service_command) {
+#ifdef _WIN32
+    if (remote_action.c.flag == ServiceCommandFlag::restart_host ||
+        remote_action.c.flag == ServiceCommandFlag::shutdown_host) {
+      if (!privacy_.DisableForPowerAction()) {
+        LOG_WARN("Remote power action cancelled: privacy screen still active");
+        return InputOutcome::failed;
+      }
+      const auto error = RequestHostPowerAction(remote_action.c.flag == ServiceCommandFlag::restart_host);
+      if (error != 0) LOG_WARN("Remote power action failed, error={}", error);
+      return error == 0 ? InputOutcome::applied : InputOutcome::failed;
+    }
+#endif
     if (privacy_.Engaged()) {
       privacy_.Fail(
           "Security shortcut requested; privacy screen will turn off");
@@ -627,6 +657,7 @@ InputOutcome GuiRuntime::ApplyRemoteInput(const std::string& remote_id,
         return InputOutcome::failed;
       }
       return InputOutcome::applied;
+
     }
 #elif defined(__OHOS__)
     if (!SendHarmonySystemShortcut(remote_action.c.flag)) {
@@ -638,6 +669,14 @@ InputOutcome GuiRuntime::ApplyRemoteInput(const std::string& remote_id,
     return InputOutcome::applied;
 #endif
     return InputOutcome::ignored;
+  }
+  if (remote_action.type == ControlType::gamepad_state) {
+    const uint64_t controller_id =
+        static_cast<uint64_t>(std::hash<std::string>{}(remote_id));
+    return gamepad_injector_.Submit(controller_id, remote_action.gp.index,
+                                    remote_action.gp)
+               ? InputOutcome::applied
+               : InputOutcome::failed;
   }
 
   const int display = selected_display_.load();

@@ -356,7 +356,16 @@ int SessionDeviceManager::StartScreenCapturer() {
   return ret;
 }
 
+void SessionDeviceManager::SetChroma444(bool enabled) {
+  if (screen_capturer_) {
+    screen_capturer_->SetChroma444(enabled);
+  }
+}
+
 int SessionDeviceManager::StopScreenCapturer() {
+  if (screen_capturer_) {
+    screen_capturer_->SetChroma444(false);
+  }
   if (screen_capturer_) {
     LOG_INFO("Stop screen capturer");
     const int ret = screen_capturer_->Stop();

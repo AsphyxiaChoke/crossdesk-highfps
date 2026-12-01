@@ -34,7 +34,14 @@ int main() {
                    static_cast<int>(crossdesk::ControlType::keyboard_state) == 7 &&
                    static_cast<int>(crossdesk::ControlType::cursor_state) == 8 &&
                    static_cast<int>(crossdesk::ControlType::privacy_command) == 9 &&
-                   static_cast<int>(crossdesk::ControlType::privacy_status) == 10,
+                   static_cast<int>(crossdesk::ControlType::privacy_status) == 10 &&
+                   static_cast<int>(crossdesk::ControlType::video_settings) == 11 &&
+                   static_cast<int>(crossdesk::ControlType::video_settings_status) == 12 &&
+                   static_cast<int>(crossdesk::ControlType::text_input) == 13 &&
+                   static_cast<int>(crossdesk::ControlType::video_codec_status) == 14 &&
+                   static_cast<int>(crossdesk::ControlType::display_resolution) == 15 &&
+                   static_cast<int>(crossdesk::ControlType::display_resolution_status) == 16 &&
+                   static_cast<int>(crossdesk::ControlType::gamepad_state) == 17,
                "ControlType wire values changed");
   ok &= Expect(static_cast<int>(crossdesk::RemoteCursorShape::default_cursor) ==
                        0 &&
@@ -167,6 +174,40 @@ int main() {
                    parsed_command.c.flag ==
                        crossdesk::ServiceCommandFlag::send_sas,
                "service command JSON round trip failed");
+  for (const auto flag : {crossdesk::ServiceCommandFlag::restart_host,
+                          crossdesk::ServiceCommandFlag::shutdown_host}) {
+    command.c.flag = flag;
+    ok &= Expect(parsed_command.from_json(command.to_json()) &&
+                     parsed_command.c.flag == flag,
+                 "power service command JSON round trip failed");
+  }
+  command.c.flag = static_cast<crossdesk::ServiceCommandFlag>(99);
+  ok &= Expect(command.to_json().empty(),
+               "unknown service command should not be serialized");
+
+  crossdesk::RemoteAction gamepad{};
+  gamepad.type = crossdesk::ControlType::gamepad_state;
+  gamepad.gp = {2, true, 0x8123, 255, 128, 1234, -2345, -1234, 32767};
+  crossdesk::RemoteAction parsed_gamepad{};
+  ok &= Expect(parsed_gamepad.from_json(gamepad.to_json()) &&
+                   parsed_gamepad.gp.index == 2 && parsed_gamepad.gp.connected &&
+                   parsed_gamepad.gp.buttons == gamepad.gp.buttons &&
+                   parsed_gamepad.gp.left_trigger == 255 &&
+                   parsed_gamepad.gp.right_trigger == 128 &&
+                   parsed_gamepad.gp.left_x == 1234 &&
+                   parsed_gamepad.gp.left_y == -2345 &&
+                   parsed_gamepad.gp.right_x == -1234 &&
+                   parsed_gamepad.gp.right_y == 32767,
+               "gamepad state JSON round trip failed");
+  gamepad.gp.index = 4;
+  ok &= Expect(gamepad.to_json().empty(),
+               "out-of-range gamepad index should not be serialized");
+  ok &= Expect(!parsed_gamepad.from_json(
+                   "{\"type\":17,\"gamepad_state\":{\"index\":4,"
+                   "\"connected\":true,\"buttons\":0,\"left_trigger\":0,"
+                   "\"right_trigger\":0,\"left_x\":0,\"left_y\":0,"
+                   "\"right_x\":0,\"right_y\":0}}"),
+               "out-of-range gamepad index should be rejected");
 
   char display_name[] = "Built-in Display";
   char* display_names[] = {display_name};
@@ -186,6 +227,10 @@ int main() {
   host.i.top = top;
   host.i.right = right;
   host.i.bottom = bottom;
+  host.i.supports_power_actions = true;
+  std::strcpy(host.i.mac_address, "AA:BB:CC:DD:EE:FF");
+  host.i.supports_gamepad = true;
+  host.i.supports_yuv444 = true;
   crossdesk::RemoteAction parsed_host{};
   ok &= Expect(parsed_host.from_json(host.to_json()) &&
                    parsed_host.i.display_num == 1 &&
@@ -195,7 +240,12 @@ int main() {
                    std::string(parsed_host.i.display_list[0]) ==
                        "Built-in Display" &&
                    parsed_host.i.right[0] == 2560 &&
-                   parsed_host.i.bottom[0] == 1600,
+                   parsed_host.i.bottom[0] == 1600 &&
+                   parsed_host.i.supports_power_actions &&
+                   std::string(parsed_host.i.mac_address) ==
+                       "AA:BB:CC:DD:EE:FF" &&
+                   parsed_host.i.supports_gamepad &&
+                   parsed_host.i.supports_yuv444,
                "host information JSON round trip failed");
   crossdesk::FreeRemoteAction(parsed_host);
 
@@ -208,6 +258,11 @@ int main() {
                "host information should keep explicit relative mouse support");
   crossdesk::FreeRemoteAction(parsed_host);
   crossdesk::FreeRemoteAction(advertised);
+
+  host.i.mac_address[0] = 'a';
+  ok &= Expect(host.to_json().empty(),
+               "lowercase host MAC should be rejected");
+  host.i.mac_address[0] = '\0';
 
   // The platform is optional metadata, not a requirement for connecting.
   for (const auto& platform : std::vector<std::string>{
@@ -358,12 +413,13 @@ int main() {
                  "video frame rate index mapping failed");
     crossdesk::RemoteAction vs_action{};
     vs_action.type = crossdesk::ControlType::video_settings;
-    vs_action.vs = {2, fps, 1, 7, false};
+    vs_action.vs = {2, fps, 1, 7, false, true};
     crossdesk::RemoteAction parsed_vs{};
     ok &= Expect(parsed_vs.from_json(vs_action.to_json()) &&
                      parsed_vs.vs.frame_rate == fps &&
                      parsed_vs.vs.quality == 2 &&
-                     parsed_vs.vs.preference == 1,
+                     parsed_vs.vs.preference == 1 &&
+                     parsed_vs.vs.chroma_444,
                  "high-refresh video_settings JSON round trip failed");
     const auto sub = crossdesk::PreviewSubscription::Interactive(2, fps, 1, true);
     auto sub_json = sub.ToJson();
@@ -375,5 +431,11 @@ int main() {
   ok &= Expect(!crossdesk::ValidVideoSettings({2, 45, 1, 1, false}) &&
                    !crossdesk::ValidVideoSettings({2, 240, 1, 1, false}),
                "unsupported interactive frame rates should be rejected");
+  crossdesk::RemoteAction legacy_video{};
+  ok &= Expect(legacy_video.from_json(
+                   "{\"type\":11,\"video_settings\":{\"quality\":2,"
+                   "\"frame_rate\":60,\"preference\":1,\"request_id\":1}}") &&
+                   !legacy_video.vs.chroma_444,
+               "legacy video settings should default to 4:2:0");
   return ok ? 0 : 1;
 }

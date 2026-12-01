@@ -57,6 +57,7 @@ public:
   int EnsureCaptureReady();
   int StartScreenCapturer();
   int StopScreenCapturer();
+  void SetChroma444(bool enabled);
   bool ReleaseRemoteMouseButtons();
   bool ReleaseRemoteMouseButtons(const std::string& remote_id,
                                  unsigned mask = 7);

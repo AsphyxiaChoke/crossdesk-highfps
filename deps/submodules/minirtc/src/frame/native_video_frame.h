@@ -50,6 +50,15 @@ inline const MiniRtcNativeVideoFrame* GetNativeVideoFrame(
                      frame->payload.cpu_nv12.uv_stride >= frame->width
                  ? frame
                  : nullptr;
+    case MiniRtcNativeVideoFrameCpuI444:
+      return frame->payload.cpu_i444.y_plane &&
+                     frame->payload.cpu_i444.u_plane &&
+                     frame->payload.cpu_i444.v_plane &&
+                     frame->payload.cpu_i444.y_stride >= frame->width &&
+                     frame->payload.cpu_i444.u_stride >= frame->width &&
+                     frame->payload.cpu_i444.v_stride >= frame->width
+                 ? frame
+                 : nullptr;
     case MiniRtcNativeVideoFrameCudaNv12:
       return frame->payload.cuda_nv12.y_device_pointer != 0 &&
                      frame->payload.cuda_nv12.uv_device_pointer != 0 &&

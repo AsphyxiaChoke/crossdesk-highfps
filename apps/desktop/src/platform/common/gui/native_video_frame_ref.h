@@ -82,6 +82,16 @@ inline const MiniRtcNativeVideoFrame *GetOpenGlNativeFrame(
                ? native
                : nullptr;
   }
+  if (native->type == MiniRtcNativeVideoFrameCpuI444) {
+    return native->payload.cpu_i444.y_plane &&
+                   native->payload.cpu_i444.u_plane &&
+                   native->payload.cpu_i444.v_plane &&
+                   native->payload.cpu_i444.y_stride >= native->width &&
+                   native->payload.cpu_i444.u_stride >= native->width &&
+                   native->payload.cpu_i444.v_stride >= native->width
+               ? native
+               : nullptr;
+  }
   if (native->type == MiniRtcNativeVideoFrameCudaNv12) {
     return native->payload.cuda_nv12.y_device_pointer != 0 &&
                    native->payload.cuda_nv12.uv_device_pointer != 0 &&

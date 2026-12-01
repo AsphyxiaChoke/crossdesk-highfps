@@ -2,8 +2,10 @@
 #include "sdr_color.h"
 
 #include <atomic>
+#include <cstring>
 #include <new>
 #include <utility>
+#include <vector>
 
 #include "log.h"
 #include "minirtc.h"
@@ -137,6 +139,87 @@ class NvidiaNativeNv12Frame final {
   MiniRtcNativeVideoFrame descriptor_{};
 };
 
+class NvidiaCpuI444Frame final {
+ public:
+  static NvidiaCpuI444Frame* Create(uint32_t width, uint32_t height) {
+    if (width == 0 || height == 0 || (width & 1U) != 0 || (height & 1U) != 0)
+      return nullptr;
+    const size_t plane = static_cast<size_t>(width) * height;
+    auto* frame = new (std::nothrow) NvidiaCpuI444Frame(width, height, plane);
+    if (!frame || frame->planes_.size() != plane * 3U) {
+      delete frame;
+      return nullptr;
+    }
+    return frame;
+  }
+
+  MiniRtcNativeVideoFrame* Descriptor() { return &descriptor_; }
+  uint8_t* YPlane() { return planes_.data(); }
+  uint8_t* UPlane() { return planes_.data() + plane_size_; }
+  uint8_t* VPlane() { return planes_.data() + plane_size_ * 2U; }
+
+  void AddRef() { references_.fetch_add(1, std::memory_order_relaxed); }
+  void Release() {
+    if (references_.fetch_sub(1, std::memory_order_acq_rel) == 1) delete this;
+  }
+
+ private:
+  NvidiaCpuI444Frame(uint32_t width, uint32_t height, size_t plane_size)
+      : plane_size_(plane_size), planes_(plane_size * 3U) {
+    descriptor_.struct_size = sizeof(descriptor_);
+    descriptor_.type = MiniRtcNativeVideoFrameCpuI444;
+    descriptor_.width = width;
+    descriptor_.height = height;
+    descriptor_.payload.cpu_i444 = {
+        YPlane(), UPlane(), VPlane(), width, width, width};
+    descriptor_.owner = this;
+    descriptor_.retain = &RetainOwner;
+    descriptor_.release = &ReleaseOwner;
+    descriptor_.copy_to_nv12 = &CopyToNv12;
+  }
+
+  static void RetainOwner(void* owner) {
+    static_cast<NvidiaCpuI444Frame*>(owner)->AddRef();
+  }
+
+  static void ReleaseOwner(void* owner) {
+    static_cast<NvidiaCpuI444Frame*>(owner)->Release();
+  }
+
+  static int CopyToNv12(void* owner, uint8_t* destination,
+                        size_t destination_size) {
+    auto* frame = static_cast<NvidiaCpuI444Frame*>(owner);
+    if (!frame || !destination) return -1;
+    const uint32_t width = frame->descriptor_.width;
+    const uint32_t height = frame->descriptor_.height;
+    const size_t plane = static_cast<size_t>(width) * height;
+    if (destination_size < plane + plane / 2U) return -1;
+    std::memcpy(destination, frame->YPlane(), plane);
+    uint8_t* uv = destination + plane;
+    const uint8_t* u = frame->UPlane();
+    const uint8_t* v = frame->VPlane();
+    for (uint32_t y = 0; y < height; y += 2U) {
+      const size_t r0 = static_cast<size_t>(y) * width;
+      const size_t r1 = static_cast<size_t>(y + 1U) * width;
+      uint8_t* dst = uv + static_cast<size_t>(y / 2U) * width;
+      for (uint32_t x = 0; x < width; x += 2U) {
+        dst[x] = static_cast<uint8_t>(
+            (static_cast<unsigned>(u[r0 + x]) + u[r0 + x + 1U] +
+             u[r1 + x] + u[r1 + x + 1U] + 2U) / 4U);
+        dst[x + 1U] = static_cast<uint8_t>(
+            (static_cast<unsigned>(v[r0 + x]) + v[r0 + x + 1U] +
+             v[r1 + x] + v[r1 + x + 1U] + 2U) / 4U);
+      }
+    }
+    return 0;
+  }
+
+  std::atomic<uint32_t> references_{1};
+  size_t plane_size_ = 0;
+  std::vector<uint8_t> planes_;
+  MiniRtcNativeVideoFrame descriptor_{};
+};
+
 }  // namespace
 
 NvidiaVideoDecoder::NvidiaVideoDecoder(std::shared_ptr<SystemClock> clock,
@@ -266,9 +349,79 @@ int NvidiaVideoDecoder::Decode(
   }
   for (size_t i = 0; i < num_frame_returned; ++i) {
     cudaVideoSurfaceFormat format = state_->decoder->GetOutputFormat();
-    if (codec_ == VideoCodecType::H265 && format != cudaVideoSurfaceFormat_NV12) {
-      LOG_ERROR("NVDEC H.265 stream does not use 8-bit NV12");
+    if (codec_ == VideoCodecType::H265 &&
+        format != cudaVideoSurfaceFormat_NV12 &&
+        format != cudaVideoSurfaceFormat_YUV444) {
+      LOG_ERROR("NVDEC H.265 stream does not use 8-bit NV12 or YUV444");
       return -1;
+    }
+    if (format == cudaVideoSurfaceFormat_YUV444) {
+      NvDecoder::FrameTiming timing;
+      uint8_t* decoded_frame_buffer =
+          native_video_output_ ? state_->decoder->GetLockedFrame(nullptr, &timing)
+                               : state_->decoder->GetFrame(nullptr, &timing);
+      frame_width_ = state_->decoder->GetWidth();
+      frame_height_ = state_->decoder->GetHeight();
+      if (decoded_frame_buffer) {
+        if (on_receive_decoded_frame) {
+          auto* i444_frame = NvidiaCpuI444Frame::Create(
+              static_cast<uint32_t>(frame_width_),
+              static_cast<uint32_t>(frame_height_));
+          if (!i444_frame) {
+            if (native_video_output_) state_->decoder->UnlockFrame(&decoded_frame_buffer);
+            return -1;
+          }
+          const auto release = [](NvidiaCpuI444Frame* f) { f->Release(); };
+          std::unique_ptr<NvidiaCpuI444Frame, decltype(release)> owner(i444_frame, release);
+          bool copied = false;
+          if (native_video_output_) {
+            const uint32_t pitch = static_cast<uint32_t>(state_->decoder->GetDeviceFramePitch());
+            if (cuCtxPushCurrent_ld(state_->cuda_context) == CUDA_SUCCESS) {
+              auto copy_plane = [&](uint32_t plane_index, uint8_t* dst) -> CUresult {
+                CUDA_MEMCPY2D copy{};
+                copy.srcMemoryType = CU_MEMORYTYPE_DEVICE;
+                copy.srcDevice = reinterpret_cast<CUdeviceptr>(decoded_frame_buffer) +
+                                 static_cast<CUdeviceptr>(plane_index) * pitch * frame_height_;
+                copy.srcPitch = pitch;
+                copy.dstMemoryType = CU_MEMORYTYPE_HOST;
+                copy.dstHost = dst;
+                copy.dstPitch = frame_width_;
+                copy.WidthInBytes = frame_width_;
+                copy.Height = frame_height_;
+                return cuMemcpy2D_ld(&copy);
+              };
+              CUresult res = copy_plane(0, i444_frame->YPlane());
+              if (res == CUDA_SUCCESS) res = copy_plane(1, i444_frame->UPlane());
+              if (res == CUDA_SUCCESS) res = copy_plane(2, i444_frame->VPlane());
+              CUcontext popped = nullptr;
+              (void)cuCtxPopCurrent_ld(&popped);
+              copied = (res == CUDA_SUCCESS);
+            }
+            state_->decoder->UnlockFrame(&decoded_frame_buffer);
+          } else {
+            const size_t plane = static_cast<size_t>(frame_width_) * frame_height_;
+            std::memcpy(i444_frame->YPlane(), decoded_frame_buffer, plane);
+            std::memcpy(i444_frame->UPlane(), decoded_frame_buffer + plane, plane);
+            std::memcpy(i444_frame->VPlane(), decoded_frame_buffer + plane * 2U, plane);
+            copied = true;
+          }
+          if (!copied) return -1;
+          DecodedFrame native_decoded_frame{};
+          native_decoded_frame.SetNativeFrame(i444_frame->Descriptor());
+          native_decoded_frame.SetSize(static_cast<size_t>(frame_width_) * frame_height_ * 3U / 2U);
+          native_decoded_frame.SetWidth(frame_width_);
+          native_decoded_frame.SetHeight(frame_height_);
+          native_decoded_frame.SetDecodedWidth(frame_width_);
+          native_decoded_frame.SetDecodedHeight(frame_height_);
+          native_decoded_frame.SetReceivedTimestamp(timing.received_us);
+          native_decoded_frame.SetCapturedTimestamp(timing.captured_us);
+          native_decoded_frame.SetDecodedTimestamp(clock_->CurrentTime());
+          on_receive_decoded_frame(&native_decoded_frame);
+        } else if (native_video_output_) {
+          state_->decoder->UnlockFrame(&decoded_frame_buffer);
+        }
+      }
+      continue;
     }
     if (format == cudaVideoSurfaceFormat_NV12) {
       NvDecoder::FrameTiming timing;

@@ -195,6 +195,8 @@ enum MiniRtcNativeVideoFrameType : uint32_t {
   MiniRtcNativeVideoFrameAndroidMediaCodec = 4,
   /// Immutable D3D11 NV12 texture with a DXGI shared handle (Windows input).
   MiniRtcNativeVideoFrameD3D11Nv12 = 5,
+  /// Host-accessible planar 8-bit YUV 4:4:4 (I444) planes.
+  MiniRtcNativeVideoFrameCpuI444 = 6,
 };
 
 /// NV12 planes in CPU memory. Strides are bytes per row, including padding.
@@ -208,6 +210,16 @@ typedef struct {
   /// At least the frame width in bytes.
   uint32_t uv_stride;
 } MiniRtcCpuNv12Frame;
+
+/// Planar YUV 4:4:4 (I444) planes in CPU memory. Each plane has height rows.
+typedef struct {
+  const uint8_t* y_plane;
+  const uint8_t* u_plane;
+  const uint8_t* v_plane;
+  uint32_t y_stride;
+  uint32_t u_stride;
+  uint32_t v_stride;
+} MiniRtcCpuI444Frame;
 
 /// NV12 in CUDA memory; device addresses must not be dereferenced on the CPU.
 typedef struct {
@@ -235,6 +247,7 @@ typedef struct {
 /// Access only the member named by MiniRtcNativeVideoFrame::type.
 typedef union {
   MiniRtcCpuNv12Frame cpu_nv12;
+  MiniRtcCpuI444Frame cpu_i444;
   MiniRtcAndroidMediaCodecFrame android_media_codec;
   MiniRtcCudaNv12Frame cuda_nv12;
   /// ID3D11Texture2D and its borrowed IDXGIResource::GetSharedHandle value.
@@ -889,6 +902,14 @@ MINIRTC_API int MiniRtcSendVideoFrameToPeer(MiniRtcPeerPtr* peer_ptr,
 MINIRTC_API int MiniRtcUpdateVideoSettings(MiniRtcPeerPtr* peer_ptr, const char* remote_id,
     size_t remote_id_size, MiniRtcVideoQuality quality, int frame_rate,
     MiniRtcVideoDegradationPreference preference);
+
+MINIRTC_API int MiniRtcUpdateVideoSettingsEx(MiniRtcPeerPtr* peer_ptr, const char* remote_id,
+    size_t remote_id_size, MiniRtcVideoQuality quality, int frame_rate,
+    MiniRtcVideoDegradationPreference preference, bool chroma_444);
+
+MINIRTC_API bool MiniRtcSupportsYuv444Encode(void);
+
+MINIRTC_API bool MiniRtcSupportsYuv444Decode(void);
 
 /** Set the combined video bandwidth budget for one peer, including FEC/RTX.
  * 0 removes the limit; otherwise accepts [1, 100000000] bits per second.

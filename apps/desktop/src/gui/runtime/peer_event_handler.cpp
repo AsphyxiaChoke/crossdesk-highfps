@@ -24,6 +24,7 @@
 #include "rd_log.h"
 #include "rendering/video_frame_diagnostics.h"
 #include "runtime/gui_runtime.h"
+#include "tools/host_capabilities.h"
 #if defined(__linux__) && !defined(__OHOS__)
 #include "platform/linux/headless/headless_console.h"
 #endif
@@ -413,7 +414,11 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
           std::lock_guard lock(props->remote_version_mutex_);
           props->remote_host_info_received_ = false;
           props->remote_relative_mouse_supported_ = false;
+          props->remote_gamepad_supported_ = false;
+          props->remote_yuv444_supported_ = false;
+          props->remote_power_actions_supported_ = false;
           props->remote_app_version_.clear();
+          props->remote_mac_address_.clear();
           props->remote_platform_ = HostPlatform::Unknown;
           props->remote_update_dismissed_ = false;
         }
@@ -665,6 +670,13 @@ std::string GuiRuntime::BuildHostInformation(bool advertise_trust,
   action.i.supports_video_settings = true;
   action.i.supports_video_codec_status = true;
   action.i.supports_text_input = devices_.SupportsTextInput();
+  action.i.supports_power_actions = SupportsPowerActions();
+  const std::string mac_address = GetHostMacAddress();
+  if (mac_address.size() < sizeof(action.i.mac_address)) {
+    std::memcpy(action.i.mac_address, mac_address.c_str(), mac_address.size() + 1);
+  }
+  action.i.supports_gamepad = gamepad_injector_.IsDriverAvailable();
+  action.i.supports_yuv444 = MiniRtcSupportsYuv444Encode();
 #ifdef _WIN32
   action.i.supports_relative_mouse = true;
 #endif

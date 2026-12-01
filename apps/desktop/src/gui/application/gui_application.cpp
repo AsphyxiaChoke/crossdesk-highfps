@@ -97,6 +97,7 @@
 #undef Status
 #endif
 #include "rd_log.h"
+#include "tools/wake_on_lan.h"
 #include "server_window_state.h"
 #include "signal_server_settings.h"
 #include <minirtc.h>
@@ -1421,10 +1422,19 @@ bool GuiApplication::InitializeSDL() {
 #ifndef __OHOS__
   SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1");
 #endif
-  if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)) {
-    LOG_ERROR("SDL initialization failed: {}", SDL_GetError());
-    return false;
+  const uint32_t base_sdl_flags = SDL_INIT_VIDEO | SDL_INIT_AUDIO;
+  gamepad_subsystem_available_ =
+      SDL_Init(base_sdl_flags | SDL_INIT_GAMEPAD);
+  if (!gamepad_subsystem_available_) {
+    LOG_WARN("SDL gamepad initialization failed; continuing without gamepads: {}",
+             SDL_GetError());
+    SDL_Quit();
+    if (!SDL_Init(base_sdl_flags)) {
+      LOG_ERROR("SDL initialization failed: {}", SDL_GetError());
+      return false;
+    }
   }
+  gamepad_controller_.SetAvailable(gamepad_subsystem_available_);
 #if (defined(__linux__) && !defined(__OHOS__)) && !defined(__APPLE__)
   const char* active_video_driver = SDL_GetCurrentVideoDriver();
   // X11 permits the manual move/position operations used by the frameless
@@ -2131,6 +2141,19 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
         reload_recent_connections_ = true;
         ui_->gallery_synced = {};
       });
+  main->on_recent_wake([this](slint::SharedString id) {
+    const std::string remote_id(id);
+    const auto it = std::find_if(
+        recent_connections_.begin(), recent_connections_.end(),
+        [&](const auto& entry) { return entry.second.remote_id == remote_id; });
+    if (it == recent_connections_.end() || it->second.mac_address.empty()) return;
+    const auto result = SendWakeOnLan(it->second.mac_address,
+                                      it->second.wol_broadcast_ip);
+    const std::string message = result.sent
+        ? "Wake-on-LAN packet sent"
+        : "Wake-on-LAN failed: " + result.error;
+    ui_->main->set_lan_message(UiText(message));
+  });
   main->on_recent_delete([this](slint::SharedString id) {
     const std::string remote_id(id);
     const auto connection = std::find_if(
@@ -2525,6 +2548,25 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     MiniRtcSendReliableDataFrame(props->peer_, message.c_str(), message.size(),
                           props->control_data_label_.c_str());
   });
+  stream->on_confirm_remote_power([&view](int kind) {
+    const auto& props = view.session;
+    if (kind < 1 || kind > 2 || !props->peer_ ||
+        props->connection_status_.load() !=
+            MiniRtcConnectionStatus::MiniRtcConnectionConnected ||
+        !props->remote_power_actions_supported_)
+      return;
+    RemoteAction action{};
+    action.type = ControlType::service_command;
+    action.c.flag = kind == 1 ? ServiceCommandFlag::restart_host
+                              : ServiceCommandFlag::shutdown_host;
+    const auto message = action.to_json();
+    if (message.empty() ||
+        MiniRtcSendReliableDataFrame(props->peer_, message.data(), message.size(),
+                                     props->control_data_label_.c_str()) != 0) {
+      LOG_WARN("Remote power action send failed, kind={}", kind);
+    }
+  });
+  stream->on_cancel_remote_power([] {});
   const auto send_privacy = [&view](bool relock) {
     const auto& props = view.session;
     if (!props->peer_ || (!relock && !props->control_mouse_) ||
@@ -2573,6 +2615,23 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     props->enable_mouse_control_ = props->control_mouse_;
     SetStreamKeyboardFocus(view, true);
   });
+  stream->on_toggle_gamepad([this, &view] {
+    const auto& props = view.session;
+    if (!gamepad_subsystem_available_ || !props->remote_gamepad_supported_ ||
+        !props->connection_established_) {
+      return;
+    }
+    const bool enabled = !view.window->get_gamepad_enabled();
+    view.window->set_gamepad_enabled(enabled);
+    if (!enabled) {
+      gamepad_controller_.Release([this](const GamepadState& state) {
+        RemoteAction action{};
+        action.type = ControlType::gamepad_state;
+        action.gp = state;
+        SendRemoteInput(action);
+      });
+    }
+  });
   stream->on_change_video_settings([&view](int quality, int frame_rate_index,
                                           int preference) {
     const auto& props = view.session;
@@ -2583,13 +2642,41 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     if (frame_rate < 0) return;
     RemoteAction action{};
     action.type = ControlType::video_settings;
-    action.vs = {quality, frame_rate, preference};
+    action.vs = {quality, frame_rate, preference, 0, false, false};
     if (!ValidVideoSettings(action.vs))
       return;
     {
       std::lock_guard lock(props->video_settings_mutex_);
       if (!props->video_settings_supported_) return;
+      action.vs.chroma_444 = props->video_settings_.chroma_444;
       action.vs.request_id = props->video_settings_.request_id + 1;
+      const auto message = action.to_json();
+      if (MiniRtcSendReliableDataFrame(props->peer_, message.data(), message.size(),
+                                props->control_data_label_.c_str()) != 0)
+        return;
+      props->video_settings_ = action.vs;
+      props->video_settings_pending_ = true;
+      props->video_settings_failed_ = false;
+      props->video_settings_request_tick_ = SDL_GetTicks();
+    }
+  });
+  stream->on_change_chroma_444([&view](bool enabled) {
+    const auto& props = view.session;
+    if (!props->peer_ ||
+        props->connection_status_.load() != MiniRtcConnectionStatus::MiniRtcConnectionConnected)
+      return;
+    if (enabled && (!props->remote_yuv444_supported_ || !MiniRtcSupportsYuv444Decode()))
+      return;
+    RemoteAction action{};
+    action.type = ControlType::video_settings;
+    {
+      std::lock_guard lock(props->video_settings_mutex_);
+      if (!props->video_settings_supported_) return;
+      action.vs = props->video_settings_;
+      action.vs.chroma_444 = enabled;
+      action.vs.accepted = false;
+      action.vs.request_id = props->video_settings_.request_id + 1;
+      if (!ValidVideoSettings(action.vs)) return;
       const auto message = action.to_json();
       if (MiniRtcSendReliableDataFrame(props->peer_, message.data(), message.size(),
                                 props->control_data_label_.c_str()) != 0)
@@ -2975,6 +3062,35 @@ void GuiApplication::Tick() {
 #else
   SyncStreamKeyboardFocus();
 #endif
+  auto* gamepad_view = controlled_remote_id_.empty()
+                           ? nullptr
+                           : FindStreamView(controlled_remote_id_);
+  bool gamepad_enabled = false;
+  bool gamepad_focused = false;
+  bool gamepad_remote_supported = false;
+  if (gamepad_view) {
+    const auto& session = gamepad_view->session;
+    gamepad_enabled = gamepad_view->window->get_gamepad_enabled();
+    gamepad_focused = focus_on_stream_window_ &&
+                      controlled_remote_id_ == session->remote_id_ &&
+                      gamepad_view->window->get_window_active() &&
+                      gamepad_view->window->get_video_input_focused() &&
+                      session->control_mouse_ && !session->closing_ &&
+                      session->connection_status_ ==
+                          MiniRtcConnectionStatus::MiniRtcConnectionConnected;
+    gamepad_remote_supported = session->remote_gamepad_supported_;
+  }
+  gamepad_controller_.Tick(
+      gamepad_enabled, gamepad_focused, gamepad_remote_supported,
+      [this](const GamepadState& state) {
+        RemoteAction action{};
+        action.type = ControlType::gamepad_state;
+        action.gp = state;
+        SendRemoteInput(action);
+      });
+  if (gamepad_view)
+    gamepad_view->window->set_gamepad_connected_count(
+        gamepad_controller_.ConnectedCount());
   devices_.UpdateInteractions();
   if (!ui_->gallery_control_id.empty()) keyboard_.SendHeartbeat(false);
   ShareLocalCursorState();
@@ -3830,6 +3946,8 @@ void GuiApplication::SyncMainWindow() {
         !item.lan && device_presence_cache_.IsOnline(connection.remote_id);
     item.connected = is_connected(connection.remote_id);
     item.platform = UiText(HostPlatformName(connection.platform));
+    item.mac_address = UiText(connection.mac_address);
+    item.wol_broadcast_ip = UiText(connection.wol_broadcast_ip);
     if (save_previews && !connection.image_path.empty()) {
       const auto path = connection.image_path.string();
       auto cached = ui_->recent_preview_images.find(path);
@@ -4373,6 +4491,14 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   SyncGameMouseCapture(view);
 #endif
   stream->set_audio_enabled(props->audio_capture_button_pressed_);
+  stream->set_gamepad_local_available(gamepad_subsystem_available_);
+  stream->set_gamepad_remote_supported(props->remote_gamepad_supported_);
+  stream->set_remote_power_supported(
+      status == MiniRtcConnectionStatus::MiniRtcConnectionConnected &&
+      remote_platform == HostPlatform::Windows &&
+      props->remote_power_actions_supported_);
+  stream->set_remote_power_host_name(UiText(
+      props->remote_host_name_.empty() ? name : props->remote_host_name_));
   {
     std::lock_guard lock(props->video_settings_mutex_);
     if (props->video_settings_pending_ &&
@@ -4391,6 +4517,9 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
     stream->set_video_quality_index(props->video_settings_.quality);
     stream->set_frame_rate_index(VideoFrameRateToIndex(props->video_settings_.frame_rate));
     stream->set_adaptation_policy_index(props->video_settings_.preference);
+    stream->set_yuv444_supported(props->remote_yuv444_supported_ &&
+                                 MiniRtcSupportsYuv444Decode());
+    stream->set_chroma_444_enabled(props->video_settings_.chroma_444);
   }
   view.ObserveWindowState();
   stream->set_stats_visible(props->net_traffic_stats_button_pressed_);

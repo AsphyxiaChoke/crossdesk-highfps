@@ -575,6 +575,7 @@ int ScreenCapturerWin::Init(const int fps, cb_desktop_data cb) {
     ret = candidate ? candidate->Init(fps_, cb_) : -1;
     if (ret == 0) {
       impl_ = std::move(candidate);
+      impl_->SetChroma444(chroma_444_.load(std::memory_order_relaxed));
       break;
     }
     LOG_WARN("Windows capturer: {} init failed (ret={})",

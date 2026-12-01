@@ -188,6 +188,25 @@ function setup_targets()
             "apps/desktop/src/gui/runtime")
         add_files("apps/desktop/tests/cursor_position_test.cpp")
 
+    target("wake_on_lan_test")
+        set_kind("binary")
+        set_default(false)
+        add_files("apps/desktop/tests/wake_on_lan_test.cpp",
+            "apps/desktop/src/tools/wake_on_lan.cpp")
+        add_includedirs("apps/desktop/src", "apps/desktop/src/tools")
+        if is_os("windows") then
+            add_syslinks("Ws2_32", "Iphlpapi")
+        end
+
+    target("gamepad_mapping_test")
+        set_kind("binary")
+        set_default(false)
+        add_deps("crossdesk_wire")
+        add_files("apps/desktop/tests/gamepad_mapping_test.cpp",
+            "apps/desktop/src/gui/features/input/gamepad_mapping.cpp")
+        add_includedirs("apps/desktop/src", "apps/desktop/src/gui",
+            "libs/wire/include")
+
     target("single_instance")
         set_kind("object")
         add_includedirs("apps/desktop/src", {public = true})
@@ -680,7 +699,7 @@ function setup_targets()
         if is_os("windows") then
             add_files("apps/desktop/src/platform/windows/clipboard.cpp",
                 "apps/desktop/src/platform/windows/clipboard_file_offer.cpp")
-            add_syslinks("ole32", "shlwapi", "uuid", "windowscodecs", {public = true})
+            add_syslinks("ole32", "shlwapi", "uuid", "windowscodecs", "Ws2_32", "Iphlpapi", {public = true})
         elseif is_os("macosx") then
             add_files("apps/desktop/src/platform/macos/clipboard.mm",
                 "apps/desktop/src/platform/macos/clipboard_file_offer.mm")
@@ -733,7 +752,8 @@ function setup_targets()
             "apps/desktop/src/platform/common/gui/service_status_runtime.cpp",
             "apps/desktop/src/gui/features/devices/*.cpp", "apps/desktop/src/gui/features/input/*.cpp",
             "apps/desktop/src/gui/features/clipboard/*.cpp", "apps/desktop/src/gui/features/file_transfer/*.cpp",
-            "apps/desktop/src/gui/features/settings/*.cpp", "apps/desktop/src/gui/features/gallery/*.cpp")
+            "apps/desktop/src/gui/features/settings/*.cpp", "apps/desktop/src/gui/features/gallery/*.cpp",
+             "apps/desktop/src/platform/windows/input/gamepad/vigem_gamepad_injector.cpp")
         -- Only these translation units consume the application version. Keep
         -- version changes out of the flags for media and the rest of the GUI.
         add_files("apps/desktop/src/gui/application/gui_application.cpp",
@@ -749,7 +769,8 @@ function setup_targets()
                 "apps/desktop/src/platform/windows/service/local_host_channel.cpp")
             add_syslinks("Wtsapi32")
             add_links("opengl32")
-            add_syslinks("Comctl32", "Iphlpapi", "Ws2_32", "Advapi32", {public = true})
+            add_syslinks("Comctl32", "Iphlpapi", "Ws2_32", "Advapi32",
+                "Setupapi", {public = true})
             add_files("apps/desktop/src/platform/windows/gui/tray/win_tray.cpp",
                 "apps/desktop/src/platform/windows/gui/slint_backend.cpp",
                 "apps/desktop/src/platform/windows/gui/game_mouse_capture.cpp",

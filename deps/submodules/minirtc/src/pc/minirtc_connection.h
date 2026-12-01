@@ -40,7 +40,8 @@ class MiniRtcConnection : public ConnectionInterface {
   int SetAudioSendPaused(bool paused) override;
   int UpdateVideoResolution(int width, int height) override;
   int UpdateVideoSettings(MiniRtcVideoQuality quality, int frame_rate,
-                          MiniRtcVideoDegradationPreference preference) override;
+                          MiniRtcVideoDegradationPreference preference,
+                          bool chroma_444 = false) override;
   int SendAudioFrame(const MiniRtcAudioFrame* audio_frame,
                      const char* stream_id) override;
   int SendDataFrame(const char* data, size_t size,

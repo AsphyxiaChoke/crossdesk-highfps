@@ -142,8 +142,10 @@ std::unique_ptr<MediaCodec> VideoEncoderFactory::CreateInitializedVideoEncoder(
         }
       }
 #endif
+      if (config.chroma_444) return nullptr;
       return CreateWindowsFallbackEncoder(clock, config, codec_type);
     }
+    if (config.chroma_444) return nullptr;
     if (codec_type == VideoCodecType::H265) return nullptr;
     return TryInitEncoder(std::make_unique<OpenH264Encoder>(clock), config);
   }

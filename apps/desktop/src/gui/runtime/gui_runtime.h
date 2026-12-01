@@ -36,6 +36,7 @@
 #ifdef __APPLE__
 #include "platform/macos/gui/runtime/mac_permission_migration.h"
 #endif
+#include "platform/windows/input/gamepad/vigem_gamepad_injector.h"
 #ifdef _WIN32
 #include "local_host_channel.h"
 #include "runtime/local_host_status.h"
@@ -303,6 +304,7 @@ class GuiRuntime : protected gui_detail::GuiState {
   RemoteResolutionStore remote_resolutions_;
   KeyboardController keyboard_;
   RemoteInputDispatcher remote_input_;
+  VigemGamepadInjector gamepad_injector_;
   std::shared_ptr<PeerEventHandler> peer_events_;
   // Wakes the UI thread so a decoded frame is presented immediately instead of
   // waiting for the next fallback timer tick. Set once by the application shell

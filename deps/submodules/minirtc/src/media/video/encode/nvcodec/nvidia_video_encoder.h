@@ -43,7 +43,12 @@ class NvidiaVideoEncoder : public MediaCodec {
 #ifdef _WIN32
     if (frame_type == MiniRtcNativeVideoFrameD3D11Nv12) return directx_ != nullptr;
 #endif
-    return encoder_ && frame_type == MiniRtcNativeVideoFrameCpuNv12;
+    if (!encoder_) return false;
+    if (buffer_format_ == NV_ENC_BUFFER_FORMAT_YUV444) {
+      return frame_type == MiniRtcNativeVideoFrameCpuI444 ||
+             frame_type == MiniRtcNativeVideoFrameCpuNv12;
+    }
+    return frame_type == MiniRtcNativeVideoFrameCpuNv12;
   }
 
 #if SPDLOG_ACTIVE_LEVEL <= SPDLOG_LEVEL_DEBUG
@@ -77,8 +82,11 @@ class NvidiaVideoEncoder : public MediaCodec {
 #ifdef _WIN32
     if (auto fallback = std::atomic_load(&fallback_)) return fallback->GetEncoderName();
 #endif
-    return codec_guid_ == NV_ENC_CODEC_HEVC_GUID ? "NVENC (H.265)"
-                                                 : "NVENC (H.264)";
+    const bool is_444 = buffer_format_ == NV_ENC_BUFFER_FORMAT_YUV444;
+    if (codec_guid_ == NV_ENC_CODEC_HEVC_GUID) {
+      return is_444 ? "NVENC (H.265 4:4:4)" : "NVENC (H.265)";
+    }
+    return is_444 ? "NVENC (H.264 4:4:4)" : "NVENC (H.264)";
   }
 
  private:

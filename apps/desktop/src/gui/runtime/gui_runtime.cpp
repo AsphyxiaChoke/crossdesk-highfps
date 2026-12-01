@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
@@ -44,6 +45,8 @@ GuiRuntime::GuiRuntime()
             const bool keys_released =
                 keyboard_.ReleaseRemotePressedKeys(id, "input_queue_reset");
             const bool mouse_released = devices_.ReleaseRemoteMouseButtons(id);
+            gamepad_injector_.UnplugController(
+                static_cast<uint64_t>(std::hash<std::string>{}(id)));
             std::lock_guard lock(remote_pointer_input_mutex_);
             last_remote_pointer_input_time_.erase(id);
             return keys_released && mouse_released ? InputOutcome::applied
@@ -88,7 +91,8 @@ void GuiRuntime::SendRemoteInput(const RemoteAction& action, float wheel_delta) 
   const bool mouse = action.type == ControlType::mouse;
   const bool relative_mouse = mouse && action.m.relative;
   const bool absolute_move = mouse && action.m.flag == MouseFlag::move && !relative_mouse;
-  if (!mouse && action.type != ControlType::keyboard &&
+  const bool gamepad = action.type == ControlType::gamepad_state;
+  if (!mouse && !gamepad && action.type != ControlType::keyboard &&
       action.type != ControlType::keyboard_state)
     return;
   const std::string& target_id = controlled_remote_id_;
@@ -99,8 +103,11 @@ void GuiRuntime::SendRemoteInput(const RemoteAction& action, float wheel_delta) 
       ? action.m.flag == MouseFlag::left_up ||
         action.m.flag == MouseFlag::right_up ||
         action.m.flag == MouseFlag::middle_up
-      : action.type == ControlType::keyboard
-          ? action.k.flag == KeyFlag::key_up : action.ks.pressed_count == 0;
+      : gamepad
+          ? !action.gp.connected
+          : action.type == ControlType::keyboard
+              ? action.k.flag == KeyFlag::key_up
+              : action.ks.pressed_count == 0;
   const auto available = [](const auto& props) {
     return props && props->peer_ && !props->closing_ &&
            props->connection_status_ == MiniRtcConnectionStatus::MiniRtcConnectionConnected;
@@ -118,6 +125,7 @@ void GuiRuntime::SendRemoteInput(const RemoteAction& action, float wheel_delta) 
   for (const auto& [id, props] : remote_sessions_) {
     if ((!group && id != target_id) || !available(props)) continue;
     if (relative_mouse && !props->remote_relative_mouse_supported_) continue;
+    if (gamepad && !props->remote_gamepad_supported_) continue;
     if (wheel) {
       const int steps = props->scroll_.Consume(action.m.flag == MouseFlag::wheel_vertical,
           wheel_delta, config_center_->GetWheelSensitivityPercent(props->device_preference_key_));
@@ -141,7 +149,9 @@ void GuiRuntime::SendRemoteInput(const RemoteAction& action, float wheel_delta) 
                         props->data_label_.c_str())
         : MiniRtcSendReliableDataFrame(
               props->peer_, message.data(), message.size(),
-              mouse ? props->mouse_label_.c_str() : props->keyboard_label_.c_str());
+              mouse ? props->mouse_label_.c_str()
+              : gamepad ? props->control_data_label_.c_str()
+                        : props->keyboard_label_.c_str());
     if (result != 0) LOG_WARN("Send remote input failed, ret={}", result);
   }
 }
@@ -434,10 +444,12 @@ void GuiRuntime::HandleRecentConnections() {
     for (const auto& props : sessions) {
       std::string host_name;
       HostPlatform platform;
+      std::string reported_mac;
       {
         std::lock_guard lock(props->remote_version_mutex_);
         host_name = props->remote_host_name_;
         platform = props->recent_platform_;
+        reported_mac = props->remote_mac_address_;
       }
       // Record a successful connection before a preview or host info arrives.
       // The close path still updates its final thumbnail. Remember password
@@ -452,7 +464,8 @@ void GuiRuntime::HandleRecentConnections() {
       if (props->history_store_ && props->history_store_->SaveToThumbnail(
               nullptr, 0, 0, record_id, host_name,
               props->remember_password_ ? props->remote_password_ : "",
-              platform, direct ? &target : nullptr, props->history_generation_) == 0)
+              platform, direct ? &target : nullptr, props->history_generation_,
+              reported_mac) == 0)
         reload_recent_connections_ = true;
       else
         LOG_ERROR("Failed to save recent connection");

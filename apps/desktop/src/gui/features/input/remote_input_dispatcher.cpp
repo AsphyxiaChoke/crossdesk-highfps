@@ -24,7 +24,8 @@ bool RemoteInputDispatcher::Accepts(const RemoteAction& action) {
          action.type == ControlType::keyboard_state ||
          action.type == ControlType::text_input ||
          action.type == ControlType::display_id ||
-         action.type == ControlType::service_command;
+         action.type == ControlType::service_command ||
+         action.type == ControlType::gamepad_state;
 }
 
 void RemoteInputDispatcher::Connect(const std::string& id) {

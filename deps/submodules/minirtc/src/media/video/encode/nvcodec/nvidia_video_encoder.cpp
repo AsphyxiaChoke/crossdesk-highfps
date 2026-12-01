@@ -64,8 +64,10 @@ void NvidiaVideoEncoder::ReleaseEncoderResources() {
 
 int NvidiaVideoEncoder::Init(const MediaCodecConfig& config) {
   initial_config_ = config;
+  buffer_format_ = config.chroma_444 ? NV_ENC_BUFFER_FORMAT_YUV444
+                                     : NV_ENC_BUFFER_FORMAT_NV12;
 #ifdef _WIN32
-  if (InitBackend(config, true) == 0) return 0;
+  if (!config.chroma_444 && InitBackend(config, true) == 0) return 0;
 #endif
   return InitBackend(config, false);
 }
@@ -198,8 +200,19 @@ int NvidiaVideoEncoder::InitBackend(const MediaCodecConfig& config,
     encodeConfig.rcParams.enableLookahead = 0;
     if (codec_guid_ == NV_ENC_CODEC_HEVC_GUID) {
       auto& hevc = encodeConfig.encodeCodecConfig.hevcConfig;
-      encodeConfig.profileGUID = NV_ENC_HEVC_PROFILE_MAIN_GUID;
-      hevc.chromaFormatIDC = 1;
+      if (config.chroma_444) {
+        if (encoder_->GetCapabilityValue(codec_guid_,
+                                         NV_ENC_CAPS_SUPPORT_YUV444_ENCODE) == 0) {
+          LOG_WARN("NVENC HEVC YUV 4:4:4 encoding is unsupported on this GPU");
+          ReleaseEncoderResources();
+          return -1;
+        }
+        encodeConfig.profileGUID = NV_ENC_HEVC_PROFILE_FREXT_GUID;
+        hevc.chromaFormatIDC = 3;
+      } else {
+        encodeConfig.profileGUID = NV_ENC_HEVC_PROFILE_MAIN_GUID;
+        hevc.chromaFormatIDC = 1;
+      }
       hevc.pixelBitDepthMinus8 = 0;
       hevc.idrPeriod = encodeConfig.gopLength;
       hevc.disableSPSPPS = 0;
@@ -207,6 +220,16 @@ int NvidiaVideoEncoder::InitBackend(const MediaCodecConfig& config,
       hevc.outputAUD = 1;
     } else {
       auto& h264 = encodeConfig.encodeCodecConfig.h264Config;
+      if (config.chroma_444) {
+        if (encoder_->GetCapabilityValue(codec_guid_,
+                                         NV_ENC_CAPS_SUPPORT_YUV444_ENCODE) == 0) {
+          LOG_WARN("NVENC H.264 YUV 4:4:4 encoding is unsupported on this GPU");
+          ReleaseEncoderResources();
+          return -1;
+        }
+        encodeConfig.profileGUID = NV_ENC_H264_PROFILE_HIGH_444_GUID;
+        h264.chromaFormatIDC = 3;
+      }
       h264.idrPeriod = encodeConfig.gopLength;
       h264.level = NV_ENC_LEVEL_H264_52;
       h264.disableSPSPPS = 0;
@@ -291,7 +314,8 @@ int NvidiaVideoEncoder::Encode(
 #ifdef _WIN32
   if (!fallback_) {
     if (clock_->CurrentTimeMs() < retry_backend_at_ms_) return -1;
-    const auto config = CurrentConfig(raw_frame.Width(), raw_frame.Height());
+    auto config = CurrentConfig(raw_frame.Width(), raw_frame.Height());
+    config.chroma_444 = false;
     const auto codec = codec_guid_ == NV_ENC_CODEC_HEVC_GUID ? VideoCodecType::H265
                                                              : VideoCodecType::H264;
     std::shared_ptr<MediaCodec> replacement =
@@ -357,7 +381,81 @@ int NvidiaVideoEncoder::EncodeHardware(
 #endif
   {
     const NvEncInputFrame* encoder_inputframe = encoder_->GetNextInputFrame();
-    if (native_frame && native_frame->type == MiniRtcNativeVideoFrameCpuNv12) {
+    if (buffer_format_ == NV_ENC_BUFFER_FORMAT_YUV444) {
+      const uint32_t width = static_cast<uint32_t>(encoder_->GetEncodeWidth());
+      const uint32_t height = static_cast<uint32_t>(encoder_->GetEncodeHeight());
+      const uint8_t* y_src = nullptr;
+      const uint8_t* u_src = nullptr;
+      const uint8_t* v_src = nullptr;
+      uint32_t y_stride = width;
+      uint32_t u_stride = width;
+      uint32_t v_stride = width;
+      std::vector<uint8_t> upsampled_u;
+      std::vector<uint8_t> upsampled_v;
+      if (native_frame && native_frame->type == MiniRtcNativeVideoFrameCpuI444) {
+        const auto& i444 = native_frame->payload.cpu_i444;
+        y_src = i444.y_plane;
+        u_src = i444.u_plane;
+        v_src = i444.v_plane;
+        y_stride = i444.y_stride;
+        u_stride = i444.u_stride;
+        v_stride = i444.v_stride;
+      } else {
+        const uint8_t* nv12_y = nullptr;
+        const uint8_t* nv12_uv = nullptr;
+        uint32_t nv12_y_stride = width;
+        uint32_t nv12_uv_stride = width;
+        if (native_frame && native_frame->type == MiniRtcNativeVideoFrameCpuNv12) {
+          nv12_y = native_frame->payload.cpu_nv12.y_plane;
+          nv12_uv = native_frame->payload.cpu_nv12.uv_plane;
+          nv12_y_stride = native_frame->payload.cpu_nv12.y_stride;
+          nv12_uv_stride = native_frame->payload.cpu_nv12.uv_stride;
+        } else if (raw_frame.Buffer()) {
+          nv12_y = raw_frame.Buffer();
+          nv12_uv = raw_frame.Buffer() + static_cast<size_t>(width) * height;
+        }
+        if (!nv12_y || !nv12_uv) return -1;
+        upsampled_u.resize(static_cast<size_t>(width) * height);
+        upsampled_v.resize(static_cast<size_t>(width) * height);
+        for (uint32_t row = 0; row < height; ++row) {
+          const uint8_t* uv_row = nv12_uv + static_cast<size_t>(row / 2U) * nv12_uv_stride;
+          uint8_t* dst_u = upsampled_u.data() + static_cast<size_t>(row) * width;
+          uint8_t* dst_v = upsampled_v.data() + static_cast<size_t>(row) * width;
+          for (uint32_t col = 0; col < width; ++col) {
+            const uint32_t uv_col = (col & ~1U);
+            dst_u[col] = uv_row[uv_col];
+            dst_v[col] = uv_row[uv_col + 1U];
+          }
+        }
+        y_src = nv12_y;
+        y_stride = nv12_y_stride;
+        u_src = upsampled_u.data();
+        v_src = upsampled_v.data();
+      }
+      if (cuCtxPushCurrent_ld(cuda_context_) != CUDA_SUCCESS) return -1;
+      auto copy_plane = [&](const uint8_t* src, uint32_t src_stride,
+                            uint32_t dst_offset) -> CUresult {
+        CUDA_MEMCPY2D copy{};
+        copy.srcMemoryType = CU_MEMORYTYPE_HOST;
+        copy.srcHost = src;
+        copy.srcPitch = src_stride;
+        copy.dstMemoryType = CU_MEMORYTYPE_DEVICE;
+        copy.dstDevice = reinterpret_cast<CUdeviceptr>(encoder_inputframe->inputPtr) +
+                         static_cast<CUdeviceptr>(dst_offset);
+        copy.dstPitch = encoder_inputframe->pitch;
+        copy.WidthInBytes = width;
+        copy.Height = height;
+        return cuMemcpy2D_ld(&copy);
+      };
+      CUresult res = copy_plane(y_src, y_stride, 0);
+      if (res == CUDA_SUCCESS)
+        res = copy_plane(u_src, u_stride, encoder_inputframe->chromaOffsets[0]);
+      if (res == CUDA_SUCCESS)
+        res = copy_plane(v_src, v_stride, encoder_inputframe->chromaOffsets[1]);
+      CUcontext popped = nullptr;
+      (void)cuCtxPopCurrent_ld(&popped);
+      if (res != CUDA_SUCCESS) return -1;
+    } else if (native_frame && native_frame->type == MiniRtcNativeVideoFrameCpuNv12) {
       const auto& nv12 = native_frame->payload.cpu_nv12;
       NvEncoderCuda::CopyHostNv12PlanesToDeviceFrame(
           cuda_context_, nv12.y_plane, nv12.y_stride, nv12.uv_plane,

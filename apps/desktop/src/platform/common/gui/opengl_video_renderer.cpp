@@ -305,10 +305,14 @@ struct OpenGlVideoRenderer::Impl {
   bool modern_gl = false;
   GLuint y_texture = 0;
   GLuint uv_texture = 0;
+  GLuint u_texture = 0;
+  GLuint v_texture = 0;
   GLint position_location = -1;
   GLint texcoord_location = -1;
   GLint y_texture_location = -1;
   GLint uv_texture_location = -1;
+  GLint u_texture_location = -1;
+  GLint v_texture_location = -1;
   GLint target_size_location = -1;
   GLint video_rect_location = -1;
   GLint corner_radius_location = -1;
@@ -316,6 +320,7 @@ struct OpenGlVideoRenderer::Impl {
   GLint source_size_location = -1;
   GLint filter_direction_location = -1;
   GLint packed_video_location = -1;
+  GLint planar_yuv444_location = -1;
   GLuint scale_framebuffer = 0;
   std::array<GLuint, 2> scale_textures{};
   std::array<std::pair<int, int>, 2> scale_sizes{};
@@ -328,6 +333,9 @@ struct OpenGlVideoRenderer::Impl {
   int texture_height = 0;
   int cpu_texture_width = 0;
   int cpu_texture_height = 0;
+  int cpu_i444_texture_width = 0;
+  int cpu_i444_texture_height = 0;
+  bool uploaded_is_yuv444 = false;
   bool pixel_unpack_buffer_available = false;
   bool unpack_subimage_available = false;
   std::string uploaded_stream;
@@ -547,11 +555,15 @@ struct OpenGlVideoRenderer::Impl {
                  int target_width, int target_height, int video_x, int video_y,
                  int video_width, int video_height, int corner_radius,
                  bool enabled, bool packed, float filter_x = 0.0f,
-                 float filter_y = 0.0f) {
+                 float filter_y = 0.0f, bool planar_444 = false) {
     gl.active_texture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, y);
     gl.active_texture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, uv);
+    gl.active_texture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, u_texture);
+    gl.active_texture(GL_TEXTURE3);
+    glBindTexture(GL_TEXTURE_2D, v_texture);
     gl.uniform_2f(source_size_location, static_cast<GLfloat>(source_width),
                   static_cast<GLfloat>(source_height));
     gl.uniform_2f(target_size_location, static_cast<GLfloat>(target_width),
@@ -562,6 +574,7 @@ struct OpenGlVideoRenderer::Impl {
     gl.uniform_1f(corner_radius_location, static_cast<GLfloat>(corner_radius));
     gl.uniform_1f(video_enabled_location, enabled ? 1.0f : 0.0f);
     gl.uniform_1f(packed_video_location, packed ? 1.0f : 0.0f);
+    gl.uniform_1f(planar_yuv444_location, (planar_444 && !packed) ? 1.0f : 0.0f);
     gl.uniform_2f(filter_direction_location, filter_x, filter_y);
     glViewport(0, 0, target_width, target_height);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
@@ -625,14 +638,14 @@ struct OpenGlVideoRenderer::Impl {
         break;
       }
       DrawVideo(y, uv, width, height, next_width, height, 0, 0, next_width,
-                height, 0, true, packed, 1.0f, 0.0f);
+                height, 0, true, packed, 1.0f, 0.0f, uploaded_is_yuv444);
       if (!PrepareScaleTarget(1, next_width, next_height)) {
         success = false;
         break;
       }
       DrawVideo(scale_textures[0], uv, next_width, height, next_width,
                 next_height, 0, 0, next_width, next_height, 0, true, true,
-                0.0f, 1.0f);
+                0.0f, 1.0f, false);
       success = glGetError() == GL_NO_ERROR;
       y = scale_textures[1];
       width = next_width;
@@ -659,10 +672,14 @@ struct OpenGlVideoRenderer::Impl {
     modern_gl = false;
     y_texture = 0;
     uv_texture = 0;
+    u_texture = 0;
+    v_texture = 0;
     position_location = -1;
     texcoord_location = -1;
     y_texture_location = -1;
     uv_texture_location = -1;
+    u_texture_location = -1;
+    v_texture_location = -1;
     target_size_location = -1;
     video_rect_location = -1;
     corner_radius_location = -1;
@@ -670,6 +687,7 @@ struct OpenGlVideoRenderer::Impl {
     source_size_location = -1;
     filter_direction_location = -1;
     packed_video_location = -1;
+    planar_yuv444_location = -1;
     scale_framebuffer = 0;
     scale_textures = {};
     scale_sizes = {};
@@ -680,6 +698,9 @@ struct OpenGlVideoRenderer::Impl {
     texture_height = 0;
     cpu_texture_width = 0;
     cpu_texture_height = 0;
+    cpu_i444_texture_width = 0;
+    cpu_i444_texture_height = 0;
+    uploaded_is_yuv444 = false;
     uploaded_stream.clear();
     uploaded_sequence = 0;
 #if CROSSDESK_OPENGL_CUDA_INTEROP
@@ -773,10 +794,13 @@ void main() {
              "#define UV_CHANNELS ra\n#define fragment_color gl_FragColor\n") + R"glsl(
 uniform sampler2D y_texture;
 uniform sampler2D uv_texture;
+uniform sampler2D u_texture;
+uniform sampler2D v_texture;
 uniform vec2 target_size;
 uniform vec2 source_size;
 uniform vec2 filter_direction;
 uniform float packed_video;
+uniform float planar_yuv444;
 uniform vec4 video_rect;
 uniform float corner_radius;
 uniform float video_enabled;
@@ -812,6 +836,11 @@ vec4 sample_plane(sampler2D plane, vec2 size, vec2 coord) {
 vec3 sample_video(vec2 coord) {
   vec4 y_sample = sample_plane(y_texture, source_size, coord);
   if (packed_video > 0.5) return y_sample.rgb;
+  if (planar_yuv444 > 0.5) {
+    return vec3(y_sample.r,
+                sample_plane(u_texture, source_size, coord).r,
+                sample_plane(v_texture, source_size, coord).r);
+  }
   return vec3(y_sample.r,
               sample_plane(uv_texture, source_size * 0.5, coord).UV_CHANNELS);
 }
@@ -897,6 +926,10 @@ void main() {
       impl_->gl.get_uniform_location(impl_->program, "y_texture");
   impl_->uv_texture_location =
       impl_->gl.get_uniform_location(impl_->program, "uv_texture");
+  impl_->u_texture_location =
+      impl_->gl.get_uniform_location(impl_->program, "u_texture");
+  impl_->v_texture_location =
+      impl_->gl.get_uniform_location(impl_->program, "v_texture");
   impl_->target_size_location =
       impl_->gl.get_uniform_location(impl_->program, "target_size");
   impl_->video_rect_location =
@@ -911,12 +944,16 @@ void main() {
       impl_->gl.get_uniform_location(impl_->program, "filter_direction");
   impl_->packed_video_location =
       impl_->gl.get_uniform_location(impl_->program, "packed_video");
+  impl_->planar_yuv444_location =
+      impl_->gl.get_uniform_location(impl_->program, "planar_yuv444");
   if (impl_->position_location < 0 || impl_->texcoord_location < 0 ||
       impl_->y_texture_location < 0 || impl_->uv_texture_location < 0 ||
+      impl_->u_texture_location < 0 || impl_->v_texture_location < 0 ||
       impl_->target_size_location < 0 || impl_->video_rect_location < 0 ||
       impl_->corner_radius_location < 0 ||
       impl_->video_enabled_location < 0 || impl_->source_size_location < 0 ||
-      impl_->filter_direction_location < 0 || impl_->packed_video_location < 0) {
+      impl_->filter_direction_location < 0 || impl_->packed_video_location < 0 ||
+      impl_->planar_yuv444_location < 0) {
     LOG_ERROR("OpenGL NV12 program is missing required shader bindings");
     impl_->gl.delete_program(impl_->program);
     impl_->ResetGlHandles();
@@ -951,11 +988,21 @@ void main() {
   impl_->gl.active_texture(GL_TEXTURE1);
   GLint previous_texture_1 = 0;
   glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous_texture_1);
+  impl_->gl.active_texture(GL_TEXTURE2);
+  GLint previous_texture_2 = 0;
+  glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous_texture_2);
+  impl_->gl.active_texture(GL_TEXTURE3);
+  GLint previous_texture_3 = 0;
+  glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous_texture_3);
   glGenTextures(1, &impl_->y_texture);
   glGenTextures(1, &impl_->uv_texture);
+  glGenTextures(1, &impl_->u_texture);
+  glGenTextures(1, &impl_->v_texture);
   for (const auto [unit, texture] :
        {std::pair{GL_TEXTURE0, impl_->y_texture},
-        std::pair{GL_TEXTURE1, impl_->uv_texture}}) {
+        std::pair{GL_TEXTURE1, impl_->uv_texture},
+        std::pair{GL_TEXTURE2, impl_->u_texture},
+        std::pair{GL_TEXTURE3, impl_->v_texture}}) {
     impl_->gl.active_texture(unit);
     glBindTexture(GL_TEXTURE_2D, texture);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -967,12 +1014,17 @@ void main() {
   glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previous_texture_0));
   impl_->gl.active_texture(GL_TEXTURE1);
   glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previous_texture_1));
+  impl_->gl.active_texture(GL_TEXTURE2);
+  glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previous_texture_2));
+  impl_->gl.active_texture(GL_TEXTURE3);
+  glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previous_texture_3));
   impl_->gl.active_texture(static_cast<GLenum>(previous_active_texture));
 
   const GLenum setup_error = glGetError();
   if (impl_->program == 0 || impl_->vertex_buffer == 0 ||
       (impl_->modern_gl && impl_->vertex_array == 0) ||
       impl_->y_texture == 0 || impl_->uv_texture == 0 ||
+      impl_->u_texture == 0 || impl_->v_texture == 0 ||
       setup_error != GL_NO_ERROR) {
     LOG_ERROR("OpenGL NV12 resource setup failed, error={}", setup_error);
     Teardown();
@@ -1009,6 +1061,10 @@ void OpenGlVideoRenderer::Teardown() {
     glDeleteTextures(1, &impl_->y_texture);
   if (impl_->uv_texture != 0)
     glDeleteTextures(1, &impl_->uv_texture);
+  if (impl_->u_texture != 0)
+    glDeleteTextures(1, &impl_->u_texture);
+  if (impl_->v_texture != 0)
+    glDeleteTextures(1, &impl_->v_texture);
   if (impl_->vertex_buffer != 0 && impl_->gl.delete_buffers) {
     impl_->gl.delete_buffers(1, &impl_->vertex_buffer);
   }
@@ -1333,6 +1389,12 @@ OpenGlVideoRenderer::RenderLatest(std::string_view remote_id,
   impl_->gl.active_texture(GL_TEXTURE1);
   GLint previous_texture_1 = 0;
   glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous_texture_1);
+  impl_->gl.active_texture(GL_TEXTURE2);
+  GLint previous_texture_2 = 0;
+  glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous_texture_2);
+  impl_->gl.active_texture(GL_TEXTURE3);
+  GLint previous_texture_3 = 0;
+  glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous_texture_3);
 
   GLint previous_vertex_array = 0;
   VertexAttribState position_state;
@@ -1368,10 +1430,21 @@ OpenGlVideoRenderer::RenderLatest(std::string_view remote_id,
     const size_t required_size = y_size + y_size / 2U;
     bool should_upload = true;
     bool use_pixel_unpack_buffer = false;
+    bool is_i444_upload = false;
+    const unsigned char *u_data = nullptr;
+    const unsigned char *v_data = nullptr;
     size_t cuda_upload_slot = 0;
     std::vector<unsigned char> cpu_fallback;
     if (const MiniRtcNativeVideoFrame *native = active_native_frame.Get()) {
-      if (native->type == MiniRtcNativeVideoFrameCpuNv12 &&
+      if (native->type == MiniRtcNativeVideoFrameCpuI444 &&
+          native->payload.cpu_i444.y_stride == native->width &&
+          native->payload.cpu_i444.u_stride == native->width &&
+          native->payload.cpu_i444.v_stride == native->width) {
+        y_data = native->payload.cpu_i444.y_plane;
+        u_data = native->payload.cpu_i444.u_plane;
+        v_data = native->payload.cpu_i444.v_plane;
+        is_i444_upload = true;
+      } else if (native->type == MiniRtcNativeVideoFrameCpuNv12 &&
           native->payload.cpu_nv12.y_stride == native->width &&
           native->payload.cpu_nv12.uv_stride == native->width) {
         y_data = native->payload.cpu_nv12.y_plane;
@@ -1396,7 +1469,8 @@ OpenGlVideoRenderer::RenderLatest(std::string_view remote_id,
 #endif
       }
 
-      if (should_upload && !use_pixel_unpack_buffer && (!y_data || !uv_data)) {
+      if (should_upload && !use_pixel_unpack_buffer && !is_i444_upload &&
+          (!y_data || !uv_data)) {
         cpu_fallback.resize(required_size);
         if (native->copy_to_nv12(native->owner, cpu_fallback.data(),
                                  cpu_fallback.size()) == 0) {
@@ -1407,7 +1481,8 @@ OpenGlVideoRenderer::RenderLatest(std::string_view remote_id,
         }
       }
     }
-    if (should_upload && !use_pixel_unpack_buffer && (!y_data || !uv_data)) {
+    if (should_upload && !use_pixel_unpack_buffer &&
+        (is_i444_upload ? (!y_data || !u_data || !v_data) : (!y_data || !uv_data))) {
       upload_succeeded = false;
     }
 
@@ -1426,58 +1501,96 @@ OpenGlVideoRenderer::RenderLatest(std::string_view remote_id,
 #endif
     if (should_upload && upload_succeeded) {
       glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-      impl_->gl.active_texture(GL_TEXTURE0);
-      glBindTexture(GL_TEXTURE_2D, upload_y_texture);
-      impl_->gl.active_texture(GL_TEXTURE1);
-      glBindTexture(GL_TEXTURE_2D, upload_uv_texture);
-      if (use_pixel_unpack_buffer) {
-#if CROSSDESK_OPENGL_CUDA_INTEROP
-        impl_->gl.bind_buffer(
-            GL_PIXEL_UNPACK_BUFFER,
-            impl_->cuda_upload_slots[cuda_upload_slot].buffer);
-#endif
-      }
-      const void *y_pixels = use_pixel_unpack_buffer
-                                 ? nullptr
-                                 : static_cast<const void *>(y_data);
-      const void *uv_pixels =
-          use_pixel_unpack_buffer
-              ? reinterpret_cast<const void *>(static_cast<uintptr_t>(y_size))
-              : static_cast<const void *>(uv_data);
-      int uploaded_texture_width = impl_->cpu_texture_width;
-      int uploaded_texture_height = impl_->cpu_texture_height;
-#if CROSSDESK_OPENGL_CUDA_INTEROP
-      if (use_pixel_unpack_buffer) {
-        uploaded_texture_width =
-            impl_->cuda_upload_slots[cuda_upload_slot].texture_width;
-        uploaded_texture_height =
-            impl_->cuda_upload_slots[cuda_upload_slot].texture_height;
-      }
-#endif
-      if (uploaded_texture_width != source_width ||
-          uploaded_texture_height != source_height) {
+      if (is_i444_upload) {
+        const GLint internal_fmt = impl_->modern_gl ? GL_R8 : GL_LUMINANCE;
+        const GLenum pixel_fmt = impl_->modern_gl ? GL_RED : GL_LUMINANCE;
+        const bool alloc_y =
+            impl_->cpu_texture_width != source_width ||
+            impl_->cpu_texture_height != source_height;
+        const bool alloc_uv =
+            impl_->cpu_i444_texture_width != source_width ||
+            impl_->cpu_i444_texture_height != source_height;
         impl_->gl.active_texture(GL_TEXTURE0);
-        glTexImage2D(GL_TEXTURE_2D, 0,
-                     impl_->modern_gl ? GL_R8 : GL_LUMINANCE, source_width,
-                     source_height, 0,
-                     impl_->modern_gl ? GL_RED : GL_LUMINANCE, GL_UNSIGNED_BYTE,
-                     y_pixels);
-        impl_->gl.active_texture(GL_TEXTURE1);
-        glTexImage2D(GL_TEXTURE_2D, 0,
-                     impl_->modern_gl ? GL_RG8 : GL_LUMINANCE_ALPHA,
-                     source_width / 2, source_height / 2, 0,
-                     impl_->modern_gl ? GL_RG : GL_LUMINANCE_ALPHA,
-                     GL_UNSIGNED_BYTE, uv_pixels);
+        glBindTexture(GL_TEXTURE_2D, impl_->y_texture);
+        if (alloc_y) {
+          glTexImage2D(GL_TEXTURE_2D, 0, internal_fmt, source_width,
+                       source_height, 0, pixel_fmt, GL_UNSIGNED_BYTE, y_data);
+        } else {
+          glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, source_width, source_height,
+                          pixel_fmt, GL_UNSIGNED_BYTE, y_data);
+        }
+        impl_->gl.active_texture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D, impl_->u_texture);
+        if (alloc_uv) {
+          glTexImage2D(GL_TEXTURE_2D, 0, internal_fmt, source_width,
+                       source_height, 0, pixel_fmt, GL_UNSIGNED_BYTE, u_data);
+        } else {
+          glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, source_width, source_height,
+                          pixel_fmt, GL_UNSIGNED_BYTE, u_data);
+        }
+        impl_->gl.active_texture(GL_TEXTURE3);
+        glBindTexture(GL_TEXTURE_2D, impl_->v_texture);
+        if (alloc_uv) {
+          glTexImage2D(GL_TEXTURE_2D, 0, internal_fmt, source_width,
+                       source_height, 0, pixel_fmt, GL_UNSIGNED_BYTE, v_data);
+        } else {
+          glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, source_width, source_height,
+                          pixel_fmt, GL_UNSIGNED_BYTE, v_data);
+        }
       } else {
         impl_->gl.active_texture(GL_TEXTURE0);
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, source_width, source_height,
-                        impl_->modern_gl ? GL_RED : GL_LUMINANCE,
-                        GL_UNSIGNED_BYTE, y_pixels);
+        glBindTexture(GL_TEXTURE_2D, upload_y_texture);
         impl_->gl.active_texture(GL_TEXTURE1);
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, source_width / 2,
-                        source_height / 2,
-                        impl_->modern_gl ? GL_RG : GL_LUMINANCE_ALPHA,
-                        GL_UNSIGNED_BYTE, uv_pixels);
+        glBindTexture(GL_TEXTURE_2D, upload_uv_texture);
+        if (use_pixel_unpack_buffer) {
+#if CROSSDESK_OPENGL_CUDA_INTEROP
+          impl_->gl.bind_buffer(
+              GL_PIXEL_UNPACK_BUFFER,
+              impl_->cuda_upload_slots[cuda_upload_slot].buffer);
+#endif
+        }
+        const void *y_pixels = use_pixel_unpack_buffer
+                                   ? nullptr
+                                   : static_cast<const void *>(y_data);
+        const void *uv_pixels =
+            use_pixel_unpack_buffer
+                ? reinterpret_cast<const void *>(static_cast<uintptr_t>(y_size))
+                : static_cast<const void *>(uv_data);
+        int uploaded_texture_width = impl_->cpu_texture_width;
+        int uploaded_texture_height = impl_->cpu_texture_height;
+#if CROSSDESK_OPENGL_CUDA_INTEROP
+        if (use_pixel_unpack_buffer) {
+          uploaded_texture_width =
+              impl_->cuda_upload_slots[cuda_upload_slot].texture_width;
+          uploaded_texture_height =
+              impl_->cuda_upload_slots[cuda_upload_slot].texture_height;
+        }
+#endif
+        if (uploaded_texture_width != source_width ||
+            uploaded_texture_height != source_height) {
+          impl_->gl.active_texture(GL_TEXTURE0);
+          glTexImage2D(GL_TEXTURE_2D, 0,
+                       impl_->modern_gl ? GL_R8 : GL_LUMINANCE, source_width,
+                       source_height, 0,
+                       impl_->modern_gl ? GL_RED : GL_LUMINANCE, GL_UNSIGNED_BYTE,
+                       y_pixels);
+          impl_->gl.active_texture(GL_TEXTURE1);
+          glTexImage2D(GL_TEXTURE_2D, 0,
+                       impl_->modern_gl ? GL_RG8 : GL_LUMINANCE_ALPHA,
+                       source_width / 2, source_height / 2, 0,
+                       impl_->modern_gl ? GL_RG : GL_LUMINANCE_ALPHA,
+                       GL_UNSIGNED_BYTE, uv_pixels);
+        } else {
+          impl_->gl.active_texture(GL_TEXTURE0);
+          glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, source_width, source_height,
+                          impl_->modern_gl ? GL_RED : GL_LUMINANCE,
+                          GL_UNSIGNED_BYTE, y_pixels);
+          impl_->gl.active_texture(GL_TEXTURE1);
+          glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, source_width / 2,
+                          source_height / 2,
+                          impl_->modern_gl ? GL_RG : GL_LUMINANCE_ALPHA,
+                          GL_UNSIGNED_BYTE, uv_pixels);
+        }
       }
       const GLenum upload_error = glGetError();
       upload_succeeded = upload_error == GL_NO_ERROR;
@@ -1487,9 +1600,14 @@ OpenGlVideoRenderer::RenderLatest(std::string_view remote_id,
         impl_->uploaded_stream.assign(remote_id);
         impl_->uploaded_sequence = sequence;
         impl_->uploaded_timing = timing;
+        impl_->uploaded_is_yuv444 = is_i444_upload;
         if (!use_pixel_unpack_buffer) {
           impl_->cpu_texture_width = source_width;
           impl_->cpu_texture_height = source_height;
+          if (is_i444_upload) {
+            impl_->cpu_i444_texture_width = source_width;
+            impl_->cpu_i444_texture_height = source_height;
+          }
         }
 #if CROSSDESK_OPENGL_CUDA_INTEROP
         if (use_pixel_unpack_buffer) {
@@ -1568,6 +1686,8 @@ OpenGlVideoRenderer::RenderLatest(std::string_view remote_id,
   impl_->gl.use_program(impl_->program);
   impl_->gl.uniform_1i(impl_->y_texture_location, 0);
   impl_->gl.uniform_1i(impl_->uv_texture_location, 1);
+  impl_->gl.uniform_1i(impl_->u_texture_location, 2);
+  impl_->gl.uniform_1i(impl_->v_texture_location, 3);
   impl_->gl.bind_buffer(GL_ARRAY_BUFFER, impl_->vertex_buffer);
   impl_->gl.vertex_attrib_pointer(
       static_cast<GLuint>(impl_->position_location), 2, GL_FLOAT, GL_FALSE,
@@ -1590,7 +1710,7 @@ OpenGlVideoRenderer::RenderLatest(std::string_view remote_id,
       downscaled ? video_height : source_height, target_width, target_height,
       video_x, video_y, video_width, video_height,
       std::clamp(corner_radius_pixels, 0, std::min(target_width, target_height) / 2),
-      has_video, downscaled);
+      has_video, downscaled, 0.0f, 0.0f, impl_->uploaded_is_yuv444);
   const std::array<int, 4> render_size{
       source_width, source_height, video_width, video_height};
   if (has_video && impl_->logged_render_size != render_size) {
@@ -1656,6 +1776,10 @@ OpenGlVideoRenderer::RenderLatest(std::string_view remote_id,
   glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previous_texture_0));
   impl_->gl.active_texture(GL_TEXTURE1);
   glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previous_texture_1));
+  impl_->gl.active_texture(GL_TEXTURE2);
+  glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previous_texture_2));
+  impl_->gl.active_texture(GL_TEXTURE3);
+  glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previous_texture_3));
   impl_->gl.active_texture(static_cast<GLenum>(previous_active_texture));
   impl_->gl.use_program(static_cast<GLuint>(previous_program));
   glPixelStorei(GL_UNPACK_ALIGNMENT, previous_unpack_alignment);

@@ -120,6 +120,13 @@ void PrivacyController::Disable() {
   std::lock_guard lock(mutex_);
   DisableLocked();
 }
+bool PrivacyController::DisableForPowerAction() {
+  std::unique_lock lock(mutex_);
+  DisableLocked();
+  return wake_.wait_for(lock, std::chrono::seconds(2), [this] {
+    return !engaged_.load() && !disable_pending_;
+  });
+}
 void PrivacyController::DisableLocked() {
   // A suspended session is no longer engaged, but still has automatic intent.
   automatic_enable_ = false;
@@ -228,6 +235,7 @@ void PrivacyController::Run(Factory factory) {
           status_.overlay_active = status_.input_blocked = false;
           if (!enable_pending_) {
             engaged_.store(false);
+            wake_.notify_all();
             SetState(failure_.empty() ? PrivacyState::off : PrivacyState::failed,
                      failure_.empty() ? "Privacy screen is off" : failure_);
           }

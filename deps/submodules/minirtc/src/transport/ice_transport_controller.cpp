@@ -3135,8 +3135,9 @@ int IceTransportController::UpdateVideoResolution(int width, int height) {
 
 int IceTransportController::UpdateVideoSettings(
     MiniRtcVideoQuality quality, int frame_rate,
-    MiniRtcVideoDegradationPreference preference) {
+    MiniRtcVideoDegradationPreference preference, bool chroma_444) {
   if (!is_running_.load() || !task_queue_encode_) return -1;
+  if (chroma_444 && !MiniRtcSupportsYuv444Encode()) return -1;
   {
     std::shared_lock lock(stream_senders_mutex_);
     // Bandwidth/audio-only subscriptions do not need an encode-queue round
@@ -3144,14 +3145,15 @@ int IceTransportController::UpdateVideoSettings(
     // can change them independently of the last preview subscription.
     if (initial_video_settings_synced_ && video_quality_ == quality &&
         media_config_.max_frame_rate == frame_rate &&
-        media_config_.video_degradation_preference == preference)
+        media_config_.video_degradation_preference == preference &&
+        media_config_.chroma_444 == chroma_444)
       return 0;
   }
   auto completion = std::make_shared<std::promise<int>>();
   auto result = completion->get_future();
   std::weak_ptr<IceTransportController> weak = shared_from_this();
   task_queue_encode_->PostTask([weak, quality, frame_rate, preference,
-                                completion] {
+                                chroma_444, completion] {
     auto self = weak.lock();
     if (!self || !self->is_running_.load()) {
       completion->set_value(-1);
@@ -3176,7 +3178,8 @@ int IceTransportController::UpdateVideoSettings(
     if (self->initial_video_settings_synced_ &&
         self->video_quality_ == quality &&
         self->media_config_.max_frame_rate == frame_rate &&
-        self->media_config_.video_degradation_preference == preference) {
+        self->media_config_.video_degradation_preference == preference &&
+        self->media_config_.chroma_444 == chroma_444) {
       completion->set_value(0);
       return;
     }
@@ -3188,6 +3191,7 @@ int IceTransportController::UpdateVideoSettings(
       auto config = current_config;
       config.max_frame_rate = frame_rate;
       config.video_degradation_preference = preference;
+      config.chroma_444 = chroma_444;
       config.init_width = context->target_width.value_or(config.init_width);
       config.init_height = context->target_height.value_or(config.init_height);
       config.init_bitrate = context->applied_target_bitrate.value_or(
@@ -3243,6 +3247,7 @@ int IceTransportController::UpdateVideoSettings(
     self->initial_video_settings_synced_ = true;
     self->media_config_.max_frame_rate = frame_rate;
     self->media_config_.video_degradation_preference = preference;
+    self->media_config_.chroma_444 = chroma_444;
     self->video_quality_ = quality;
     self->resolution_adapter_->SetPreferences(quality, frame_rate, preference);
     self->video_frame_cadences_.clear();

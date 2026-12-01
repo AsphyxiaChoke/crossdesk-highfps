@@ -8,6 +8,7 @@
 #include <cmath>
 #include <memory>
 #include <new>
+#include <cctype>
 
 #include <nlohmann/json.hpp>
 
@@ -15,6 +16,27 @@ namespace crossdesk {
 namespace {
 
 using json = nlohmann::json;
+
+bool ValidMacAddress(const std::string& mac) {
+  if (mac.empty()) return true;
+  if (mac.size() != 17) return false;
+  for (std::size_t index = 0; index < mac.size(); ++index) {
+    if ((index + 1) % 3 == 0) {
+      if (mac[index] != ':') return false;
+      continue;
+    }
+    if (!std::isxdigit(static_cast<unsigned char>(mac[index])) ||
+        (!std::isdigit(static_cast<unsigned char>(mac[index])) &&
+         !std::isupper(static_cast<unsigned char>(mac[index])))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool ValidGamepadState(const GamepadState& state) {
+  return state.index <= 3;
+}
 
 bool ValidRelativeMouse(const Mouse& mouse) {
   return mouse.flag >= MouseFlag::move && mouse.flag <= MouseFlag::wheel_horizontal &&
@@ -39,9 +61,14 @@ json DisplayResolutionsJson(const std::vector<DisplayResolutionInfo>& displays) 
 bool ReadInteger(const json& object, const char* key, int64_t min,
                  int64_t max, int64_t& result) {
   const auto& value = object.at(key);
-  if (!value.is_number_integer() ||
-      (value.is_number_unsigned() && value.get<uint64_t>() > uint64_t(max)))
-    return false;
+  if (value.is_number_unsigned()) {
+    const uint64_t unsigned_value = value.get<uint64_t>();
+    if (unsigned_value > static_cast<uint64_t>(max) ||
+        max < 0) return false;
+    result = static_cast<int64_t>(unsigned_value);
+    return result >= min;
+  }
+  if (!value.is_number_integer()) return false;
   result = value.get<int64_t>();
   return result >= min && result <= max;
 }
@@ -112,6 +139,10 @@ void ResetHostInfo(HostInfo& info) {
   info.supports_file_clipboard = false;
   info.file_clipboard_version = 0;
   info.supports_relative_mouse = false;
+  info.supports_power_actions = false;
+  info.mac_address[0] = '\0';
+  info.supports_gamepad = false;
+  info.supports_yuv444 = false;
 }
 
 void CopyHostName(HostInfo& info, const std::string& host_name) {
@@ -300,7 +331,21 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
                                   {"frame_rate", action.vs.frame_rate},
                                   {"preference", action.vs.preference},
                                   {"request_id", action.vs.request_id},
-                                  {"accepted", action.vs.accepted}};
+                                  {"accepted", action.vs.accepted},
+                                  {"chroma_444", action.vs.chroma_444}};
+      break;
+    case ControlType::gamepad_state:
+      if (!ValidGamepadState(action.gp)) return {};
+      object["gamepad_state"] = {
+          {"index", action.gp.index},
+          {"connected", action.gp.connected},
+          {"buttons", action.gp.buttons},
+          {"left_trigger", action.gp.left_trigger},
+          {"right_trigger", action.gp.right_trigger},
+          {"left_x", action.gp.left_x},
+          {"left_y", action.gp.left_y},
+          {"right_x", action.gp.right_x},
+          {"right_y", action.gp.right_y}};
       break;
     case ControlType::audio_capture:
       object["audio_capture"] = action.a;
@@ -314,6 +359,9 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
            {"interactive_stage", action.ss.interactive_stage}};
       break;
     case ControlType::service_command:
+      if (action.c.flag < ServiceCommandFlag::send_sas ||
+          action.c.flag > ServiceCommandFlag::shutdown_host)
+        return {};
       object["service_command"] = {{"flag", action.c.flag}};
       break;
     case ControlType::privacy_command:
@@ -331,6 +379,7 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
           {"local_unlock_revision", action.ps.local_unlock_revision}};
       break;
     case ControlType::host_infomation: {
+      if (!ValidMacAddress(action.i.mac_address)) return {};
       json displays = json::array();
       for (std::size_t index = 0; index < action.i.display_num; ++index) {
         displays.push_back(
@@ -357,7 +406,11 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
           {"supports_deskhub_bandwidth", action.i.supports_deskhub_bandwidth},
           {"supports_file_browser", action.i.supports_file_browser},
           {"supports_file_clipboard", action.i.supports_file_clipboard},
-          {"file_clipboard_version", action.i.file_clipboard_version}};
+          {"file_clipboard_version", action.i.file_clipboard_version},
+          {"supports_power_actions", action.i.supports_power_actions},
+          {"mac_address", action.i.mac_address},
+          {"supports_gamepad", action.i.supports_gamepad},
+          {"supports_yuv444", action.i.supports_yuv444}};
       if (action.i.supports_relative_mouse)
         object["host_info"]["supports_relative_mouse"] = true;
       if (!action.display_resolutions.empty())
@@ -527,6 +580,36 @@ bool RemoteAction::FromJson(const std::string& json_string,
           return false;
         output.vs.request_id = request_id.get<uint32_t>();
         output.vs.accepted = settings.value("accepted", false);
+        output.vs.chroma_444 = settings.value("chroma_444", false);
+        break;
+      }
+      case ControlType::gamepad_state: {
+        const auto& state = object.at("gamepad_state");
+        int64_t index = 0;
+        int64_t buttons = 0;
+        int64_t left_trigger = 0;
+        int64_t right_trigger = 0;
+        int64_t left_x = 0;
+        int64_t left_y = 0;
+        int64_t right_x = 0;
+        int64_t right_y = 0;
+        if (!ReadInteger(state, "index", 0, 3, index) ||
+            !ReadInteger(state, "buttons", 0, UINT16_MAX, buttons) ||
+            !ReadInteger(state, "left_trigger", 0, UINT8_MAX, left_trigger) ||
+            !ReadInteger(state, "right_trigger", 0, UINT8_MAX, right_trigger) ||
+            !ReadInteger(state, "left_x", INT16_MIN, INT16_MAX, left_x) ||
+            !ReadInteger(state, "left_y", INT16_MIN, INT16_MAX, left_y) ||
+            !ReadInteger(state, "right_x", INT16_MIN, INT16_MAX, right_x) ||
+            !ReadInteger(state, "right_y", INT16_MIN, INT16_MAX, right_y)) return false;
+        output.gp.index = static_cast<uint8_t>(index);
+        output.gp.connected = state.at("connected").get<bool>();
+        output.gp.buttons = static_cast<uint16_t>(buttons);
+        output.gp.left_trigger = static_cast<uint8_t>(left_trigger);
+        output.gp.right_trigger = static_cast<uint8_t>(right_trigger);
+        output.gp.left_x = static_cast<int16_t>(left_x);
+        output.gp.left_y = static_cast<int16_t>(left_y);
+        output.gp.right_x = static_cast<int16_t>(right_x);
+        output.gp.right_y = static_cast<int16_t>(right_y);
         break;
       }
       case ControlType::audio_capture:
@@ -546,10 +629,13 @@ bool RemoteAction::FromJson(const std::string& json_string,
             '\0';
         break;
       }
-      case ControlType::service_command:
-        output.c.flag = static_cast<ServiceCommandFlag>(
-            object.at("service_command").at("flag").get<int>());
+      case ControlType::service_command: {
+        const int flag = object.at("service_command").at("flag").get<int>();
+        if (flag < static_cast<int>(ServiceCommandFlag::send_sas) ||
+            flag > static_cast<int>(ServiceCommandFlag::shutdown_host)) return false;
+        output.c.flag = static_cast<ServiceCommandFlag>(flag);
         break;
+      }
       case ControlType::privacy_command: {
         const auto& command = object.at("privacy_command");
         const int flag = command.at("flag").get<int>();
@@ -636,6 +722,23 @@ bool RemoteAction::FromJson(const std::string& json_string,
         output.i.supports_relative_mouse =
             relative_mouse != host_info_object.end() &&
             relative_mouse->is_boolean() && relative_mouse->get<bool>();
+        const auto read_optional_bool = [&](const char* key) {
+          const auto value = host_info_object.find(key);
+          return value != host_info_object.end() && value->is_boolean() &&
+                 value->get<bool>();
+        };
+        output.i.supports_power_actions =
+            read_optional_bool("supports_power_actions");
+        output.i.supports_gamepad = read_optional_bool("supports_gamepad");
+        output.i.supports_yuv444 = read_optional_bool("supports_yuv444");
+        const auto mac = host_info_object.find("mac_address");
+        if (mac != host_info_object.end()) {
+          if (!mac->is_string()) return false;
+          const auto& mac_text = mac->get_ref<const std::string&>();
+          if (!ValidMacAddress(mac_text) ||
+              mac_text.size() >= sizeof(output.i.mac_address)) return false;
+          std::memcpy(output.i.mac_address, mac_text.c_str(), mac_text.size() + 1);
+        }
         const std::string host_name =
             host_info_object.at("host_name").get<std::string>();
         CopyHostName(output.i, host_name);

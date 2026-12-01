@@ -102,6 +102,10 @@ bool IsLanRecordId(const std::string& id) {
            return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
          });
 }
+
+bool IsRecentRecordId(const std::string& id) {
+  return IsRemoteId(id) || IsLanRecordId(id);
+}
 std::string ConnectionKey(const Thumbnail::RecentConnection& connection) {
   if (!connection.lan.address.empty()) return connection.remote_id;
   return connection.remote_id + (connection.remember_password ? "Y" : "N") +
@@ -154,7 +158,7 @@ bool Thumbnail::WriteRecord(const RecentConnection& connection) {
       std::filesystem::path(save_path_) / (connection.remote_id + ".json");
   const auto temporary = path.string() + ".tmp";
   const nlohmann::json record = {
-      {"version", 3},
+      {"version", 4},
       {"kind", connection.lan.address.empty() ? "cloud_id" : "lan_direct"},
       {"lan",
        {{"address", connection.lan.address},
@@ -162,7 +166,9 @@ bool Thumbnail::WriteRecord(const RecentConnection& connection) {
       {"remote_id", connection.remote_id},
       {"host_name", connection.remote_host_name},
       {"password", password},
-      {"platform", HostPlatformName(connection.platform)}};
+      {"platform", HostPlatformName(connection.platform)},
+      {"mac_address", connection.mac_address},
+      {"wol_broadcast_ip", connection.wol_broadcast_ip}};
   std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
   output << record.dump();
   output.close();
@@ -216,6 +222,11 @@ bool Thumbnail::ReadRecord(const std::filesystem::path& path,
     connection->remember_password = !connection->password.empty();
     connection->platform =
         ParseHostPlatform(record.value("platform", "unknown"));
+    connection->mac_address = record.value("mac_address", "");
+    connection->wol_broadcast_ip = record.value("wol_broadcast_ip", "");
+    if (connection->mac_address.size() > 17 ||
+        connection->wol_broadcast_ip.size() > 64)
+      return false;
     const auto image = path.parent_path() / (connection->remote_id + ".png");
     if (save_previews_ && std::filesystem::is_regular_file(image)) {
       connection->image_path = image;
@@ -240,7 +251,8 @@ int Thumbnail::SaveToThumbnail(const char* nv12, int width, int height,
                                const std::string& remote_id,
                                const std::string& host_name,
                                const std::string& password,
-                               HostPlatform platform, const LanTarget* lan, uint64_t generation) {
+                               HostPlatform platform, const LanTarget* lan, uint64_t generation,
+                               const std::string& reported_mac) {
   std::lock_guard lock(mutex_);
   if (generation != generations_[remote_id]) return 0;
   // Successful connections are history even without saved credentials.
@@ -257,6 +269,7 @@ int Thumbnail::SaveToThumbnail(const char* nv12, int width, int height,
   connection.password = password;
   connection.remember_password = !connection.password.empty();
   if (platform != HostPlatform::Unknown) connection.platform = platform;
+  if (reported_mac.size() == 17) connection.mac_address = reported_mac;
   if (!WriteRecord(connection)) return -1;
 
   const auto image = std::filesystem::path(save_path_) / (remote_id + ".png");
@@ -277,6 +290,20 @@ int Thumbnail::SaveToThumbnail(const char* nv12, int width, int height,
     if (error) return -1;
   }
   return 0;
+}
+
+int Thumbnail::UpdatePowerInfo(const std::string& remote_id,
+                                const std::string& mac_address,
+                                const std::string& wol_broadcast_ip) {
+  if (!IsRecentRecordId(remote_id) || mac_address.size() > 17 ||
+      wol_broadcast_ip.size() > 64) return -1;
+  std::lock_guard lock(mutex_);
+  const auto path = std::filesystem::path(save_path_) / (remote_id + ".json");
+  RecentConnection connection;
+  if (!ReadRecord(path, &connection)) return -1;
+  if (!mac_address.empty()) connection.mac_address = mac_address;
+  if (!wol_broadcast_ip.empty()) connection.wol_broadcast_ip = wol_broadcast_ip;
+  return WriteRecord(connection) ? 0 : -1;
 }
 
 int Thumbnail::LoadThumbnail(

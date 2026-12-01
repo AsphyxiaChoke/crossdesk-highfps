@@ -364,6 +364,23 @@ inline int ApplyStreamWindowStrings(
   strings.set_uu_net_stats(tr3("网络详情", "網路詳情", "Net Stats"));
   strings.set_uu_latency_short(tr3("延迟", "延遲", "Ping"));
   strings.set_uu_loss_short(tr3("丢包", "丟包", "Loss"));
+  strings.set_gamepad(tr3("手柄", "手把", "Gamepad"));
+  strings.set_gamepad_off(tr3("手柄关闭", "手把關閉", "Gamepad Off"));
+  strings.set_gamepad_unavailable(tr3("需要本端 SDL3 与远端虚拟手柄支持",
+                                      "需要本端 SDL3 與遠端虛擬手把支援",
+                                      "Requires SDL3 and remote virtual gamepad support"));
+  strings.set_remote_restart(tr3("重启远端", "重新啟動遠端", "Restart remote"));
+  strings.set_remote_shutdown(tr3("关闭远端", "關閉遠端", "Shut down remote"));
+  strings.set_remote_power_confirm_restart(
+      tr3("确认重启", "確認重新啟動", "Confirm restart of"));
+  strings.set_remote_power_confirm_shutdown(
+      tr3("确认关机", "確認關機", "Confirm shutdown of"));
+  strings.set_remote_power_unavailable(
+      tr3("远端不支持电源操作", "遠端不支援電源操作",
+          "Remote power actions unavailable"));
+  strings.set_color_mode(tr3("色彩模式", "色彩模式", "Color Mode"));
+  strings.set_color_mode_444_hint(
+      tr3("需双方 NVIDIA 支持", "需雙方 NVIDIA 支援", "Requires NVIDIA 4:4:4"));
   return language;
 }
 

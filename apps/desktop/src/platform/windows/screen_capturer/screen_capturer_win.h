@@ -62,6 +62,11 @@ class ScreenCapturerWin : public ScreenCapturer {
     native_cursor_enabled_.store(current_enabled);
   }
   void SetPrivacyController(PrivacyController* privacy) override { privacy_ = privacy; }
+  void SetChroma444(bool enabled) override {
+    chroma_444_.store(enabled, std::memory_order_relaxed);
+    std::lock_guard<std::mutex> lock(impl_mutex_);
+    if (impl_) impl_->SetChroma444(enabled);
+  }
   // Set before Init(), while capture is stopped.
   void SetUnattendedHost(bool enabled) { unattended_host_ = enabled; }
   // Query synchronously inside the frame callback, on the delivering thread.
@@ -107,6 +112,7 @@ class ScreenCapturerWin : public ScreenCapturer {
   HeadlessRecovery headless_recovery_;
   std::atomic<bool> paused_{false};
   std::atomic<bool> show_cursor_{true};
+  std::atomic<bool> chroma_444_{false};
   bool applied_show_cursor_ = true;
   // GUI sessions provision on a worker and release after Stop(). Machine
   // hosts prepare before signaling, revalidate before capture, and retain

@@ -968,11 +968,12 @@ int PeerConnection::UpdateVideoResolution(const std::string& remote_id,
 
 int PeerConnection::UpdateVideoSettings(const std::string& remote_id,
                                         MiniRtcVideoQuality quality, int frame_rate,
-                                        MiniRtcVideoDegradationPreference preference) {
+                                        MiniRtcVideoDegradationPreference preference,
+                                        bool chroma_444) {
   std::shared_lock lock(peer_connection_map_mutex_);
   const auto it = peer_connection_map_.find(remote_id);
   if (it == peer_connection_map_.end() || !it->second) return -1;
-  return it->second->UpdateVideoSettings(quality, frame_rate, preference);
+  return it->second->UpdateVideoSettings(quality, frame_rate, preference, chroma_444);
 }
 
 int PeerConnection::RequestAllVideoKeyFrames() {

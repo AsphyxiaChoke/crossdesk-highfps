@@ -110,6 +110,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           xmake r video_decode_gate_test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          xmake b -vy wake_on_lan_test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          xmake r wake_on_lan_test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          xmake b -vy gamepad_mapping_test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          xmake r gamepad_mapping_test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           xmake b -vy keyboard_state_wire_test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           xmake r keyboard_state_wire_test

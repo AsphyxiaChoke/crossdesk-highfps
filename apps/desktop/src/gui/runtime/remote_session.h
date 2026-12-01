@@ -122,6 +122,9 @@ struct RemoteSession {
   std::atomic<bool> preview_resolution_supported_{false};
   std::atomic<bool> preview_fps15_supported_{false};
   std::atomic<bool> preview_bandwidth_supported_{false};
+  std::atomic<bool> remote_gamepad_supported_{false};
+  std::atomic<bool> remote_yuv444_supported_{false};
+  std::atomic<bool> remote_power_actions_supported_{false};
   std::atomic<bool> preview_needs_sync_{true};
   std::atomic<uint32_t> preview_ack_{0};
   std::atomic<bool> preview_accepted_{false};
@@ -222,6 +225,8 @@ struct RemoteSession {
   bool remote_host_info_received_ = false;
   std::atomic<bool> remote_relative_mouse_supported_{false};
   std::string remote_app_version_;
+  std::string remote_mac_address_;
+  std::string remote_wol_broadcast_ip_;
   HostPlatform remote_platform_ = HostPlatform::Unknown;
   // Retain history metadata after disconnect resets the live capabilities.
   HostPlatform recent_platform_ = HostPlatform::Unknown;
@@ -229,9 +234,9 @@ struct RemoteSession {
   bool remote_service_status_received_ = false;
   std::mutex video_settings_mutex_;
   // Requested and confirmed settings for this remote session only.
-  VideoSettings video_settings_{2, 60, 1};
+  VideoSettings video_settings_{2, 60, 1, 0, false, false};
   bool video_settings_supported_ = false;
-  VideoSettings applied_video_settings_{2, 60, 1, 0, false};
+  VideoSettings applied_video_settings_{2, 60, 1, 0, false, false};
   bool video_settings_pending_ = false;
   bool video_settings_failed_ = false;
   uint64_t video_settings_request_tick_ = 0;

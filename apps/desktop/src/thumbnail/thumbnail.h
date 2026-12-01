@@ -36,6 +36,8 @@ class Thumbnail {
     bool remember_password = false;
     LanTarget lan;
     HostPlatform platform = HostPlatform::Unknown;
+    std::string mac_address;
+    std::string wol_broadcast_ip;
   };
 
  public:
@@ -52,7 +54,8 @@ class Thumbnail {
                       const std::string& remote_id,
                       const std::string& host_name, const std::string& password,
                       HostPlatform platform = HostPlatform::Unknown,
-                      const LanTarget* lan = nullptr, uint64_t generation = 0);
+                      const LanTarget* lan = nullptr, uint64_t generation = 0,
+                      const std::string& reported_mac = {});
 
   int LoadThumbnail(
       std::vector<std::pair<std::string, Thumbnail::RecentConnection>>&
@@ -67,6 +70,10 @@ class Thumbnail {
                    int target_width, int target_height,
                    std::vector<unsigned char>* rgba, int* width,
                    int* height) const;
+
+  int UpdatePowerInfo(const std::string& remote_id,
+                      const std::string& mac_address,
+                      const std::string& wol_broadcast_ip = {});
 
   int DeleteThumbnail(const std::string& filename_keyword);
 

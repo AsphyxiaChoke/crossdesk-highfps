@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -36,6 +38,81 @@ std::wstring GetOutputDeviceId(const std::wstring& device_name) {
   return device.DeviceID;
 }
 }  // namespace
+
+struct ScreenCapturerDxgi::CapturedI444Frame {
+  std::atomic<uint32_t> references{1};
+  int width = 0;
+  int height = 0;
+  std::vector<uint8_t> planes;
+  MiniRtcNativeVideoFrame descriptor{};
+
+  static CapturedI444Frame* Create(int w, int h) {
+    if (w <= 0 || h <= 0 || (w & 1) != 0 || (h & 1) != 0) return nullptr;
+    auto* frame = new (std::nothrow) CapturedI444Frame();
+    if (!frame) return nullptr;
+    frame->width = w;
+    frame->height = h;
+    const size_t plane = static_cast<size_t>(w) * h;
+    frame->planes.resize(plane * 3U);
+    frame->descriptor.struct_size = sizeof(frame->descriptor);
+    frame->descriptor.type = MiniRtcNativeVideoFrameCpuI444;
+    frame->descriptor.width = static_cast<uint32_t>(w);
+    frame->descriptor.height = static_cast<uint32_t>(h);
+    frame->descriptor.payload.cpu_i444 = {
+        frame->planes.data(),
+        frame->planes.data() + plane,
+        frame->planes.data() + plane * 2U,
+        static_cast<uint32_t>(w),
+        static_cast<uint32_t>(w),
+        static_cast<uint32_t>(w)};
+    frame->descriptor.owner = frame;
+    frame->descriptor.retain = &RetainOwner;
+    frame->descriptor.release = &ReleaseOwner;
+    frame->descriptor.copy_to_nv12 = &CopyToNv12;
+    return frame;
+  }
+
+  uint8_t* YPlane() { return planes.data(); }
+  uint8_t* UPlane() { return planes.data() + static_cast<size_t>(width) * height; }
+  uint8_t* VPlane() { return planes.data() + static_cast<size_t>(width) * height * 2U; }
+
+  void AddRef() { references.fetch_add(1, std::memory_order_relaxed); }
+  void Release() {
+    if (references.fetch_sub(1, std::memory_order_acq_rel) == 1) delete this;
+  }
+
+  static void RetainOwner(void* owner) {
+    static_cast<CapturedI444Frame*>(owner)->AddRef();
+  }
+  static void ReleaseOwner(void* owner) {
+    static_cast<CapturedI444Frame*>(owner)->Release();
+  }
+  static int CopyToNv12(void* owner, uint8_t* destination,
+                        size_t destination_size) {
+    auto* frame = static_cast<CapturedI444Frame*>(owner);
+    if (!frame || !destination) return -1;
+    const size_t plane = static_cast<size_t>(frame->width) * frame->height;
+    if (destination_size < plane + plane / 2U) return -1;
+    std::memcpy(destination, frame->YPlane(), plane);
+    uint8_t* uv = destination + plane;
+    const uint8_t* u = frame->UPlane();
+    const uint8_t* v = frame->VPlane();
+    for (int y = 0; y < frame->height; y += 2) {
+      const size_t r0 = static_cast<size_t>(y) * frame->width;
+      const size_t r1 = static_cast<size_t>(y + 1) * frame->width;
+      uint8_t* dst = uv + static_cast<size_t>(y / 2) * frame->width;
+      for (int x = 0; x < frame->width; x += 2) {
+        dst[x] = static_cast<uint8_t>(
+            (static_cast<unsigned>(u[r0 + x]) + u[r0 + x + 1] +
+             u[r1 + x] + u[r1 + x + 1] + 2U) / 4U);
+        dst[x + 1] = static_cast<uint8_t>(
+            (static_cast<unsigned>(v[r0 + x]) + v[r0 + x + 1] +
+             v[r1 + x] + v[r1 + x + 1] + 2U) / 4U);
+      }
+    }
+    return 0;
+  }
+};
 
 struct ScreenCapturerDxgi::FrameCursor {
   CURSORINFO info{sizeof(CURSORINFO)};
@@ -450,19 +527,37 @@ bool ScreenCapturerDxgi::ConvertFrame(int frame_monitor, const FrameCursor& curs
     }
   }
 
-  int nv12_size = even_width * even_height * 3 / 2;
-  if (!nv12_frame_ || nv12_width_ != even_width ||
-      nv12_height_ != even_height) {
-    delete[] nv12_frame_;
-    nv12_frame_ = new unsigned char[nv12_size];
-    nv12_width_ = even_width;
-    nv12_height_ = even_height;
-  }
+  int converted = -1;
+  if (chroma_444_.load(std::memory_order_relaxed)) {
+    auto* raw_i444 = CapturedI444Frame::Create(even_width, even_height);
+    if (raw_i444) {
+      converted = libyuv::ARGBToI444(
+          pixels, stride, raw_i444->YPlane(), even_width, raw_i444->UPlane(),
+          even_width, raw_i444->VPlane(), even_width, even_width, even_height);
+      if (converted == 0) {
+        i444_frame_.reset(raw_i444, [](CapturedI444Frame* f) { f->Release(); });
+        nv12_width_ = even_width;
+        nv12_height_ = even_height;
+      } else {
+        raw_i444->Release();
+      }
+    }
+  } else {
+    i444_frame_.reset();
+    int nv12_size = even_width * even_height * 3 / 2;
+    if (!nv12_frame_ || nv12_width_ != even_width ||
+        nv12_height_ != even_height) {
+      delete[] nv12_frame_;
+      nv12_frame_ = new unsigned char[nv12_size];
+      nv12_width_ = even_width;
+      nv12_height_ = even_height;
+    }
 
-  const int converted =
-      libyuv::ARGBToNV12(pixels, stride, nv12_frame_, even_width,
-                         nv12_frame_ + even_width * even_height, even_width,
-                         even_width, even_height);
+    converted =
+        libyuv::ARGBToNV12(pixels, stride, nv12_frame_, even_width,
+                           nv12_frame_ + even_width * even_height, even_width,
+                           even_width, even_height);
+  }
 
   d3d_context_->Unmap(staging_.Get(), 0);
   return converted == 0;
@@ -480,6 +575,10 @@ void ScreenCapturerDxgi::CaptureLoop() {
     CapturedCursorFrameScope cursor_scope(embedded);
     if (cached_gpu) {
       const auto* frame = cached_gpu->Descriptor();
+      callback_(nullptr, frame->width * frame->height * 3 / 2, frame->width,
+                frame->height, stream_id.c_str(), frame);
+    } else if (i444_frame_) {
+      const auto* frame = &i444_frame_->descriptor;
       callback_(nullptr, frame->width * frame->height * 3 / 2, frame->width,
                 frame->height, stream_id.c_str(), frame);
     } else {
@@ -549,14 +648,16 @@ void ScreenCapturerDxgi::CaptureLoop() {
           cached_monitor != monitor_index_.load() || !callback_)
         return;
       const auto cursor = read_cursor();
+      const bool want_444 = chroma_444_.load(std::memory_order_relaxed);
+      const bool format_changed = want_444 != (i444_frame_ != nullptr);
       const bool redraw = !cursor.SameImageAs(cached_cursor) ||
-                          (cursor.draw && pointer_shape_changed);
+                          (cursor.draw && pointer_shape_changed) ||
+                          format_changed;
       const auto delivery_time = std::chrono::steady_clock::now();
       if (!redraw && delivery_time - last_delivery < kStaticRefreshInterval)
         return;
-      if (cached_gpu && redraw && cursor.draw) {
-        // Cursor composition must start from the clean BGRA desktop, even on
-        // a pointer-only acquire. The next desktop present can use NV12 again.
+      if (cached_gpu && ((redraw && cursor.draw) || want_444)) {
+        // Cursor composition or 4:4:4 switch must start from the clean BGRA desktop.
         if (!StageTexture(gpu_frames_->CleanDesktop())) return;
         cached_gpu.Reset();
       }
@@ -640,7 +741,8 @@ void ScreenCapturerDxgi::CaptureLoop() {
 
     const auto cursor = read_cursor();
     cached_gpu.Reset();
-    if (!cursor.draw && gpu_frames_) cached_gpu = gpu_frames_->Convert(acquired_tex.Get());
+    const bool want_444 = chroma_444_.load(std::memory_order_relaxed);
+    if (!want_444 && !cursor.draw && gpu_frames_) cached_gpu = gpu_frames_->Convert(acquired_tex.Get());
     bool cursor_embedded = cursor.already_embedded;
     const bool converted = cached_gpu ||
         (StageTexture(acquired_tex.Get()) &&

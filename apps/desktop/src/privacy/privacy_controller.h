@@ -31,6 +31,7 @@ class PrivacyController {
   void ResumeAfterDesktopRecovery();
   void CancelAutomaticResume();
   void Disable();
+  bool DisableForPowerAction();
   void Disconnected();
   void Shutdown();
   void Fail(const std::string& reason);

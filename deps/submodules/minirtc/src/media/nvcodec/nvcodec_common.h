@@ -50,7 +50,11 @@ bool CheckIsCudaEncodeSupported();
 
 bool CheckIsCudaHevcEncodeSupported();
 
+bool CheckIsCudaYuv444EncodeSupported();
+
 bool CheckIsCudaDecodeSupported(cudaVideoCodec codec = cudaVideoCodec_H264);
+
+bool CheckIsCudaYuv444DecodeSupported();
 
 }  // namespace minirtc
 #endif

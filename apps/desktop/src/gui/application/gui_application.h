@@ -18,6 +18,7 @@
 #include <remote_action.h>
 
 #include "application/signal_connection_indicator.h"
+#include "features/input/gamepad_controller.h"
 #include "rendering/video_geometry.h"
 #include "runtime/cursor_state_provider.h"
 #include "runtime/gui_runtime.h"
@@ -167,6 +168,8 @@ private:
   std::chrono::steady_clock::time_point next_video_frame_time_{};
   std::chrono::steady_clock::time_point last_video_frame_gap_log_time_{};
   std::atomic<bool> video_present_queued_{false};
+  GamepadController gamepad_controller_;
+  bool gamepad_subsystem_available_ = false;
   SignalConnectionIndicator signal_connection_indicator_;
 #if (defined(__linux__) && !defined(__OHOS__)) && !defined(__APPLE__)
   bool use_xwayland_gui_ = false;
