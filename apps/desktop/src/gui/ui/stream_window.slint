@@ -1291,10 +1291,10 @@ export component StreamWindow inherits Window {
                 z: 20;
                 mouse-cursor: MouseCursor.none;
                 pointer-event(event) => {
-                    root.route-remote-pointer(event.button, event.kind, self.mouse-x, self.mouse-y);
+                    root.route-remote-pointer(event.button, event.kind, self.mouse-x, self.mouse-y, event.modifiers.shift);
                 }
                 scroll-event(event) => {
-                    root.route-remote-scroll(event.delta-x, event.delta-y, self.mouse-x, self.mouse-y);
+                    root.route-remote-scroll(event.delta-x, event.delta-y, self.mouse-x, self.mouse-y, event.modifiers.shift);
                     accept
                 }
             }
