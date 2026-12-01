@@ -506,6 +506,8 @@ export component StreamWindow inherits Window {
     in property <bool> high-frame-rate-supported;
     private property <[string]> standard-frame-rates: ["30 fps", "60 fps"];
     private property <[string]> all-frame-rates: ["30 fps", "60 fps", "90 fps", "120 fps", "144 fps"];
+    private property <[string]> uu-standard-frame-rates: ["30", "60"];
+    private property <[string]> uu-all-frame-rates: ["30", "60", "90", "120", "144"];
     in-out property <int> frame-rate-index: 1;
     in-out property <int> adaptation-policy-index: 1;
     in property <bool> yuv444-supported: false;
@@ -1698,7 +1700,7 @@ export component StreamWindow inherits Window {
                                 UuSegmentRow {
                                     label: StreamStrings.frame-rate;
                                     value-text: root.fps-labels[clamp(root.frame-rate-index, 0, 4)];
-                                    options: root.high-frame-rate-supported ? ["30", "60", "90", "120", "144"] : ["30", "60"];
+                                    options: root.high-frame-rate-supported ? root.uu-all-frame-rates : root.uu-standard-frame-rates;
                                     selected: root.frame-rate-index;
                                     enabled: root.video-settings-enabled;
                                     choose(index) => { root.change-video-settings(root.video-quality-index, index, root.adaptation-policy-index); }
