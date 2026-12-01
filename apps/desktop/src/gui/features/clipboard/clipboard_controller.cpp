@@ -49,15 +49,12 @@ void ClipboardController::Initialize() {
   last_text_.clear();
   deferred_local_session_.reset();
   ResetLocalImage();
+  last_files_.clear();
 #ifndef __OHOS__
-  last_files_ = Clipboard::GetFiles().value_or(std::vector<std::string>{});
-  last_files_change_ = Clipboard::ChangeCount();
   if (const auto png = Clipboard::GetImagePng()) {
     last_image_hash_ = clipboard_image::Hash(*png);
     last_image_change_ = Clipboard::ChangeCount();
   }
-#else
-  last_files_.clear();
 #endif
   local_files_ = false;
   deferred_file_session_.reset();
@@ -410,7 +407,10 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
     SendLocalFiles(true);
   }
 #ifndef __OHOS__
-  if (HandleLocalImage(external_event)) return;
+  if (HandleLocalImage(update == LocalUpdate::ExternalChange)) {
+    sampled_change_ = change;
+    return;
+  }
 #endif
   if (!SDL_HasClipboardText()) {
     sampled_change_ = change;
