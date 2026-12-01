@@ -642,7 +642,7 @@ export component StreamWindow inherits Window {
     private property <length> sensitivity-card-height:
         104px + (root.sensitivity-error != "" ? 22px : 0px);
     private property <length> panel-content-height:
-        root.quick-grid-offset-y + 156px + 8px + root.sensitivity-card-height + 8px + 32px + 12px;
+        root.quick-grid-offset-y + 162px + 8px + root.sensitivity-card-height + 8px + 32px + 12px;
     private property <length> panel-scroll-height:
         root.panel-content-height + (root.game-mouse-available ? 92px : 0px);
 
@@ -1716,9 +1716,9 @@ export component StreamWindow inherits Window {
                             }
                         }
 
-                        // 5. Quick Action 4 x 2 Tile Grid
+                        // 5. Quick Action 4 x 3 Tile Grid
                         VerticalLayout {
-                            height: 156px;
+                            height: 162px;
                             spacing: 6px;
                             HorizontalLayout {
                                 height: 50px;
@@ -1761,6 +1761,39 @@ export component StreamWindow inherits Window {
                                 spacing: 6px;
                                 UuActionTile {
                                     horizontal-stretch: 1;
+                                    icon: FontAwesomeIcons.folder-open;
+                                    label: StreamStrings.uu-file-transfer;
+                                    clicked => { root.close-control-menus(); root.select-file(); }
+                                }
+                                UuActionTile {
+                                    horizontal-stretch: 1;
+                                    icon: FontAwesomeIcons.shield-halved;
+                                    label: "Ctrl+Alt+Del";
+                                    action-enabled: root.secure-attention-supported;
+                                    muted: !root.secure-attention-supported;
+                                    clicked => { root.send-shortcut("Ctrl+Alt+Del"); root.close-control-menus(); }
+                                }
+                                UuActionTile {
+                                    horizontal-stretch: 1;
+                                    icon: FontAwesomeIcons.keyboard;
+                                    label: StreamStrings.uu-lock-screen;
+                                    action-enabled: root.secure-attention-supported;
+                                    muted: !root.secure-attention-supported;
+                                    clicked => { root.send-shortcut("Win+L"); root.close-control-menus(); }
+                                }
+                                UuActionTile {
+                                    horizontal-stretch: 1;
+                                    icon: FontAwesomeIcons.signal;
+                                    label: StreamStrings.uu-net-stats;
+                                    active: root.stats-visible;
+                                    clicked => { root.toggle-stats(); }
+                                }
+                            }
+                            HorizontalLayout {
+                                height: 50px;
+                                spacing: 6px;
+                                UuActionTile {
+                                    horizontal-stretch: 1;
                                     icon: FontAwesomeIcons.gamepad;
                                     label: root.gamepad-enabled
                                         ? StreamStrings.gamepad + (root.gamepad-connected-count > 0 ? " " + root.gamepad-connected-count : "")
@@ -1794,39 +1827,6 @@ export component StreamWindow inherits Window {
                                     action-enabled: root.remote-power-supported;
                                     muted: !root.remote-power-supported;
                                     clicked => { root.remote-power-confirm-kind = 2; }
-                                }
-                            }
-                            HorizontalLayout {
-                                height: 50px;
-                                spacing: 6px;
-                                UuActionTile {
-                                    horizontal-stretch: 1;
-                                    icon: FontAwesomeIcons.folder-open;
-                                    label: StreamStrings.uu-file-transfer;
-                                    clicked => { root.close-control-menus(); root.select-file(); }
-                                }
-                                UuActionTile {
-                                    horizontal-stretch: 1;
-                                    icon: FontAwesomeIcons.shield-halved;
-                                    label: "Ctrl+Alt+Del";
-                                    action-enabled: root.secure-attention-supported;
-                                    muted: !root.secure-attention-supported;
-                                    clicked => { root.send-shortcut("Ctrl+Alt+Del"); root.close-control-menus(); }
-                                }
-                                UuActionTile {
-                                    horizontal-stretch: 1;
-                                    icon: FontAwesomeIcons.keyboard;
-                                    label: StreamStrings.uu-lock-screen;
-                                    action-enabled: root.secure-attention-supported;
-                                    muted: !root.secure-attention-supported;
-                                    clicked => { root.send-shortcut("Win+L"); root.close-control-menus(); }
-                                }
-                                UuActionTile {
-                                    horizontal-stretch: 1;
-                                    icon: FontAwesomeIcons.signal;
-                                    label: StreamStrings.uu-net-stats;
-                                    active: root.stats-visible;
-                                    clicked => { root.toggle-stats(); }
                                 }
                             }
                         }
