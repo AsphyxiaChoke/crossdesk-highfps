@@ -1,4 +1,5 @@
 #include "openh264_encoder.h"
+#include "video_frame_rate.h"
 
 #include <chrono>
 
@@ -127,7 +128,7 @@ int OpenH264Encoder::InitEncoderParams(int width, int height) {
       encoder_params_.iTargetBitrate;
   encoder_params_.sSpatialLayers[0].iMaxSpatialBitrate =
       encoder_params_.iMaxBitrate;
-  encoder_params_.sSpatialLayers[0].uiLevelIdc = LEVEL_5_2;
+  encoder_params_.sSpatialLayers[0].uiLevelIdc = max_fps_ > 60 ? LEVEL_UNKNOWN : LEVEL_5_2;
 
   // SingleNalUnit
   encoder_params_.sSpatialLayers[0].sSliceArgument.uiSliceNum = 0;
@@ -141,11 +142,11 @@ int OpenH264Encoder::InitEncoderParams(int width, int height) {
 
 int OpenH264Encoder::ResetEncodeResolution(unsigned int width,
                                            unsigned int height) {
-  frame_width_ = width;
-  frame_height_ = height;
-
+  const auto size = PrepareEncodeResolution(width, height);
+  if (size.first != int(width) || size.second != int(height)) return -1;
   if (openh264_encoder_) {
     openh264_encoder_->Uninitialize();
+    frame_width_ = frame_height_ = 0;
   } else {
     LOG_ERROR("Invalid openh264 encoder");
     return -1;
@@ -163,14 +164,18 @@ int OpenH264Encoder::ResetEncodeResolution(unsigned int width,
 
   // Restart the GOP so Encode() requests an IDR from the newly initialized
   // encoder, rather than relying on a request made against the old instance.
+  frame_width_ = width;
+  frame_height_ = height;
   seq_ = 0;
 
   return 0;
 }
 
 int OpenH264Encoder::Init(const MediaCodecConfig& config) {
-  frame_width_ = config.init_width;
-  frame_height_ = config.init_height;
+  const auto [width, height] = PrepareEncodeResolution(config.init_width, config.init_height);
+  if (width == 0) return -1;
+  frame_width_ = width;
+  frame_height_ = height;
   key_frame_interval_ = config.key_frame_interval;
   max_bitrate_ = config.max_bitrate;
   target_bitrate_ =
@@ -413,7 +418,7 @@ int OpenH264Encoder::SetTargetBitrate(int bitrate) {
 }
 
 int OpenH264Encoder::SetTargetFrameRate(int frame_rate) {
-  if (!openh264_encoder_ || frame_rate < 1 || frame_rate > 60) return -1;
+  if (!openh264_encoder_ || frame_rate < 1 || frame_rate > kMaxVideoFrameRate) return -1;
   if (frame_rate == max_fps_) return 0;
   float fps = static_cast<float>(frame_rate);
   const int result =

@@ -1,4 +1,5 @@
 #include "video_toolbox_encoder.h"
+#include "video_frame_rate.h"
 #import <CoreVideo/CoreVideo.h>
 #import <Foundation/Foundation.h>
 #import <VideoToolbox/VideoToolbox.h>
@@ -11,6 +12,7 @@
 #include <mutex>
 #include <unordered_map>
 #include <vector>
+#include "cv_pixel_buffer_frame.h"
 #include "h264_bitstream_parser.h"
 #include "log.h"
 
@@ -27,6 +29,13 @@ class VideoToolboxEncoder::Impl {
   ~Impl();
 
   int Init(const MediaCodecConfig& config);
+#if TARGET_OS_OSX
+  bool TryScaleNativeFrame(RawFrame& frame, uint32_t width, uint32_t height);
+#endif
+  pair<int, int> PrepareEncodeResolution(int width, int height) {
+    lock_guard<mutex> guard(lock_);
+    return SelectResolution(width, height);
+  }
   int Encode(const RawFrame& raw_frame, function<int(const EncodedFrame&)> on_encoded_image);
   int ForceIdr();
   int SetTargetBitrate(int bitrate);
@@ -52,6 +61,8 @@ class VideoToolboxEncoder::Impl {
                             bool low_latency, bool try_spatial_aq,
                             VTCompressionSessionRef* session_out);
   int ResetEncodeResolution(int width, int height);
+  pair<int, int> SelectResolution(int width, int height);
+  EncoderResolutionSelector resolution_selector_;
   int ApplyBitrateProperties(VTCompressionSessionRef session, int bitrate, bool low_latency);
   int ApplyEncodingSpeedPriority(VTCompressionSessionRef session,
                                  bool prioritize_speed);
@@ -89,6 +100,12 @@ class VideoToolboxEncoder::Impl {
   std::atomic<bool> force_idr_ = false;
   std::atomic<bool> native_input_logged_ = false;
 
+#if TARGET_OS_OSX
+  VTPixelTransferSessionRef transfer_ = nullptr;
+  CVPixelBufferPoolRef scale_pool_ = nullptr;
+  uint32_t scale_width_ = 0, scale_height_ = 0;
+  OSType scale_format_ = 0;
+#endif
   VTCompressionSessionRef session_ = nullptr;
   mutex lock_;
   atomic<uint64_t> session_generation_{0};
@@ -125,6 +142,10 @@ VideoToolboxEncoder::Impl::Impl(std::shared_ptr<SystemClock> clock, VideoCodecTy
     : clock_(std::move(clock)), hevc_(codec == VideoCodecType::H265) {}
 
 VideoToolboxEncoder::Impl::~Impl() {
+#if TARGET_OS_OSX
+  if (scale_pool_) CVPixelBufferPoolRelease(scale_pool_);
+  if (transfer_) CFRelease(transfer_);
+#endif
 #ifdef SAVE_RECEIVED_NV12_STREAM
   if (file_nv12_) {
     fflush(file_nv12_);
@@ -173,7 +194,8 @@ int VideoToolboxEncoder::Impl::Init(const MediaCodecConfig& config) {
       ClampEncoderTargetBitrate(config.average_bitrate, max_bitrate_);
   keyframe_interval_ = config.key_frame_interval;
 
-  if (ResetEncodeResolution(config.init_width, config.init_height) != 0) {
+  resolution_selector_ = {};
+  if (!SelectResolution(config.init_width, config.init_height).first) {
     return -1;
   }
 
@@ -261,7 +283,7 @@ int VideoToolboxEncoder::Impl::TryCompressionSession(
                                                this, &new_session);
   if (status != noErr || new_session == nullptr) {
     LOG_ERROR("Failed to create VideoToolbox encoder session [{}x{}]: {}", width, height, status);
-    return -1;
+    return status != noErr ? status : kVTAllocationFailedErr;
   }
 
   const bool speed_priority_supported =
@@ -271,8 +293,9 @@ int VideoToolboxEncoder::Impl::TryCompressionSession(
                        kCFBooleanFalse);
   VTSessionSetProperty(new_session, kVTCompressionPropertyKey_AllowFrameReordering,
                        kCFBooleanFalse);
-  CFStringRef profile = low_latency ? kVTProfileLevel_H264_High_AutoLevel
-                                    : kVTProfileLevel_H264_High_5_2;
+  CFStringRef profile = (low_latency || max_fps_ > 60)
+                            ? kVTProfileLevel_H264_High_AutoLevel
+                            : kVTProfileLevel_H264_High_5_2;
   if (hevc_) {
     profile = kVTProfileLevel_HEVC_Main_AutoLevel;
     VTSessionSetProperty(new_session, kVTCompressionPropertyKey_AllowOpenGOP, kCFBooleanFalse);
@@ -282,7 +305,7 @@ int VideoToolboxEncoder::Impl::TryCompressionSession(
     LOG_WARN("{} rejected the requested profile: {}", GetEncoderName(), status);
     VTCompressionSessionInvalidate(new_session);
     CFRelease(new_session);
-    return -1;
+    return status;
   }
 
   CFNumberRef frameIntervalRef = CFNumberCreate(nullptr, kCFNumberIntType, &keyframe_interval_);
@@ -329,7 +352,7 @@ int VideoToolboxEncoder::Impl::TryCompressionSession(
     if (applied_aq) {
       return TryCompressionSession(width, height, encoder_spec, low_latency, false, session_out);
     }
-    return -1;
+    return status;
   }
 
   low_latency_active_ = low_latency;
@@ -337,6 +360,16 @@ int VideoToolboxEncoder::Impl::TryCompressionSession(
   *session_out = new_session;
   LOG_INFO("{} session {}x{}: low_latency={}", GetEncoderName(), width, height, low_latency);
   return 0;
+}
+
+pair<int, int> VideoToolboxEncoder::Impl::SelectResolution(int width, int height) {
+  return resolution_selector_.Select(width, height, {}, [&](int w, int h) {
+    if (session_ && width_ == w && height_ == h) return EncoderSizeSupport::Supported;
+    const int status = ResetEncodeResolution(w, h);
+    if (status == noErr) return EncoderSizeSupport::Supported;
+    return status == kVTVideoEncoderNotAvailableNowErr || status == -1
+               ? EncoderSizeSupport::Unavailable : EncoderSizeSupport::Unsupported;
+  });
 }
 
 int VideoToolboxEncoder::Impl::ResetEncodeResolution(int width, int height) {
@@ -357,9 +390,10 @@ int VideoToolboxEncoder::Impl::ResetEncodeResolution(int width, int height) {
   }
 
   VTCompressionSessionRef new_session = nullptr;
-  if (CreateCompressionSession(width, height, !retry_failed_session, &new_session) != 0) {
+  const int status = CreateCompressionSession(width, height, !retry_failed_session, &new_session);
+  if (status != noErr) {
     next_recovery_attempt_ms_ = clock_->CurrentTimeMs() + 1000;
-    return -1;
+    return status;
   }
 
   session_ = new_session;
@@ -459,6 +493,57 @@ void VideoToolboxEncoder::Impl::ResetCodecState() {
     h264_parser_generation_ = session_generation_.load();
   }
 }
+
+#if TARGET_OS_OSX
+bool VideoToolboxEncoder::Impl::TryScaleNativeFrame(RawFrame& frame, uint32_t width,
+                                                   uint32_t height) {
+  const auto* native = frame.NativeFrame();
+  size_t size;
+  if (!native || native->type != MiniRtcNativeVideoFrameCVPixelBuffer ||
+      !GetNv12FrameSize(width, height, &size)) return false;
+  auto source = static_cast<CVPixelBufferRef>(native->payload.cv_pixel_buffer);
+  const auto format = CVPixelBufferGetPixelFormatType(source);
+  if ((format != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange &&
+       format != kCVPixelFormatType_420YpCbCr8BiPlanarFullRange) ||
+      CVPixelBufferGetWidth(source) != frame.Width() ||
+      CVPixelBufferGetHeight(source) != frame.Height()) return false;
+
+  // Each viewer has its own encode queue and output pool. A retained frame
+  // keeps its storage even when this viewer changes resolution again.
+  if (!transfer_ && VTPixelTransferSessionCreate(nullptr, &transfer_) != noErr) return false;
+  if (!scale_pool_ || scale_width_ != width || scale_height_ != height || scale_format_ != format) {
+    CVPixelBufferPoolRef pool = nullptr;
+    @autoreleasepool {
+      NSDictionary* attrs = @{(id)kCVPixelBufferWidthKey: @(width),
+                              (id)kCVPixelBufferHeightKey: @(height),
+                              (id)kCVPixelBufferPixelFormatTypeKey: @(format),
+                              (id)kCVPixelBufferIOSurfacePropertiesKey: @{}};
+      if (CVPixelBufferPoolCreate(nullptr, nullptr, (__bridge CFDictionaryRef)attrs,
+                                  &pool) != kCVReturnSuccess) return false;
+    }
+    if (scale_pool_) CVPixelBufferPoolRelease(scale_pool_);
+    scale_pool_ = pool;
+    scale_width_ = width;
+    scale_height_ = height;
+    scale_format_ = format;
+  }
+
+  CVPixelBufferRef dest = nullptr;
+  if (CVPixelBufferPoolCreatePixelBuffer(nullptr, scale_pool_, &dest) != kCVReturnSuccess)
+    return false;
+  const auto status = VTPixelTransferSessionTransferImage(transfer_, source, dest);
+  if (status != noErr) {
+    CVPixelBufferRelease(dest);
+    return false;
+  }
+  RawFrame scaled(DescribePixelBuffer(dest));
+  CVPixelBufferRelease(dest);
+  if (!scaled.NativeFrame()) return false;
+  scaled.SetCapturedTimestamp(frame.CapturedTimestamp());
+  frame = std::move(scaled);
+  return true;
+}
+#endif
 
 static CVPixelBufferRef CreateNV12PixelBufferFromData(const char* data, size_t width,
                                                       size_t height) {
@@ -747,7 +832,7 @@ int VideoToolboxEncoder::Impl::SetTargetBitrate(int bitrate) {
 
 int VideoToolboxEncoder::Impl::SetTargetFrameRate(int frame_rate) {
   lock_guard<mutex> guard(lock_);
-  if (!session_ || frame_rate < 1 || frame_rate > 60) return -1;
+  if (!session_ || frame_rate < 1 || frame_rate > kMaxVideoFrameRate) return -1;
   if (frame_rate == max_fps_) return 0;
   CFNumberRef fps = CFNumberCreate(nullptr, kCFNumberIntType, &frame_rate);
   const OSStatus status = VTSessionSetProperty(
@@ -955,6 +1040,16 @@ bool VideoToolboxEncoder::IsHardwareHevcSupported() {
 VideoToolboxEncoder::~VideoToolboxEncoder() = default;
 
 int VideoToolboxEncoder::Init(const MediaCodecConfig& config) { return impl_->Init(config); }
+
+#if TARGET_OS_OSX
+bool VideoToolboxEncoder::TryScaleNativeFrame(RawFrame& frame, uint32_t width, uint32_t height) {
+  return impl_->TryScaleNativeFrame(frame, width, height);
+}
+#endif
+
+std::pair<int, int> VideoToolboxEncoder::PrepareEncodeResolution(int width, int height) {
+  return impl_->PrepareEncodeResolution(width, height);
+}
 
 int VideoToolboxEncoder::Encode(const RawFrame& raw_frame,
                                 function<int(const EncodedFrame&)> on_encoded_image) {

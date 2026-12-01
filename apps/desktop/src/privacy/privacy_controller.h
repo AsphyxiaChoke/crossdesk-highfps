@@ -39,6 +39,7 @@ class PrivacyController {
   // Includes automatic privacy suspended until the user desktop recovers.
   bool Requested() const;
   void CaptureChanged(bool running);
+  void IdleCaptureStopped();
   // A recoverable source change leaves the local privacy covers in place.
   void CaptureDisplayLost();
 

@@ -37,6 +37,19 @@ struct ConfigCenter::IniStorage : CSimpleIniA {
 
 namespace {
 
+std::optional<ConfigCenter::VIDEO_ENCODE_FORMAT> VideoFormatFromSetting(long value) {
+  using Format = ConfigCenter::VIDEO_ENCODE_FORMAT;
+  switch (value) {
+    case 0:  // Former H.264 setting and current automatic mode.
+    case 2:  // Former H.265 setting.
+      return Format::H264_H265;
+    case 1:
+      return Format::AV1;
+    default:
+      return std::nullopt;
+  }
+}
+
 bool IsValidTurnModeValue(long value) {
   return value >= static_cast<long>(ConfigCenter::TURN_MODE::DISABLED) &&
          value <= static_cast<long>(ConfigCenter::TURN_MODE::FORCE_TCP);
@@ -75,6 +88,18 @@ ConfigCenter::ConfigCenter(const std::string& config_path)
 
 ConfigCenter::~ConfigCenter() {}
 
+ConfigCenter::LANGUAGE ConfigCenter::LanguageFromSetting(long value) {
+  if (value == kSystemLanguageSetting) return LANGUAGE::SYSTEM;
+  if (value < 0 || value > static_cast<long>(LANGUAGE::SYSTEM)) return LANGUAGE::ENGLISH;
+  return static_cast<LANGUAGE>(value > kSystemLanguageSetting ? value - 1 : value);
+}
+
+int ConfigCenter::LanguageSettingValue(LANGUAGE language) {
+  if (language == LANGUAGE::SYSTEM) return kSystemLanguageSetting;
+  const int index = static_cast<int>(language);
+  return index >= kSystemLanguageSetting ? index + 1 : index;
+}
+
 int ConfigCenter::Load() {
   SI_Error rc = ini_->LoadFile(config_path_.c_str());
   if (rc < 0) {
@@ -109,14 +134,8 @@ int ConfigCenter::Load() {
   persist_config_migration |=
       ini_->Delete(section_, "sponsorship_prompt_dismissed");
 
-  const long language_value =
-      ini_->GetLongValue(section_, "language", static_cast<long>(language_));
-  if (language_value < static_cast<long>(LANGUAGE::CHINESE) ||
-      language_value > static_cast<long>(LANGUAGE::SYSTEM)) {
-    language_ = LANGUAGE::ENGLISH;
-  } else {
-    language_ = static_cast<LANGUAGE>(language_value);
-  }
+  language_ = LanguageFromSetting(
+      ini_->GetLongValue(section_, "language", LanguageSettingValue(language_)));
 
   enable_ip_direct_ = ini_->GetBoolValue(section_, "enable_ip_direct", true);
   connection_mode_ =
@@ -134,10 +153,8 @@ int ConfigCenter::Load() {
     ini_->SetBoolValue(section_, "desktop_realtime_rate_control", desktop_realtime_rate_control_.load());
     persist_config_migration = true;
   }
-  const long codec = ini_->GetLongValue(
-      section_, "video_encode_format", static_cast<long>(VIDEO_ENCODE_FORMAT::H265));
-  video_encode_format_ = codec >= 0 && codec <= static_cast<long>(VIDEO_ENCODE_FORMAT::H265)
-      ? static_cast<VIDEO_ENCODE_FORMAT>(codec) : VIDEO_ENCODE_FORMAT::H265;
+  const long codec = ini_->GetLongValue(section_, "video_encode_format", 0);
+  video_encode_format_ = VideoFormatFromSetting(codec).value_or(VIDEO_ENCODE_FORMAT::H264_H265);
 
   const char* turn_mode_value = ini_->GetValue(section_, "turn_mode", nullptr);
   if (turn_mode_value != nullptr && strlen(turn_mode_value) > 0) {
@@ -186,7 +203,7 @@ int ConfigCenter::Load() {
     persist_config_migration = true;
   }
   if (!ini_->GetBoolValue(section_, "h265_default_migrated_v1", false)) {
-    video_encode_format_ = VIDEO_ENCODE_FORMAT::H265;
+    video_encode_format_ = VIDEO_ENCODE_FORMAT::H264_H265;
     ini_->SetLongValue(section_, "video_encode_format",
                        static_cast<long>(video_encode_format_));
     if (direct_start_bitrate_bps_ == 2'500'000 ||
@@ -234,12 +251,15 @@ int ConfigCenter::Load() {
       ini_->GetBoolValue(section_, "enable_autostart", enable_autostart_);
   enable_daemon_ = ini_->GetBoolValue(section_, "enable_daemon", enable_daemon_);
   enable_privacy_screen_.store(
-      ini_->GetBoolValue(section_, "enable_privacy_screen", true));
+      ini_->GetBoolValue(section_, "enable_privacy_screen", false));
   privacy_local_unlock_allowed_.store(
       ini_->GetBoolValue(section_, "privacy_local_unlock_allowed", true));
+#ifdef __APPLE__
+  auto_virtual_display_.store(ini_->GetBoolValue(section_, "auto_virtual_display", true));
+#endif
   privacy_black_screen_.store(ini_->GetBoolValue(section_, "privacy_black_screen", false));
   lock_on_disconnect_.store(
-      ini_->GetBoolValue(section_, "lock_on_disconnect", true));
+      ini_->GetBoolValue(section_, "lock_on_disconnect", false));
   trusted_devices_only_.store(
       ini_->GetValue(section_, "trusted_devices_only", nullptr) != nullptr &&
       ini_->GetBoolValue(section_, "trusted_devices_only", true));
@@ -339,7 +359,7 @@ int ConfigCenter::StoreValues(
 }
 
 int ConfigCenter::Save() {
-  ini_->SetLongValue(section_, "language", static_cast<long>(language_));
+  ini_->SetLongValue(section_, "language", LanguageSettingValue(language_));
   ini_->SetValue(section_, "connection_mode",
                 connection_mode_ == CONNECTION_MODE::DIRECT_IP ? "ip" : "id");
   ini_->SetBoolValue(section_, "enable_ip_direct", enable_ip_direct_);
@@ -371,6 +391,9 @@ int ConfigCenter::Save() {
                     enable_privacy_screen_.load());
   ini_->SetBoolValue(section_, "privacy_local_unlock_allowed",
                     privacy_local_unlock_allowed_.load());
+#ifdef __APPLE__
+  ini_->SetBoolValue(section_, "auto_virtual_display", auto_virtual_display_.load());
+#endif
   ini_->SetBoolValue(section_, "privacy_black_screen", privacy_black_screen_.load());
   ini_->SetBoolValue(section_, "lock_on_disconnect", lock_on_disconnect_.load());
   ini_->SetBoolValue(section_, "trusted_devices_only", trusted_devices_only_.load());
@@ -422,7 +445,8 @@ std::string ConfigCenter::ExportSharedHostConfig() const {
   return contents;
 }
 
-int ConfigCenter::ApplySharedHostConfig(const std::string& contents) {
+int ConfigCenter::ApplySharedHostConfig(const std::string& contents, bool* save_failed) {
+  if (save_failed) *save_failed = false;
   CSimpleIniA host;
   host.SetUnicode(true);
   if (host.LoadData(contents.c_str(), contents.size()) < 0 ||
@@ -436,7 +460,8 @@ int ConfigCenter::ApplySharedHostConfig(const std::string& contents) {
   const long turn = host.GetLongValue(section_, "turn_mode", static_cast<long>(turn_mode_));
   const bool realtime_rc = host.GetBoolValue(section_, "desktop_realtime_rate_control",
       host.GetBoolValue(section_, "nvenc_single_pass", desktop_realtime_rate_control_.load()));
-  const long codec = host.GetLongValue(section_, "video_encode_format", static_cast<long>(video_encode_format_));
+  const auto format = VideoFormatFromSetting(host.GetLongValue(
+      section_, "video_encode_format", static_cast<long>(video_encode_format_)));
   const int direct_bps = ReadStartingBitrate(
       host, section_, "direct_start_bitrate_bps", kDefaultDirectStartBitrateBps);
   const int relay_bps = ReadStartingBitrate(
@@ -445,21 +470,24 @@ int ConfigCenter::ApplySharedHostConfig(const std::string& contents) {
       section_, "disable_receiver_padding_probing",
       kDefaultDisableReceiverPaddingProbing);
   const bool trusted = host.GetBoolValue(section_, "trusted_devices_only", false);
-  const bool lock = host.GetBoolValue(section_, "lock_on_disconnect", true);
+  const bool lock = host.GetBoolValue(section_, "lock_on_disconnect", lock_on_disconnect_.load());
   MiniRtcSignalServerAddress address{};
-  if (!IsValidTurnModeValue(turn) || codec < 0 || codec > static_cast<long>(VIDEO_ENCODE_FORMAT::H265) ||
+  if (!IsValidTurnModeValue(turn) || !format ||
       (self_hosted && (port < 1 || port > 65535 ||
        MiniRtcParseSignalServerAddress(server.data(), server.size(), &address) != 0))) return -1;
   if (StoreValues({{"enable_self_hosted", self_hosted ? "true" : "false"},
                    {"signal_server_host", server}, {"signal_server_port", std::to_string(port)},
-                   {"turn_mode", std::to_string(turn)}, {"video_encode_format", std::to_string(codec)},
+                   {"turn_mode", std::to_string(turn)}, {"video_encode_format", std::to_string(static_cast<int>(*format))},
                    {"desktop_realtime_rate_control", realtime_rc ? "true" : "false"},
                    {"direct_start_bitrate_bps", std::to_string(direct_bps)},
                    {"relay_start_bitrate_bps", std::to_string(relay_bps)},
                    {"disable_receiver_padding_probing",
                     disable_receiver_padding_probing ? "true" : "false"},
                    {"trusted_devices_only", trusted ? "true" : "false"},
-                   {"lock_on_disconnect", lock ? "true" : "false"}}) != 0) return -1;
+                   {"lock_on_disconnect", lock ? "true" : "false"}}) != 0) {
+    if (save_failed) *save_failed = true;
+    return -1;
+  }
   enable_self_hosted_ = self_hosted;
   signal_server_host_ = server;
   signal_server_port_ = static_cast<int>(port);
@@ -468,7 +496,7 @@ int ConfigCenter::ApplySharedHostConfig(const std::string& contents) {
   relay_start_bitrate_bps_ = relay_bps;
   disable_receiver_padding_probing_ = disable_receiver_padding_probing;
   desktop_realtime_rate_control_.store(realtime_rc);
-  video_encode_format_ = static_cast<VIDEO_ENCODE_FORMAT>(codec);
+  video_encode_format_ = *format;
   trusted_devices_only_.store(trusted);
   lock_on_disconnect_.store(lock);
   return 0;
@@ -478,7 +506,8 @@ int ConfigCenter::ApplySharedHostConfig(const std::string& contents) {
 
 int ConfigCenter::SetLanguage(LANGUAGE language) {
   const int value = static_cast<int>(language);
-  if (value < 0 || value > static_cast<int>(LANGUAGE::SYSTEM) || StoreValues({{"language", std::to_string(value)}}) != 0) return -1;
+  if (value < 0 || value > static_cast<int>(LANGUAGE::SYSTEM)) return -1;
+  if (StoreValues({{"language", std::to_string(LanguageSettingValue(language))}}) != 0) return -1;
   language_ = language;
   return 0;
 }
@@ -519,7 +548,7 @@ int ConfigCenter::SetDesktopRealtimeRateControl(bool enabled) {
 }
 
 int ConfigCenter::SetVideoEncodeFormat(VIDEO_ENCODE_FORMAT format) {
-  if (format > VIDEO_ENCODE_FORMAT::H265) return -1;
+  if (format != VIDEO_ENCODE_FORMAT::H264_H265 && format != VIDEO_ENCODE_FORMAT::AV1) return -1;
   if (StoreValues({{"video_encode_format", std::to_string(static_cast<int>(format))}}) != 0) return -1;
   video_encode_format_ = format;
   return 0;
@@ -707,6 +736,15 @@ bool ConfigCenter::IsPrivacyLocalUnlockAllowed() const {
   return privacy_local_unlock_allowed_.load();
 }
 
+#ifdef __APPLE__
+int ConfigCenter::SetAutoVirtualDisplay(bool enabled) {
+  if (auto_virtual_display_.load() == enabled) return 0;
+  if (StoreValues({{"auto_virtual_display", enabled ? "true" : "false"}}) != 0) return -1;
+  auto_virtual_display_.store(enabled);
+  return 0;
+}
+#endif
+
 int ConfigCenter::SetPrivacyBlackScreen(bool enabled) {
   if (privacy_black_screen_.load() == enabled) return 0;
   if (StoreValues({{"privacy_black_screen", enabled ? "true" : "false"}}) != 0) return -1;
@@ -837,6 +875,11 @@ bool ConfigCenter::IsIpDirectEnabled() const { return enable_ip_direct_; }
 
 ConfigCenter::VIDEO_ENCODE_FORMAT ConfigCenter::GetVideoEncodeFormat() const {
   return video_encode_format_;
+}
+
+MiniRtcVideoCodec ConfigCenter::GetPreferredVideoCodec() const {
+  return video_encode_format_ == VIDEO_ENCODE_FORMAT::AV1 ? MiniRtcVideoCodec::AV1
+                                                         : MiniRtcVideoCodec::H265;
 }
 
 ConfigCenter::TURN_MODE ConfigCenter::GetTurnMode() const {

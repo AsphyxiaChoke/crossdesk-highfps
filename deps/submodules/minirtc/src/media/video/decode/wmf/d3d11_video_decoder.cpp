@@ -8,10 +8,14 @@
 #include <wmcodecdsp.h>
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cstring>
 #include <limits>
 #include <map>
 
+#include "av1_temporal_unit.h"
+#include "dav1d/dav1d_av1_decoder.h"
 #include "native_nv12_frame.h"
 #include "openh264/openh264_decoder.h"
 #include "wmf/wmf_utils.h"
@@ -70,6 +74,112 @@ HRESULT CreateVideoDevice(const GUID& profile, ComPtr<ID3D11Device>& device,
   return MF_E_UNSUPPORTED_D3D_TYPE;
 }
 
+// Readback is shared by CPU output and snapshots of a retained native frame.
+HRESULT ReadNv12(ID3D11Texture2D* texture, UINT subresource, UINT x, UINT y,
+                 UINT width, UINT height, SdrColor color,
+                 ComPtr<ID3D11Texture2D>& staging, uint8_t* destination) {
+  ComPtr<ID3D11Device> device;
+  ComPtr<ID3D11DeviceContext> context;
+  texture->GetDevice(&device);
+  device->GetImmediateContext(&context);
+  D3D11_TEXTURE2D_DESC desc{}, staged{};
+  texture->GetDesc(&desc);
+  if (staging) staging->GetDesc(&staged);
+  if (!staging || staged.Width != desc.Width || staged.Height != desc.Height) {
+    staging.Reset();
+    staged = desc;
+    staged.MipLevels = staged.ArraySize = 1;
+    staged.Usage = D3D11_USAGE_STAGING;
+    staged.BindFlags = staged.MiscFlags = 0;
+    staged.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    HRESULT hr = device->CreateTexture2D(&staged, nullptr, &staging);
+    if (FAILED(hr)) return hr;
+  }
+  context->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, texture,
+                                 subresource, nullptr);
+  D3D11_MAPPED_SUBRESOURCE mapped{};
+  HRESULT hr = context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped);
+  if (FAILED(hr)) return hr;
+  const size_t pitch = mapped.RowPitch;
+  if (pitch < x + width) {
+    context->Unmap(staging.Get(), 0);
+    return MF_E_BUFFERTOOSMALL;
+  }
+  const auto* source = static_cast<const uint8_t*>(mapped.pData);
+  const auto* luma = source + y * pitch + x;
+  const auto* chroma = source + (desc.Height + y / 2) * pitch + x;
+  auto* uv = destination + size_t(width) * height;
+  for (UINT row = 0; row < height; ++row)
+    std::memcpy(destination + size_t(row) * width, luma + row * pitch, width);
+  for (UINT row = 0; row < height / 2; ++row)
+    std::memcpy(uv + size_t(row) * width, chroma + row * pitch, width);
+  context->Unmap(staging.Get(), 0);
+  color.Normalize(destination, width, height);
+  return S_OK;
+}
+
+// Copy out of the MFT pool so the decoder can recycle reference surfaces
+// while a window retains its last decoded frame for repainting.
+class DecodedTexture {
+ public:
+  ULONG AddRef() { return ++refs_; }
+  ULONG Release() {
+    const auto refs = --refs_;
+    if (!refs) delete this;
+    return refs;
+  }
+  bool Available() const { return refs_.load() == 1; }
+
+  NativeVideoFrameRef Store(ID3D11Device* device, ID3D11DeviceContext* context,
+                            ID3D11Texture2D* source, UINT subresource, UINT x,
+                            UINT y, UINT width, UINT height, SdrColor color) {
+    D3D11_TEXTURE2D_DESC desc{}, previous{};
+    source->GetDesc(&desc);
+    if (texture_) texture_->GetDesc(&previous);
+    if (!texture_ || previous.Width != desc.Width ||
+        previous.Height != desc.Height) {
+      texture_.Reset();
+      desc.MipLevels = desc.ArraySize = 1;
+      desc.Usage = D3D11_USAGE_DEFAULT;
+      desc.BindFlags = desc.CPUAccessFlags = desc.MiscFlags = 0;
+      if (FAILED(device->CreateTexture2D(&desc, nullptr, &texture_))) return {};
+    }
+    context->CopySubresourceRegion(texture_.Get(), 0, 0, 0, 0, source,
+                                   subresource, nullptr);
+    MiniRtcNativeVideoFrame frame{};
+    frame.struct_size = sizeof(frame);
+    frame.type = MiniRtcNativeVideoFrameD3D11DecodedNv12;
+    frame.width = width_ = width;
+    frame.height = height_ = height;
+    frame.payload.d3d11_decoded_nv12 = {texture_.Get(), x, y, color.full_range,
+                                        color.bt709};
+    x_ = x;
+    y_ = y;
+    color_ = color;
+    frame.owner = this;
+    frame.retain = [](void* p) { static_cast<DecodedTexture*>(p)->AddRef(); };
+    frame.release = [](void* p) { static_cast<DecodedTexture*>(p)->Release(); };
+    frame.copy_to_nv12 = [](void* p, uint8_t* dst, size_t size) {
+      auto& self = *static_cast<DecodedTexture*>(p);
+      if (!dst || size < size_t(self.width_) * self.height_ * 3 / 2) return -1;
+      std::lock_guard lock(self.readback_mutex_);
+      return SUCCEEDED(ReadNv12(self.texture_.Get(), 0, self.x_, self.y_,
+                                self.width_, self.height_, self.color_,
+                                self.staging_, dst))
+                 ? 0
+                 : -1;
+    };
+    return NativeVideoFrameRef(&frame);
+  }
+
+ private:
+  std::atomic<ULONG> refs_{1};
+  ComPtr<ID3D11Texture2D> texture_, staging_;
+  std::mutex readback_mutex_;
+  UINT x_ = 0, y_ = 0, width_ = 0, height_ = 0;
+  SdrColor color_;
+};
+
 struct FrameOutput {
   DecodedFrame frame;
   // Retains pooled pixels until the caller has finished its callback.
@@ -90,7 +200,7 @@ class D3D11VideoDecoder::Impl {
        VideoCodecType codec)
       : clock_(std::move(clock)),
         native_output_(native_output),
-        hevc_(codec == VideoCodecType::H265),
+        codec_(codec),
         pool_(NativeNv12FramePool::Create()) {}
   ~Impl() {
     worker_.Call([this] {
@@ -102,6 +212,8 @@ class D3D11VideoDecoder::Impl {
   void Reset() {
     wmf::ShutdownTransform(decoder_);
     staging_.Reset();
+    textures_ = {};
+    native_textures_supported_ = true;
     manager_.Reset();
     context_.Reset();
     device_.Reset();
@@ -154,7 +266,8 @@ class D3D11VideoDecoder::Impl {
   HRESULT Initialize() {
     Reset();
     if (FAILED(worker_.Status())) return worker_.Status();
-    const GUID& profile = hevc_ ? D3D11_DECODER_PROFILE_HEVC_VLD_MAIN
+    const GUID& profile = codec_ == VideoCodecType::AV1 ? D3D11_DECODER_PROFILE_AV1_VLD_PROFILE0
+                          : codec_ == VideoCodecType::H265 ? D3D11_DECODER_PROFILE_HEVC_VLD_MAIN
                                 : D3D11_DECODER_PROFILE_H264_VLD_NOFGT;
     HRESULT hr = CreateVideoDevice(profile, device_, context_);
     if (FAILED(hr)) return hr;
@@ -163,7 +276,7 @@ class D3D11VideoDecoder::Impl {
     if (FAILED(hr)) return hr;
     hr = manager_->ResetDevice(device_.Get(), token);
     if (FAILED(hr)) return hr;
-    if (!hevc_) {
+    if (codec_ == VideoCodecType::H264) {
       hr = CoCreateInstance(CLSID_CMSH264DecoderMFT, nullptr,
                             CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&decoder_));
       return FAILED(hr) ? hr : Configure();
@@ -171,7 +284,7 @@ class D3D11VideoDecoder::Impl {
 
     // The HEVC Video Extension registers a synchronous, DXVA-aware MFT.
     // Activate the registered decoder (including Store-packaged codecs).
-    MFT_REGISTER_TYPE_INFO input{MFMediaType_Video, MFVideoFormat_HEVC};
+    MFT_REGISTER_TYPE_INFO input{MFMediaType_Video, wmf::VideoSubtype(codec_)};
     MFT_REGISTER_TYPE_INFO output{MFMediaType_Video, MFVideoFormat_NV12};
     IMFActivate** activations = nullptr;
     UINT32 count = 0;
@@ -207,18 +320,29 @@ class D3D11VideoDecoder::Impl {
     hr = decoder_->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER,
                                   reinterpret_cast<ULONG_PTR>(manager_.Get()));
     if (FAILED(hr)) return hr;
+    // AV1 MFTs may require av1C and the actual stream dimensions up front.
+    // Capability probes can validate the adapter and D3D manager before the
+    // first sequence header arrives.
+    if (codec_ == VideoCodecType::AV1 && av1_sequence_.obu.empty()) return S_OK;
     ComPtr<IMFMediaType> input;
     hr = MFCreateMediaType(&input);
     if (FAILED(hr)) return hr;
     input->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
     input->SetGUID(MF_MT_SUBTYPE,
-                   hevc_ ? MFVideoFormat_HEVC : MFVideoFormat_H264);
-    if (hevc_) {
-      input->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH265VProfile_Main_420_8);
-      // The HEVC extension needs an initial frame size to accept the NV12
-      // output type. ProcessOutput signals a format change on the first SPS.
-      hr = MFSetAttributeSize(input.Get(), MF_MT_FRAME_SIZE, MINIRTC_INIT_WIDTH,
-                              MINIRTC_INIT_HEIGHT);
+                   wmf::VideoSubtype(codec_));
+    if (codec_ != VideoCodecType::H264) {
+      input->SetUINT32(MF_MT_MPEG2_PROFILE, codec_ == VideoCodecType::AV1
+          ? UINT32(eAVEncAV1VProfile_Main_420_8) : UINT32(eAVEncH265VProfile_Main_420_8));
+      const bool av1 = codec_ == VideoCodecType::AV1;
+      hr = MFSetAttributeSize(input.Get(), MF_MT_FRAME_SIZE,
+                              av1 ? av1_sequence_.width : MINIRTC_INIT_WIDTH,
+                              av1 ? av1_sequence_.height : MINIRTC_INIT_HEIGHT);
+      if (FAILED(hr)) return hr;
+      if (av1) {
+        const auto record = av1_sequence_.ConfigurationRecord();
+        hr = input->SetBlob(MF_MT_MPEG_SEQUENCE_HEADER, record.data(),
+                            static_cast<UINT32>(record.size()));
+      }
       if (FAILED(hr)) return hr;
     }
     hr = decoder_->SetInputType(0, input.Get(), 0);
@@ -250,57 +374,38 @@ class D3D11VideoDecoder::Impl {
         height_ > desc.Height || crop_x_ > desc.Width - width_ ||
         crop_y_ > desc.Height - height_)
       return MF_E_INVALIDMEDIATYPE;
-    D3D11_TEXTURE2D_DESC staged{};
-    if (staging_) staging_->GetDesc(&staged);
-    if (!staging_ || staged.Width != desc.Width ||
-        staged.Height != desc.Height) {
-      staging_.Reset();
-      staged = desc;
-      staged.MipLevels = staged.ArraySize = 1;
-      staged.Usage = D3D11_USAGE_STAGING;
-      staged.BindFlags = staged.MiscFlags = 0;
-      staged.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-      hr = device_->CreateTexture2D(&staged, nullptr, &staging_);
-      if (FAILED(hr)) return hr;
-    }
-    context_->CopySubresourceRegion(staging_.Get(), 0, 0, 0, 0, texture.Get(),
-                                    subresource, nullptr);
-    D3D11_MAPPED_SUBRESOURCE mapped{};
-    hr = context_->Map(staging_.Get(), 0, D3D11_MAP_READ, 0, &mapped);
-    if (FAILED(hr)) return hr;
-    if (mapped.RowPitch < crop_x_ + width_) {
-      context_->Unmap(staging_.Get(), 0);
-      return MF_E_BUFFERTOOSMALL;
-    }
     size_t size = 0;
     GetNv12FrameSize(width_, height_, &size);
-    uint8_t* destination = nullptr;
-    if (native_output_) {
-      auto* native = pool_->Acquire(width_, height_);
-      if (!native) {
-        context_->Unmap(staging_.Get(), 0);
-        return E_OUTOFMEMORY;
+    if (native_output_ && native_textures_supported_) {
+      for (auto& slot : textures_) {
+        if (!slot) slot.Attach(new DecodedTexture);
+        if (!slot->Available()) continue;
+        output.native =
+            slot->Store(device_.Get(), context_.Get(), texture.Get(),
+                        subresource, crop_x_, crop_y_, width_, height_, color_);
+        native_textures_supported_ = bool(output.native);
+        if (!native_textures_supported_)
+          LOG_WARN("D3D11 decoder texture allocation failed; using CPU frames");
+        break;
       }
-      output.native = NativeVideoFrameRef(native->Descriptor());
-      destination = native->YPlane();
-      native->Release();
-      output.frame.SetSize(size);
-    } else {
-      output.frame = DecodedFrame(size, width_, height_);
-      destination = output.frame.MutableBuffer();
     }
-    const auto* source = static_cast<const uint8_t*>(mapped.pData);
-    const size_t pitch = mapped.RowPitch;
-    for (UINT y = 0; y < height_; ++y)
-      std::memcpy(destination + static_cast<size_t>(y) * width_,
-                  source + (crop_y_ + y) * pitch + crop_x_, width_);
-    const size_t pixels = static_cast<size_t>(width_) * height_;
-    for (UINT y = 0; y < height_ / 2; ++y)
-      std::memcpy(destination + pixels + static_cast<size_t>(y) * width_,
-                  source + (desc.Height + crop_y_ / 2 + y) * pitch + crop_x_,
-                  width_);
-    context_->Unmap(staging_.Get(), 0);
-    color_.Normalize(destination, width_, height_);
+    output.frame.SetSize(size);
+    if (!output.native) {
+      uint8_t* destination;
+      if (native_output_) {
+        auto* cpu = pool_->Acquire(width_, height_);
+        if (!cpu) return E_OUTOFMEMORY;
+        output.native = NativeVideoFrameRef(cpu->Descriptor());
+        destination = cpu->YPlane();
+        cpu->Release();
+      } else {
+        output.frame = DecodedFrame(size, width_, height_);
+        destination = output.frame.MutableBuffer();
+      }
+      hr = ReadNv12(texture.Get(), subresource, crop_x_, crop_y_, width_,
+                    height_, color_, staging_, destination);
+      if (FAILED(hr)) return hr;
+    }
     LONGLONG time = 0;
     hr = sample->GetSampleTime(&time);
     if (FAILED(hr)) return hr;
@@ -339,7 +444,7 @@ class D3D11VideoDecoder::Impl {
   }
 
   HRESULT DecodeHardware(const ReceivedFrame& frame,
-                         std::vector<FrameOutput>& output) {
+                         std::vector<FrameOutput>& output, bool clean_point) {
     if (!decoder_) return MF_E_NOT_INITIALIZED;
     ComPtr<IMFSample> sample;
     const LONGLONG time = next_time_;
@@ -347,6 +452,7 @@ class D3D11VideoDecoder::Impl {
     HRESULT hr =
         wmf::CreateSample(frame.Buffer(), frame.Size(), time, 166667, sample);
     if (FAILED(hr)) return hr;
+    if (clean_point) sample->SetUINT32(MFSampleExtension_CleanPoint, TRUE);
     hr = decoder_->ProcessInput(0, sample.Get(), 0);
     if (hr == MF_E_NOTACCEPTING) {
       hr = ReadFrames(output);
@@ -362,7 +468,10 @@ class D3D11VideoDecoder::Impl {
 
   int StartFallback() {
     Reset();
-    fallback_ = std::make_unique<OpenH264Decoder>(clock_, native_output_);
+    if (codec_ == VideoCodecType::AV1)
+      fallback_ = std::make_unique<Dav1dAv1Decoder>(clock_, native_output_);
+    else
+      fallback_ = std::make_unique<OpenH264Decoder>(clock_, native_output_);
     if (fallback_->Init() == 0) return 0;
     fallback_.reset();
     return -1;
@@ -371,7 +480,9 @@ class D3D11VideoDecoder::Impl {
   wmf::CodecThread worker_;
   std::shared_ptr<SystemClock> clock_;
   bool native_output_;
-  const bool hevc_;
+  const VideoCodecType codec_;
+  Av1Sequence av1_sequence_;
+  bool av1_needs_config_ = true;
   bool initialized_ = false;
   std::shared_ptr<NativeNv12FramePool> pool_;
   ComPtr<ID3D11Device> device_;
@@ -379,11 +490,13 @@ class D3D11VideoDecoder::Impl {
   ComPtr<IMFDXGIDeviceManager> manager_;
   ComPtr<IMFTransform> decoder_;
   ComPtr<ID3D11Texture2D> staging_;
+  std::array<ComPtr<DecodedTexture>, 4> textures_;
+  bool native_textures_supported_ = true;
   SdrColor color_;
   UINT width_ = 0, height_ = 0, crop_x_ = 0, crop_y_ = 0;
   LONGLONG next_time_ = 0;
   std::map<LONGLONG, std::pair<int64_t, int64_t>> timestamps_;
-  std::unique_ptr<OpenH264Decoder> fallback_;
+  std::unique_ptr<MediaCodec> fallback_;
 };
 
 D3D11VideoDecoder::D3D11VideoDecoder(std::shared_ptr<SystemClock> clock,
@@ -394,8 +507,8 @@ D3D11VideoDecoder::D3D11VideoDecoder(std::shared_ptr<SystemClock> clock,
 D3D11VideoDecoder::~D3D11VideoDecoder() = default;
 
 bool D3D11VideoDecoder::IsSupported(VideoCodecType codec) {
-  if (codec != VideoCodecType::H264 && codec != VideoCodecType::H265)
-    return false;
+  if (codec != VideoCodecType::H264 && codec != VideoCodecType::H265 &&
+      codec != VideoCodecType::AV1) return false;
   Impl probe(std::make_shared<SystemClock>(), false, codec);
   return probe.worker_.Call([&] { return SUCCEEDED(probe.Initialize()); });
 }
@@ -403,18 +516,20 @@ bool D3D11VideoDecoder::IsSupported(VideoCodecType codec) {
 int D3D11VideoDecoder::Init() {
   return impl_->worker_.Call([&] {
     impl_->fallback_.reset();
+    impl_->av1_sequence_ = {};
+    impl_->av1_needs_config_ = true;
     const HRESULT hr = impl_->Initialize();
     if (SUCCEEDED(hr)) {
       impl_->initialized_ = true;
       return 0;
     }
-    if (impl_->hevc_) {
+    if (impl_->codec_ == VideoCodecType::H265) {
       LOG_WARN("D3D11VA HEVC initialization failed (0x{:08x})",
                static_cast<uint32_t>(hr));
       impl_->initialized_ = false;
       return -1;
     }
-    LOG_WARN("D3D11VA initialization failed (0x{:08x}); using OpenH264",
+    LOG_WARN("D3D11VA initialization failed (0x{:08x}); using software decoding",
              static_cast<uint32_t>(hr));
     impl_->initialized_ = impl_->StartFallback() == 0;
     return impl_->initialized_ ? 0 : -1;
@@ -431,24 +546,39 @@ int D3D11VideoDecoder::Decode(
   const int result = impl_->worker_.Call([&] {
     if (!impl_->initialized_) return -1;
     if (!impl_->fallback_) {
-      if (impl_->hevc_ && !impl_->decoder_ &&
+      if (impl_->codec_ == VideoCodecType::H265 && !impl_->decoder_ &&
           (!HasKeySlice(*frame, true) || FAILED(impl_->Initialize())))
         return -1;
-      const HRESULT hr = impl_->DecodeHardware(*frame, output);
+      Av1TemporalUnit av1;
+      HRESULT hr = S_OK;
+      if (impl_->codec_ == VideoCodecType::AV1) {
+        if (!ReadAv1TemporalUnit(frame->Buffer(), frame->Size(), impl_->av1_sequence_, av1))
+          return -1;
+        if (av1.sequence_changed) impl_->av1_needs_config_ = true;
+        if (!av1.has_picture) return 0;
+        if (impl_->av1_needs_config_) {
+          if (!av1.key_frame || impl_->av1_sequence_.obu.empty()) return -1;
+          hr = impl_->Initialize();
+          impl_->av1_needs_config_ = FAILED(hr);
+        }
+      }
+      if (SUCCEEDED(hr)) hr = impl_->DecodeHardware(*frame, output, av1.key_frame);
       if (SUCCEEDED(hr)) return 0;
-      if (impl_->hevc_) {
+      if (impl_->codec_ == VideoCodecType::H265) {
         LOG_WARN("D3D11VA HEVC decoding failed (0x{:08x})",
                  static_cast<uint32_t>(hr));
         impl_->Reset();
         return -1;
       }
-      LOG_WARN("D3D11VA decoding failed (0x{:08x}); using OpenH264",
+      LOG_WARN("D3D11VA decoding failed (0x{:08x}); using software decoding",
                static_cast<uint32_t>(hr));
       if (impl_->StartFallback() != 0) return -1;
       // A fresh decoder cannot recover reference frames. Request a key frame
       // through the existing negative Decode() result when switching on a P
       // frame.
-      if (!HasKeySlice(*frame, false)) return -1;
+      if (impl_->codec_ == VideoCodecType::AV1) {
+        if (!av1.has_sequence || !av1.key_frame) return -1;
+      } else if (!HasKeySlice(*frame, false)) return -1;
     }
     return impl_->fallback_->Decode(
         std::move(frame), [&](const DecodedFrame* decoded) {
@@ -468,7 +598,8 @@ int D3D11VideoDecoder::Decode(
 std::string D3D11VideoDecoder::GetDecoderName() const {
   return impl_->worker_.Call([&]() -> std::string {
     if (impl_->fallback_) return impl_->fallback_->GetDecoderName();
-    return impl_->hevc_ ? "D3D11VA (H.265)" : "D3D11VA (H.264)";
+    if (impl_->codec_ == VideoCodecType::AV1) return "D3D11VA (AV1)";
+    return impl_->codec_ == VideoCodecType::H265 ? "D3D11VA (H.265)" : "D3D11VA (H.264)";
   });
 }
 }  // namespace minirtc

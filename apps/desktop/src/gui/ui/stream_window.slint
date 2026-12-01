@@ -74,6 +74,9 @@ export global StreamStrings {
     in-out property <string> stats-in: "In";
     in-out property <string> stats-out: "Out";
     in-out property <string> stats-loss-rate: "Loss Rate";
+    in-out property <string> display-fps-label: "Display FPS";
+    in-out property <string> decode-fps-label: "Decode FPS";
+    in-out property <string> target-fps-label: "Target FPS";
     in-out property <string> stats-resolution: "Res";
     in-out property <string> stats-video-latency: "Video latency";
     in-out property <string> stats-connection-latency: "Connection RTT";
@@ -500,6 +503,9 @@ export component StreamWindow inherits Window {
     in property <bool> video-settings-enabled: false;
     in property <string> video-settings-feedback: "";
     in-out property <int> video-quality-index: 2;
+    in property <bool> high-frame-rate-supported;
+    private property <[string]> standard-frame-rates: ["30 fps", "60 fps"];
+    private property <[string]> all-frame-rates: ["30 fps", "60 fps", "90 fps", "120 fps", "144 fps"];
     in-out property <int> frame-rate-index: 1;
     in-out property <int> adaptation-policy-index: 1;
     in property <bool> yuv444-supported: false;
@@ -545,6 +551,8 @@ export component StreamWindow inherits Window {
     in property <bool> stats-visible: false;
     in property <[NetworkStatsRow]> stats-rows;
     in property <string> stats-fps: "0";
+    in property <string> stats-decode-fps: "—";
+    in property <string> stats-target-fps: "—";
     in property <string> stats-resolution: "";
     in property <string> stats-video-latency: "—";
     in property <string> stats-connection-latency: "—";
@@ -577,6 +585,7 @@ export component StreamWindow inherits Window {
     callback toggle-maximize-stream-window;
     callback close-stream-window;
     callback pointer-input(PointerEventButton, PointerEventKind, length, length);
+    out property <bool> pointer-shift;
     callback scroll-input(length, length, length, length);
     callback key-input(string, bool, bool, bool, bool, bool);
     callback keyboard-focus-changed(bool);
@@ -665,7 +674,7 @@ export component StreamWindow inherits Window {
     private property <length> stats-header-height: 20px;
     private property <length> stats-content-height:
         root.stats-header-bar-height + 8px + root.stats-header-height
-        + root.stats-rows.length * root.stats-row-height + 124px;
+        + root.stats-rows.length * root.stats-row-height + 144px;
     private property <length> stats-panel-width:
         min(320px, max(220px, video.width - 16px));
     private property <length> stats-panel-height:
@@ -881,7 +890,9 @@ export component StreamWindow inherits Window {
     }
 
     function route-remote-pointer(button: PointerEventButton, kind: PointerEventKind,
-        x: length, y: length) {
+        x: length, y: length, shift: bool) {
+        // Releases and cancellation must not be gated on hit testing. A local
+        // popup removing itself on click cannot manufacture a remote release.
         if kind == PointerEventKind.cancel {
             root.cancel-remote-pointer();
         } else if kind == PointerEventKind.up {
@@ -900,6 +911,7 @@ export component StreamWindow inherits Window {
                 root.native-approach-distance = -1px;
                 let already-grabbed = root.remote-pointer-active;
                 input-focus.focus();
+                root.pointer-shift = shift;
                 root.set-remote-button(button, true);
                 root.pointer-input(button, kind, x, y);
                 if !root.game-mouse-locked && !already-grabbed && root.hand-off-control-pointer(x, y, false) {
@@ -914,10 +926,11 @@ export component StreamWindow inherits Window {
         }
     }
 
-    function route-remote-scroll(dx: length, dy: length, x: length, y: length) {
+    function route-remote-scroll(dx: length, dy: length, x: length, y: length, shift: bool) {
         if root.window-active && root.mouse-control-enabled && !root.control-menu-open && !root.awaiting-control-hover
             && (root.game-mouse-locked || !root.is-local-control-area(x, y)) {
             root.native-approach-distance = -1px;
+            root.pointer-shift = shift;
             root.scroll-input(dx, dy, x, y);
             if !root.game-mouse-locked && !root.remote-pointer-active {
                 root.hand-off-control-pointer(x, y, false);
@@ -1242,10 +1255,10 @@ export component StreamWindow inherits Window {
                         }
                     }
                     pointer-event(event) => {
-                        root.route-remote-pointer(event.button, event.kind, self.mouse-x, self.mouse-y);
+                        root.route-remote-pointer(event.button, event.kind, self.mouse-x, self.mouse-y, event.modifiers.shift);
                     }
                     scroll-event(event) => {
-                        root.route-remote-scroll(event.delta-x, event.delta-y, self.mouse-x, self.mouse-y);
+                        root.route-remote-scroll(event.delta-x, event.delta-y, self.mouse-x, self.mouse-y, event.modifiers.shift);
                         accept
                     }
                 }
@@ -1263,12 +1276,12 @@ export component StreamWindow inherits Window {
                     if root.control-drag-pending {
                         root.update-control-drag(event.button, event.kind, self.mouse-x, self.mouse-y);
                     } else {
-                        root.route-remote-pointer(event.button, event.kind, self.mouse-x, self.mouse-y);
+                        root.route-remote-pointer(event.button, event.kind, self.mouse-x, self.mouse-y, event.modifiers.shift);
                     }
                 }
                 scroll-event(event) => {
                     if !root.control-drag-pending {
-                        root.route-remote-scroll(event.delta-x, event.delta-y, self.mouse-x, self.mouse-y);
+                        root.route-remote-scroll(event.delta-x, event.delta-y, self.mouse-x, self.mouse-y, event.modifiers.shift);
                     }
                     accept
                 }
@@ -1685,7 +1698,7 @@ export component StreamWindow inherits Window {
                                 UuSegmentRow {
                                     label: StreamStrings.frame-rate;
                                     value-text: root.fps-labels[clamp(root.frame-rate-index, 0, 4)];
-                                    options: ["30", "60", "90", "120", "144"];
+                                    options: root.high-frame-rate-supported ? ["30", "60", "90", "120", "144"] : ["30", "60"];
                                     selected: root.frame-rate-index;
                                     enabled: root.video-settings-enabled;
                                     choose(index) => { root.change-video-settings(root.video-quality-index, index, root.adaptation-policy-index); }
@@ -2031,13 +2044,13 @@ export component StreamWindow inherits Window {
 
                     left-label-width-probe := Text {
                         visible: false;
-                        text: "FPS\n" + StreamStrings.stats-video-latency
+                        text: StreamStrings.display-fps-label + "\n" + StreamStrings.target-fps-label + "\n" + StreamStrings.stats-video-latency
                             + "\n" + StreamStrings.stats-connection-mode;
                         font-size: ImGuiFontStyle.small;
                     }
                     right-label-width-probe := Text {
                         visible: false;
-                        text: StreamStrings.stats-resolution + "\n" + StreamStrings.stats-connection-latency
+                        text: StreamStrings.decode-fps-label + "\n" + StreamStrings.stats-resolution + "\n" + StreamStrings.stats-connection-latency
                             + "\n" + StreamStrings.stats-encryption;
                         font-size: ImGuiFontStyle.small;
                     }
@@ -2195,7 +2208,7 @@ export component StreamWindow inherits Window {
                     }
                     FlatSurface {
                         x: 0px;
-                        y: stats-table.body-y + root.stats-header-height + root.stats-rows.length * stats-table.row-height + 72px;
+                        y: stats-table.body-y + root.stats-header-height + root.stats-rows.length * stats-table.row-height + 92px;
                         width: parent.width;
                         height: 44px;
                         background: UuStyle.card-bg;
@@ -2246,11 +2259,12 @@ export component StreamWindow inherits Window {
                         root.stats-connection-latency, root.stats-connection-mode,
                         root.stats-encryption-enabled ? StreamStrings.stats-encryption-enabled
                             : StreamStrings.stats-encryption-disabled,
+                        root.stats-target-fps, root.stats-decode-fps,
                     ];
                     for label[index] in [
-                        "FPS", StreamStrings.stats-resolution, StreamStrings.stats-video-latency,
+                        StreamStrings.display-fps-label, StreamStrings.stats-resolution, StreamStrings.stats-video-latency,
                         StreamStrings.stats-connection-latency, StreamStrings.stats-connection-mode,
-                        StreamStrings.stats-encryption,
+                        StreamStrings.stats-encryption, StreamStrings.target-fps-label, StreamStrings.decode-fps-label,
                     ]: Rectangle {
                         private property <string> reading: stats-table.metric-values[index];
                         private property <length> encryption-icon-width:
@@ -2275,13 +2289,13 @@ export component StreamWindow inherits Window {
                         value-width-probe := Text {
                             visible: false;
                             text: reading;
-                            font-size: index >= 4 ? ImGuiFontStyle.small : ImGuiFontStyle.body;
+                            font-size: (index == 4 || index == 5) ? ImGuiFontStyle.small : ImGuiFontStyle.body;
                             font-weight: 600;
                         }
                         metric-value := Rectangle {
-                            private property <length> badge-padding: index >= 4 ? 6px : 0px;
+                            private property <length> badge-padding: (index == 4 || index == 5) ? 6px : 0px;
                             private property <length> icon-width: parent.encryption-icon-width;
-                            width: index >= 4
+                            width: (index == 4 || index == 5)
                                 ? min(max(0px, parent.width - metric-label.width - 6px),
                                     value-width-probe.preferred-width + self.badge-padding * 2 + self.icon-width)
                                 : max(0px, parent.width - metric-label.width - 6px);
@@ -2299,7 +2313,7 @@ export component StreamWindow inherits Window {
                                 text: reading;
                                 color: index == 4 ? UuStyle.accent-border : index == 5
                                     ? (root.stats-encryption-enabled ? #4ade80 : #fbbf24) : UuStyle.text-primary;
-                                font-size: index >= 4 ? ImGuiFontStyle.small : ImGuiFontStyle.body;
+                                font-size: (index == 4 || index == 5) ? ImGuiFontStyle.small : ImGuiFontStyle.body;
                                 font-weight: 600;
                                 horizontal-alignment: right;
                                 vertical-alignment: center;

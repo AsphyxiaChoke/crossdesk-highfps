@@ -13,6 +13,7 @@
 #include <vector>
 
 #include <remote_cursor_shape.h>
+#include <video_frame_rates.h>
 #include <display_resolution.h>
 
 namespace crossdesk {
@@ -36,7 +37,8 @@ enum ControlType {
   video_codec_status = 14,
   display_resolution = 15,
   display_resolution_status = 16,
-  gamepad_state = 17,
+  touch_frame = 17,
+  gamepad_state = 18,
 };
 
 enum MouseFlag {
@@ -59,14 +61,28 @@ enum ServiceCommandFlag {
   shutdown_host = 3,
 };
 
-inline constexpr float kMaxRelativeMouseDelta = 16384.0f;
+// Largest relative displacement accepted from one packet, in host pixels.
+inline constexpr float kMaxRelativeMouseDelta = 10000.0f;
+
+// stationary is used only in reconstructed host frames.
+enum class TouchPhase { down, move, up, cancel, stationary };
+inline constexpr int kMaxTouchContacts = 10;
+struct TouchContact {
+  int id;
+  TouchPhase phase;
+  float x, y;  // Normalized within the selected display.
+};
 
 struct Mouse {
   float x;
   float y;
   int s;
   MouseFlag flag;
+  // Position-free packet: the host must not warp the pointer to (x, y).
   bool relative = false;
+  // Displacement in host display pixels, read when relative && flag == move.
+  float dx = 0.0f;
+  float dy = 0.0f;
 };
 
 struct Key {
@@ -151,8 +167,11 @@ struct HostInfo {
   // Optional capability; absent in legacy desktop and web host information.
   bool supports_privacy_screen;
   bool supports_video_settings;
+  bool supports_high_frame_rate;
   bool supports_video_codec_status;
   bool supports_text_input;
+  bool supports_relative_mouse;
+  bool supports_native_touch;
   bool supports_deskhub_preview;
   bool supports_deskhub_resolution;
   bool supports_deskhub_fps15;
@@ -199,7 +218,7 @@ struct PrivacyStatus {
 
 struct VideoSettings {
   int quality;     // 0: low, 1: medium, 2: high
-  int frame_rate;  // 30, 60, 90, 120, or 144
+  int frame_rate;  // One of kVideoFrameRates (30, 60, 90, 120, or 144).
   int preference;  // 0: frame rate, 1: quality, 2: balanced
   uint32_t request_id;
   bool accepted;  // Only meaningful in video_settings_status.
@@ -254,7 +273,7 @@ inline constexpr int VideoFrameRateToIndex(int frame_rate) {
 
 inline bool ValidVideoSettings(const VideoSettings& settings) {
   return settings.quality >= 0 && settings.quality <= 2 &&
-         ValidInteractiveFrameRate(settings.frame_rate) &&
+         IsVideoFrameRate(settings.frame_rate) &&
          settings.preference >= 0 && settings.preference <= 2;
 }
 
@@ -279,8 +298,14 @@ struct RemoteAction {
     GamepadState gp;
   };
 
+  // Optional order of pointer events across the motion and reliable streams.
+  uint64_t pointer_sequence = 0;
+
   // Committed UTF-8 text. Kept outside the POD union for automatic ownership.
   std::string text;
+  // Changed contacts in one sampling frame. An empty frame cancels the gesture.
+  std::vector<TouchContact> contacts;
+  int touch_display = 0;
   // Optional host information extension, also returned with resolution status.
   std::vector<DisplayResolutionInfo> display_resolutions;
   DisplayResolutionChange resolution_change;
@@ -319,6 +344,9 @@ RemoteAction MakeHostInformation(const std::string& host_name,
                                  bool supports_privacy_screen,
                                  const std::string& app_version = {},
                                  HostPlatform platform = HostPlatform::Unknown);
+
+// True only on hosts whose mouse controller injects position-free packets.
+bool HostSupportsRelativeMouse();
 
 }  // namespace crossdesk
 

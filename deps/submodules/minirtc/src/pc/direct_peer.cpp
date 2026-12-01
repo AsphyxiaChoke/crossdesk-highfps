@@ -1,4 +1,5 @@
 #include <cstring>
+#include "video_frame_rate.h"
 #include <utility>
 
 #include "peer_connection.h"
@@ -71,10 +72,7 @@ int PeerConnection::InitDirect(PeerConnectionParams params,
       params.desktop_encoding_mode == MiniRtcDesktopEncodingMode::LowLoad;
   connection_info_.video_codec = params.video_codec;
   connection_info_.video_quality = params.video_quality;
-  connection_info_.video_frame_rate =
-      (params.video_frame_rate >= 15 && params.video_frame_rate <= 240)
-          ? static_cast<int>(params.video_frame_rate)
-          : 60;
+  connection_info_.video_frame_rate = NormalizeVideoFrameRate(params.video_frame_rate);
   connection_info_.video_degradation_preference =
       params.video_degradation_preference;
   clock_ = std::make_shared<SystemClock>();
@@ -101,7 +99,7 @@ int PeerConnection::StartDirect(bool offerer) {
     std::lock_guard info_lock(connection_info_mutex_);
     info = connection_info_;
   }
-  if (!ReplaceOrCreatePeerConnection(remote_user_id_, "direct", info))
+  if (!ReplaceOrCreatePeerConnection(remote_user_id_, ConnectionOrigin::Direct, info))
     return -1;
   direct_started_ = true;
   if (offerer) {
@@ -150,9 +148,10 @@ int PeerConnection::ReceiveDirect(const char* message, size_t size) {
       return fail();
     msg.remote_sdp = j["sdp"].get<std::string>();
     std::string remote_ufrag;
-    if (!ValidateDirectSdp(msg.remote_sdp,
-                           connection_info_.direct_policy.remote_address,
-                           &remote_ufrag, &direct_candidates_) ||
+    if (!PrepareDirectSdp(msg.remote_sdp,
+                          connection_info_.direct_policy.remote_address,
+                          DirectCandidateOrigin::Remote, &remote_ufrag,
+                          &direct_candidates_) ||
         (!direct_remote_ufrag_.empty() && remote_ufrag != direct_remote_ufrag_))
       return fail();
     direct_remote_ufrag_ = std::move(remote_ufrag);
@@ -179,12 +178,14 @@ int PeerConnection::ReceiveDirect(const char* message, size_t size) {
     } else {
       if (!j.contains("candidate") || !j["candidate"].is_string())
         return fail();
-      msg.new_candidate = j["candidate"].get<std::string>();
-      const auto normalized = NormalizeDirectCandidate(
-          msg.new_candidate, connection_info_.direct_policy.remote_address);
+      auto normalized = NormalizeDirectCandidate(
+          j["candidate"].get<std::string>(),
+          connection_info_.direct_policy.remote_address,
+          DirectCandidateOrigin::Remote);
       if (!normalized) return fail();
       if (!direct_candidates_.insert(*normalized).second) return 0;
       if (direct_candidates_.size() > 128) return fail();
+      msg.new_candidate = std::move(*normalized);
     }
     msg.type = IceWorkMsg::NewCandidate;
   } else

@@ -339,7 +339,6 @@ void ClipboardController::ApplyPendingFiles() {
   }
   ++clipboard_revision_;
   last_files_.clear();
-  last_files_change_ = Clipboard::ChangeCount();
   last_text_.clear(); local_files_ = false;
   ResetLocalImage();
   deferred_file_session_.reset(); deferred_local_session_.reset();

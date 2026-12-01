@@ -25,7 +25,7 @@ struct StreamSettings {
   static constexpr std::array<int, 7> kFrameRates{0, 15, 30, 60, 90, 120, 144};
   static constexpr std::array<int, 6> kBandwidthMbps{2, 5, 10, 20, 50, 100};
   int resolution = 0;
-  int frame_rate = 0;  // 0 follows the session's existing FPS preference.
+  int frame_rate = 0;  // 0 follows the session's interactive frame rate.
   int bandwidth_mbps = 20;
 
   static std::optional<StreamSettings> FromIndices(int resolution, int fps,
@@ -56,7 +56,7 @@ struct StreamSettings {
       const auto resolution = json.at("resolution").get<int64_t>();
       const auto fps = json.at("frame_rate").get<int64_t>();
       if (resolution < 0 || resolution >= int(kResolutions.size()) ||
-          fps < 0 || fps > 144) return {};
+          fps < 0 || fps > kFrameRates.back()) return {};
       // Retired sparse presets migrate to the lowest current setting.
       StreamSettings result{int(resolution), fps == 1 || fps == 8 ? 15 : int(fps)};
       if (json.contains("bandwidth_mbps") && json.at("bandwidth_mbps").is_number_integer()) {
@@ -86,7 +86,7 @@ struct StreamSettings {
     if (!Valid() || !frame_rate) return;
     // Older peers reject fps=15. Keep their existing interactive wire format.
     demand.fps = frame_rate == 15 && supports_fps15 ? 15 : 60;
-    demand.frame_rate = frame_rate <= 30 ? 30 : frame_rate;
+    demand.frame_rate = std::max(30, frame_rate);
   }
 };
 }  // namespace crossdesk::gallery

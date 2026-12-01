@@ -24,6 +24,7 @@
 #include "rd_log.h"
 #include "rendering/video_frame_diagnostics.h"
 #include "runtime/gui_runtime.h"
+#include "screen_capturer.h"
 #include "tools/host_capabilities.h"
 #if defined(__linux__) && !defined(__OHOS__)
 #include "platform/linux/headless/headless_console.h"
@@ -126,6 +127,11 @@ void PeerEventHandler::OnSignalMessage(const char* message, size_t size,
        type == "announcements" || type == "announcements_changed"))
     runtime->local_host_->Send({{"op", "signal"}, {"message", s}});
 #endif
+  if (type == "join_delivery") {
+    const auto props = runtime->FindRemoteSession(j.value("transmission_id", ""));
+    if (props && !props->closing_) props->connection_auth_.Delivery(j.value("status", "") == "received");
+    return;
+  }
   if (type == "user_join_transmission" && j.contains("status") &&
       j["status"] == "failed" && j.contains("transmission_id") &&
       j["transmission_id"].is_string()) {
@@ -434,15 +440,16 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
         props->preview_subscription_supported_ = false;
         props->preview_resolution_supported_ = false;
         props->preview_fps15_supported_ = false;
+        props->high_frame_rate_supported_ = false;
         props->preview_bandwidth_supported_ = false;
         props->preview_needs_sync_ = true;
-        props->preview_ack_ = 0;
-        props->preview_accepted_ = false;
         props->audio_allowed_ = false;
         props->clipboard_allowed_ = false;
         runtime->ResetRemoteServiceStatus(*props);
         {
           std::lock_guard lock(props->video_settings_mutex_);
+          props->confirmed_frame_rate_ = {};
+          props->applied_video_settings_.accepted = false;
           props->video_settings_supported_ = false;
           props->video_settings_pending_ = false;
           props->video_settings_failed_ = false;
@@ -524,7 +531,9 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
     {
       std::unique_lock lock(runtime->connection_status_mutex_);
       if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
-        runtime->preview_subscriptions_.Remove(remote_id);
+        const auto previous = runtime->connection_status_.find(remote_id);
+        if (previous == runtime->connection_status_.end() || previous->second != status)
+          runtime->preview_subscriptions_.Remove(remote_id);
         runtime->disconnect_lock_.Connected(remote_id);
         // Local privacy requires explicit desktop capability. Host info may
         // arrive before Connected; consume that saved capability here.
@@ -668,6 +677,7 @@ std::string GuiRuntime::BuildHostInformation(bool advertise_trust,
   action.display_resolutions = QueryHostDisplayResolutions();
   action.preferred_display_resolutions = preferences;
   action.i.supports_video_settings = true;
+  action.i.supports_high_frame_rate = ScreenCapturer::kSupportsHighFrameRate;
   action.i.supports_video_codec_status = true;
   action.i.supports_text_input = devices_.SupportsTextInput();
   action.i.supports_power_actions = SupportsPowerActions();
@@ -677,9 +687,8 @@ std::string GuiRuntime::BuildHostInformation(bool advertise_trust,
   }
   action.i.supports_gamepad = gamepad_injector_.IsDriverAvailable();
   action.i.supports_yuv444 = MiniRtcSupportsYuv444Encode();
-#ifdef _WIN32
-  action.i.supports_relative_mouse = true;
-#endif
+  action.i.supports_native_touch = devices_.SupportsNativeTouch();
+  action.i.supports_relative_mouse = HostSupportsRelativeMouse();
   action.i.supports_deskhub_preview = true;
   action.i.supports_deskhub_resolution = true;
   action.i.supports_deskhub_fps15 = true;

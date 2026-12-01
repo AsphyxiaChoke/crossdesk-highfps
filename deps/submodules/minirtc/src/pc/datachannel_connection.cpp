@@ -28,8 +28,6 @@ DataChannelConnection::DataChannelConnection(
       info_(info),
       media_stream_ids_(media_stream_ids),
       callbacks_(callbacks) {
-  // disable av1 encoding
-  info_.video_codec = MiniRtcVideoCodec::H264;
   InitLogger(SPDLOG_ACTIVE_LEVEL <= SPDLOG_LEVEL_DEBUG ? ::rtc::LogLevel::Debug
                                                     : ::rtc::LogLevel::Info,
              [](::rtc::LogLevel level, std::string message) {
@@ -274,7 +272,10 @@ void DataChannelConnection::ProcessIceWorkMsg(const IceWorkMsg& msg) {
 
       auto& pc = dc_transport_->GetPeerConnection();
       if (pc) {
-        // LOG_INFO("Set remote description: {}", msg.remote_sdp.c_str());
+        if (pc->signalingState() !=
+            ::rtc::PeerConnection::SignalingState::HaveLocalOffer) break;
+        dc_transport_->ConfigureVideoFromAnswer(remote_sdp,
+                                                info_.hardware_acceleration);
         pc->setRemoteDescription(remote_sdp);
         FlushRemoteIceCandidates();
 
@@ -541,12 +542,18 @@ DataChannelConnection::CreateDataChannelConnection(
       });
 
   if (offer_peer_) {
+    auto preferred_codec = info_.video_codec;
+    if (preferred_codec == MiniRtcVideoCodec::H265 &&
+        (!info_.hardware_acceleration || media_stream_ids_.video.empty() ||
+         !VideoEncoderFactory::CheckIsHardwareAccelerationSupported(
+             VideoCodecType::H265))) {
+      preferred_codec = MiniRtcVideoCodec::H264;
+    }
     for (auto& video_stream_id : media_stream_ids_.video) {
       dc_transport->AddVideoStream(
           video_stream_id,
           AddVideo(peer_connection, GenerateUniqueSsrc(), video_stream_id,
-                   video_stream_id, dc_transport->MediaHandler(),
-                   [video_stream_id]() {
+                   video_stream_id, preferred_codec, [video_stream_id]() {
                      LOG_INFO("Video stream {} opened", video_stream_id);
                    }));
     }
@@ -560,9 +567,6 @@ DataChannelConnection::CreateDataChannelConnection(
                                                audio_stream_id);
                                     }));
     }
-
-    dc_transport->CreateCodecs(clock_, rtp::PAYLOAD_TYPE::H264,
-                               info_.hardware_acceleration);
 
     // Keep existing control/input aliases interoperable with older browsers.
     // All other registered streams get their own channel, named by stream_id.
@@ -649,34 +653,22 @@ DataChannelConnection::CreateDataChannelConnection(
 std::shared_ptr<Stream> DataChannelConnection::AddVideo(
     const std::shared_ptr<::rtc::PeerConnection> peer_connection,
     const uint32_t ssrc, const std::string cname, const std::string msid,
-    const std::shared_ptr<WebMediaHandler>& media_handler,
+    MiniRtcVideoCodec preferred_codec,
     const std::function<void(void)> onOpen) {
   auto video = ::rtc::Description::Video(cname);
-  // The browser path negotiates H.264 (AV1 is disabled in the constructor).
-  constexpr auto payload_type = rtp::PAYLOAD_TYPE::H264;
-  video.addH264Codec((int)payload_type);
+  if (preferred_codec == MiniRtcVideoCodec::AV1)
+    video.addAV1Codec(rtp::AV1, "profile=0;level-idx=14;tier=0");
+  else if (preferred_codec == MiniRtcVideoCodec::H265)
+    video.addH265Codec(rtp::H265,
+                       "profile-id=1;tier-flag=0;level-id=153;tx-mode=SRST");
+  video.addH264Codec(rtp::H264);
   video.addExtMap(
       {3, "http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time"});
   video.addSSRC(ssrc, cname, msid, cname);
   video.setDirection(::rtc::Description::Direction::SendRecv);
   auto track = peer_connection->addTrack(video);
-  // create RTP configuration
-  auto rtpConfig = std::make_shared<::rtc::RtpPacketizationConfig>(
-      ssrc, cname, payload_type, ::rtc::H264RtpPacketizer::VideoClockRate);
-  // create packetizer
-  auto packetizer = std::make_shared<::rtc::H264RtpPacketizer>(
-      ::rtc::NalUnit::Separator::StartSequence, rtpConfig, 1150);
-  // add RTCP SR handler
-  auto srReporter = std::make_shared<::rtc::RtcpSrReporter>(rtpConfig);
-  media_handler->RegisterStream(ssrc, srReporter);
-  // QoS handles RR/REMB/PLI/FIR and deadline-aware NACK repairs; the
-  // unbounded default NACK responder would bypass its pacing budget.
-  packetizer->addToChain(media_handler);
-  // set handler
-  track->setMediaHandler(packetizer);
   track->onOpen(onOpen);
-  auto trackData = std::make_shared<Stream>(track, srReporter);
-  return trackData;
+  return std::make_shared<Stream>(track, ssrc);
 }
 
 std::shared_ptr<Stream> DataChannelConnection::AddAudio(
@@ -702,8 +694,7 @@ std::shared_ptr<Stream> DataChannelConnection::AddAudio(
   // set handler
   track->setMediaHandler(packetizer);
   track->onOpen(onOpen);
-  auto trackData = std::make_shared<Stream>(track, srReporter);
-  return trackData;
+  return std::make_shared<Stream>(track, ssrc);
 }
 
 std::shared_ptr<::rtc::DataChannel> DataChannelConnection::AddData(

@@ -1,4 +1,5 @@
 #include "ice_transport.h"
+#include "video_frame_rate.h"
 
 #include <algorithm>
 #include <cctype>
@@ -322,8 +323,7 @@ int IceTransport::SetLocalCapabilities(
   enable_srtp_ = enable_srtp;
   video_content_type_ = video_content_type;
   video_quality_ = video_quality;
-  video_frame_rate_ =
-      (video_frame_rate >= 15 && video_frame_rate <= 240) ? video_frame_rate : 60;
+  video_frame_rate_ = NormalizeVideoFrameRate(video_frame_rate);
   video_degradation_preference_ = video_degradation_preference;
   prefered_video_payload_type_ = prefered_video_payload_type;
   support_video_payload_types_ = video_payload_types;
@@ -1106,7 +1106,8 @@ int IceTransport::SendOffer() {
   }
   AppendAudioDataSrtpCapability();
   if (direct_policy_.enabled() &&
-      !ValidateDirectSdp(local_sdp_, direct_policy_.local_address)) {
+      !PrepareDirectSdp(local_sdp_, direct_policy_.local_address,
+                        DirectCandidateOrigin::Local)) {
     if (direct_error_) direct_error_(MiniRtcDirectNetworkPolicyFailed);
     return -1;
   }
@@ -1134,7 +1135,8 @@ int IceTransport::SendAnswer() {
   }
   AppendAudioDataSrtpCapability();
   if (direct_policy_.enabled() &&
-      !ValidateDirectSdp(local_sdp_, direct_policy_.local_address)) {
+      !PrepareDirectSdp(local_sdp_, direct_policy_.local_address,
+                        DirectCandidateOrigin::Local)) {
     if (direct_error_) direct_error_(MiniRtcDirectNetworkPolicyFailed);
     return -1;
   }
@@ -1305,8 +1307,7 @@ int IceTransport::AppendLocalCapabilitiesToAnswer() {
         video_abs_recv_time_ext_id_, audio_abs_send_time_ext_id_,
         audio_abs_recv_time_ext_id_,
         on_receive_video_, on_receive_audio_, on_receive_data_, user_data_,
-        on_receive_encoded_video_);
-    ice_transport_controller_->Start();
+        on_receive_encoded_video_, first_video_frame_);
   }
 
   ConfigureMediaSection(local_sdp_, "video", negotiated_video_capability,
@@ -1617,8 +1618,7 @@ std::string IceTransport::GetRemoteCapabilities(const std::string& remote_sdp) {
           video_abs_recv_time_ext_id_, audio_abs_send_time_ext_id_,
           audio_abs_recv_time_ext_id_,
           on_receive_video_, on_receive_audio_, on_receive_data_, user_data_,
-        on_receive_encoded_video_);
-      ice_transport_controller_->Start();
+        on_receive_encoded_video_, first_video_frame_);
     }
 
     remote_capabilities_got_ = true;

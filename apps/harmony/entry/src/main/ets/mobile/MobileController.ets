@@ -12,12 +12,13 @@ import { AnnouncementInbox, AnnouncementItem, AnnouncementRequest, AnnouncementR
 import { VideoSettings, VideoValues, NetworkStatistics, NetworkReport, RecentPresence, PresenceMessage, asciiKey } from './ControllerModels';
 
 interface Command {
+  contacts?: number[][];
   modifiers?: number[];
   trustKey?: string;
   displayResolutions?: ResolutionPreference[];
   displayId?: number; displayKey?: string; width?: number; height?: number;
   op: string; session?: number; connection?: number; server?: string; port?: number; identity?: string;
-  logs?: string; certificates?: string; directory?: string; previewDirectory?: string; remote?: string; password?: string; version?: string;
+  logs?: string; certificates?: string; directory?: string; previewDirectory?: string; remote?: string; password?: string; expectedKey?: string; saved?: boolean; version?: string;
   id?: string; x?: number; y?: number; flag?: number; scroll?: number; code?: number; down?: boolean;
   index?: number; muted?: boolean; visible?: boolean; text?: string; message?: Object; quality?: number; frameRate?: number;
   preference?: number; blockLocalInput?: boolean; request?: number; path?: string; name?: string; body?: string; local?: boolean;
@@ -25,11 +26,11 @@ interface Command {
 interface NativeEvent {
   type: string; session: number; connection?: number; status?: number; controller?: boolean; generation?: number;
   id?: string; identity?: string; message?: Object; report?: NetworkReport; width?: number; height?: number;
-  frame?: number; latency?: number; latencyCount?: number; text?: string; reason?: string; name?: string; progress?: number;
+  detail?: string; frame?: number; latency?: number; latencyCount?: number; text?: string; reason?: string; name?: string; progress?: number;
   sending?: boolean; path?: string; ok?: boolean; request?: number | string; latest?: string;
 }
 export interface RemoteDisplay { name: string; }
-interface HostInfo { host_name: string; platform: string; app_version: string; supports_video_settings: boolean; displays: RemoteDisplay[]; display_resolutions?: ResolutionDisplay[]; }
+interface HostInfo { host_name: string; platform: string; app_version: string; supports_video_settings: boolean; supports_high_frame_rate?: boolean; supports_native_touch?: boolean; supports_relative_mouse?: boolean; displays: RemoteDisplay[]; display_resolutions?: ResolutionDisplay[]; }
 interface SettingAck { quality: number; frame_rate: number; preference: number; request_id: number; accepted: boolean; }
 interface ServiceStatus { available: boolean; interactive_stage?: string; }
 interface VideoCodecStatus { encoder: string; }
@@ -40,7 +41,10 @@ interface TrustInfo { pairing: string; fingerprint: string; }
 
 @Observed
 export class MobileState {
+  supportsNativeTouch: boolean = false;
+  supportsRelativeMouse: boolean = false;
   trustFingerprint: string = '';
+  changedHostKey: boolean = false;
   page: string = 'home';
   consent: boolean = false;
   privacyAvailable: boolean = false;
@@ -55,6 +59,7 @@ export class MobileState {
   signalText: string = tr("未连接");
   identity: string = '';
   connecting: boolean = false;
+  deliveryStatus: string = '';
   ready: boolean = false;
   relative: boolean = true;
   muted: boolean = false;
@@ -84,6 +89,7 @@ export class MobileState {
   videoRate: number = 30;
   videoSelectedPreference: number = 1;
   videoSupported: boolean = false;
+  highFrameRate: boolean = false;
   videoFeedback: string = '';
   resolutionModes: ResolutionMode[] = [];
   resolutionKey: string = '';
@@ -93,6 +99,7 @@ export class MobileState {
   privacyStatus: string = '';
   privacyButtonTitle: string = tr("隐私屏");
   privacyFeedback: string = '';
+  privacyWarning: string = '';
   privacyEnabled: boolean = false;
   privacyActive: boolean = false;
   privacyCanToggle: boolean = false;
@@ -118,6 +125,7 @@ export class MobileController {
   private resolutionScope: string = '';
   private resolutionStore: RemoteResolutionStore;
   private privacyScreen: RemotePrivacyScreen = new RemotePrivacyScreen();
+  private lastPrivacyWarning: string = '';
   network: NetworkStatistics = new NetworkStatistics();
   presence: RecentPresence;
   inbox: AnnouncementInbox;
@@ -132,6 +140,8 @@ export class MobileController {
   private starting: boolean = false;
   private signalGeneration: number = -1;
   private pendingPassword: string = '';
+  private expectedKey: string = '';
+  private savedCredential: boolean = false;
   private connectingId: string = '';
   private sendingFile: boolean = false;
   private serviceAvailable: boolean = false;
@@ -200,7 +210,7 @@ export class MobileController {
   }
   resume(): void {
     this.foreground = true; this.platform.resume(); this.syncPrivacy();
-    if (this.state.consent) { this.ensureSignal(); this.checkLocal(); this.inbox.connect(this.state.signal === 1); }
+    if (this.state.consent) { this.ensureSignal(); this.send({op: 'verifySignaling', session: this.session}); this.checkLocal(); this.inbox.connect(this.state.signal === 1); }
     else this.state.modal = 'consent';
   }
   background(): void {
@@ -287,34 +297,49 @@ export class MobileController {
   }
   async requestConnection(id: string): Promise<void> {
     if (this.state.connecting || this.state.ready || this.state.modal === 'password' || this.passwordLookupEpoch === this.uiEpoch) return;
-    id = id.replace(/\s/g, ''); this.state.remote = id;
+    id = id.trim(); if (/^[0-9 ]+$/.test(id)) id = id.replace(/ /g, ''); this.state.remote = id;
     if (!/^[0-9]{9}$/.test(id)) {
       const endpoint = bridge.mobileDirectEndpoint(id);
-      if (!endpoint) { this.toast(tr("请输入设备 ID 或有效的 IP 地址")); return; }
+      if (!endpoint) { this.toast(tr("请输入设备 ID、IP 或域名")); return; }
       id = endpoint; this.state.remote = endpoint;
     }
     if (!this.state.consent) { this.state.modal = 'consent'; return; }
     const epoch = ++this.uiEpoch, scope = this.scope();
     this.passwordLookupEpoch = epoch;
     this.state.password = ''; this.state.notice = '';
-    this.state.remember = this.store.recent(scope).find((d: RecentDevice) => d.id === id)?.remember ?? false;
+    const record = this.store.recent(scope).find((d: RecentDevice) => d.id === id);
+    this.state.remember = record?.remember ?? false;
+    const fingerprint = record?.fingerprint ?? '';
+    this.expectedKey = /^[0-9a-f]{64}$/.test(fingerprint) ? fingerprint : '';
+    this.state.changedHostKey = false;
     let password = '', notice = '';
-    try { password = await this.store.secret(`password:${scope}:${id}`); }
+    try {
+      if (id.includes(':') && bridge.mobileDirectEndpoint(id, true)) {
+        if (record?.credentialRef && record.remember && /^[0-9a-f]{64}$/.test(this.expectedKey)) {
+          const secret = await this.store.secret(`domain-v1:${scope}:${id}:${record.credentialRef}`);
+          if (secret.startsWith(this.expectedKey + ':') && /^[A-Za-z0-9]{6}$/.test(secret.substring(65))) {
+            password = secret.substring(65);
+          }
+        }
+      } else { password = await this.store.secret(`password:${scope}:${id}`); }
+    }
     catch { notice = tr("已保存密码无法读取，请重新输入"); }
     finally { if (this.passwordLookupEpoch === epoch) this.passwordLookupEpoch = undefined; }
     if (epoch !== this.uiEpoch || !this.foreground || !this.state.consent || this.state.remote !== id) return;
-    if (password) { this.state.remember = true; this.startConnection(password); return; }
+    if (password) { this.state.remember = true; this.startConnection(password, true); return; }
     this.state.notice = notice; this.state.modal = 'password';
   }
   begin(password: string): void {
     if (this.state.modal === 'password') this.startConnection(password);
   }
-  private startConnection(password: string): void {
+  private startConnection(password: string, saved: boolean = false): void {
+    this.savedCredential = saved;
     if (this.state.connecting || this.state.ready) return;
     if (!this.state.consent || (!/^[0-9]{9}$/.test(this.state.remote) &&
         (!bridge.mobileDirectEndpoint(this.state.remote) || !/^[A-Za-z0-9]{6}$/.test(password))) || !password || password.length > 128 || password.includes('@')) { this.toast(tr("请输入有效的访问密码")); return; }
     this.joinSent = false; this.connection++; this.connectingId = this.state.remote; this.pendingPassword = password;
     this.resolutionScope = this.scope();
+    this.state.deliveryStatus = '';
     this.state.connecting = true; this.state.ready = false; this.state.modal = 'connecting'; this.state.notice = '';
     this.state.muted = false; this.state.platform = ''; this.state.hostName = ''; this.state.receivedPath = this.state.receivedName = this.state.transfer = '';
     this.state.remoteClipboard = ''; this.state.displays = []; this.state.width = 16; this.state.height = 9; this.state.hasFrame = false;
@@ -333,7 +358,7 @@ export class MobileController {
   private joinIfReady(): void {
     if (!this.state.connecting || this.joinSent || !this.started ||
         (!this.connectingId.includes(':') && (this.state.signal !== 1 || !this.state.identity))) return;
-    this.joinSent = true; this.send({ op: 'connect', connection: this.connection, remote: this.connectingId, password: this.pendingPassword,
+    this.joinSent = true; this.send({ op: 'connect', connection: this.connection, remote: this.connectingId, password: this.pendingPassword, expectedKey: this.expectedKey, saved: this.savedCredential,
       displayResolutions: this.resolutionStore.load(this.resolutionScope, this.connectingId) });
   }
   end(reason: string): void {
@@ -341,6 +366,8 @@ export class MobileController {
     this.resetResolutions();
     this.connection++; this.uiEpoch++; this.pendingPassword = ''; this.joinSent = false; this.sendingFile = false;
     this.privacyScreen = new RemotePrivacyScreen(); this.syncPrivacy();
+    this.state.supportsNativeTouch = false;
+    this.state.supportsRelativeMouse = false;
     this.state.connecting = this.state.ready = false; this.state.page = 'home'; this.state.modal = ''; this.state.password = '';
     this.state.receivedPath = this.state.receivedName = this.state.remoteClipboard = this.state.clipboardText = ''; this.remoteVersionRequest = 0;
     if (this.settingsTimeout >= 0) clearTimeout(this.settingsTimeout); this.settingsTimeout = -1;
@@ -348,6 +375,15 @@ export class MobileController {
     if (this.foreground && this.state.consent) this.checkLocal();
   }
   release(): void { this.releaseInput(); this.send({ op: 'release' }); }
+  gameInput(control: number, x: number, y: number, binding: number): void {
+    if (!this.state.ready || (control !== 0 && (!this.foreground || this.state.modal || (control === 2 && !this.state.supportsRelativeMouse)))) return;
+    this.send({ op: 'gameInput', flag: control, x: x, y: y, code: binding, connection: this.connection });
+  }
+  touchFrame(contacts: number[][]): void {
+    if (!this.state.ready || !this.state.supportsNativeTouch ||
+        (contacts.length > 0 && (!this.foreground || this.state.modal))) return;
+    this.send({ op: 'touch', contacts: contacts, displayId: this.state.selectedDisplay, connection: this.connection });
+  }
   pointer(x: number, y: number, flag: number, scroll: number): void { if (this.state.modal === 'privacyUnlock') return; this.send({ op: 'pointer', x: x, y: y, flag: flag, scroll: scroll }); }
   physicalKey(code: number, down: boolean): void { if (this.state.modal === 'privacyUnlock') return; this.send({ op: 'key', code: code, down: down }); }
   key(code: number, down: boolean): void { if (this.state.modal === 'privacyUnlock') return; this.send({ op: 'virtualKey', code: code, down: down }); }
@@ -381,8 +417,7 @@ export class MobileController {
     if (!display || display.display_id !== displayId || display.display_key !== displayKey) return;
     if (!this.resolutions.pending && display.width === mode.width && display.height === mode.height &&
         display.modes.some((value: ResolutionMode) => value.width === mode.width && value.height === mode.height)) {
-      this.resolutionStore.remember(this.resolutionScope, this.connectingId,
-        { display_key: displayKey, width: mode.width, height: mode.height });
+      this.resolutionStore.remember(this.resolutionScope, this.connectingId, display);
       return;
     }
     const request = this.resolutions.begin(displayId, mode);
@@ -481,6 +516,7 @@ export class MobileController {
       this.state.documentTitle = title; this.state.documentBack = back; this.state.page = 'document'; this.state.modal = '';
     } catch { this.toast(tr("无法读取文档")); }
   }
+  dismissPrivacyWarning(): void { this.state.privacyWarning = ''; }
   dismissPrivacyUnlock(): void {
     this.privacyScreen.unlockNotice = false;
     if (this.state.modal === 'privacyUnlock') this.state.modal = '';
@@ -497,6 +533,11 @@ export class MobileController {
   }
   private syncPrivacy(): void {
     const now = this.now(); this.privacyScreen.tick(now);
+    const warning = this.privacyScreen.sessionWarning(now);
+    if (warning !== this.lastPrivacyWarning) {
+      this.lastPrivacyWarning = warning;
+      this.state.privacyWarning = warning;
+    }
     this.state.privacyStatus = this.privacyScreen.status(now); this.state.privacyFeedback = this.privacyScreen.feedback(now);
     this.state.privacyButtonTitle = this.privacyScreen.buttonTitle(now);
     this.state.privacyVisible = this.privacyScreen.desktopAvailable;
@@ -513,6 +554,7 @@ export class MobileController {
   private syncVideo(): void {
     this.state.videoQuality = this.video.selection.quality; this.state.videoRate = this.video.selection.frameRate;
     this.state.videoSelectedPreference = this.video.selection.preference; this.state.videoSupported = this.video.supported;
+    this.state.highFrameRate = this.video.highFrameRate;
     this.state.videoFeedback = this.video.feedback();
   }
   private poll(): void {
@@ -542,13 +584,23 @@ export class MobileController {
       else if (type === 'announcements') this.inbox.receive(e.message as AnnouncementResponse);
       else this.presence.receive(e.message as PresenceMessage, this.now());
     } else if (e.type === 'requestFailed') this.inbox.fail(String(e.request ?? ''));
-    else if (e.type === 'connection') {
-      if (e.status === 1 && !this.state.ready) this.connected();
+    else if (e.type === 'joinDelivery' && this.state.connecting) {
+      this.state.deliveryStatus = e.text ?? '';
+    } else if (e.type === 'connection') {
+      if (e.status === 1 && !this.state.ready) this.connected(e.detail ?? '');
+      else if (e.detail?.startsWith('HostKeyChanged:')) {
+        const key = e.detail.substring(15), previous = this.expectedKey;
+        this.end(''); this.expectedKey = key; this.state.remote = this.connectingId;
+        this.state.changedHostKey = true;
+        this.state.notice = tr("设备身份已变化。核对以下公钥指纹后，重新输入密码。") + '\n' + previous + '\n↓\n' + key;
+        this.state.modal = 'password';
+      } else if (e.status === 4 && e.detail) this.end(e.detail.split('\n').map((line: string) => tr(line)).join('\n'));
       else if (e.status === 6) {
         this.end(''); this.state.remote = this.connectingId; this.state.notice = tr("访问密码错误，请重新输入"); this.state.modal = 'password';
       } else if ((e.status ?? 0) >= 3) {
         const reasons = ['', '', '', tr("连接已断开"), tr("连接失败"), tr("远端已关闭连接"), tr("访问密码错误"), tr("找不到该设备 ID"), tr("远端当前不可用")];
-        if (e.status === 4 && this.connectingId.includes(':')) this.end(tr("IP 直连失败，请检查电脑的直连地址和网络。"));
+        if (e.status === 8 && this.state.deliveryStatus === 'failed') this.end(tr("对端未响应，请确认设备在线后重试。"));
+        else if (e.status === 4 && this.connectingId.includes(':')) this.end(tr("IP 直连失败，请检查电脑的直连地址和网络。"));
         else this.end(reasons[e.status ?? 0] ?? tr("连接已结束"));
       }
     } else if (e.type === 'ended') this.end(e.reason ?? '');
@@ -593,13 +645,13 @@ export class MobileController {
     if (this.state.identity) this.inbox.configure(`${this.scope()}:${this.state.identity}`);
     this.inbox.connect(this.state.signal === 1 && this.foreground && this.state.consent);
   }
-  private connected(): void {
+  private connected(fingerprint: string): void {
     this.state.ready = true; this.state.connecting = false; this.state.modal = ''; this.state.page = 'session';
     const device: RecentDevice = { id: this.connectingId, name: this.state.hostName || this.connectingId,
       platform: this.state.platform, remember: this.state.remember, preview: '', alias: '', groups: [] };
     const password = this.pendingPassword; this.pendingPassword = '';
     const scope = this.scope(), connection = this.connection;
-    this.store.saveRecent(scope, device, password).then(() => {
+    this.store.saveRecent(scope, device, password, fingerprint).then(() => {
       if (connection === this.connection && scope === this.scope()) {
         this.historySaved = true;
         if (this.state.hostName) this.store.metadata(scope, device.id, this.state.hostName, this.state.platform);
@@ -631,11 +683,14 @@ export class MobileController {
       this.syncResolutions(); return;
     }
     if (message.host_info) {
-      const info = message.host_info; this.state.platform = info.platform; this.state.hostName = info.host_name;
+      const info = message.host_info;
+      this.state.supportsNativeTouch = info.supports_native_touch === true;
+      this.state.supportsRelativeMouse = info.supports_relative_mouse === true;
+      this.state.platform = info.platform; this.state.hostName = info.host_name;
       this.state.displays = Array.isArray(info.displays) ? info.displays.slice(0, 8) : [];
       this.resolutions.host(info.display_resolutions === undefined ? [] : info.display_resolutions); this.syncResolutions();
       this.store.metadata(this.scope(), this.connectingId, info.host_name, info.platform);
-      const supported = this.video.supported; this.video.support(info.supports_video_settings === true); this.syncVideo();
+      const supported = this.video.supported; this.video.support(info.supports_video_settings === true, info.supports_high_frame_rate === true); this.syncVideo();
       if (this.state.ready && this.video.supported && !supported) this.updateVideo(0, this.video.selection.quality);
       this.receivedHostInfo = true; this.remoteVersion = info.app_version; this.checkRemote(info.app_version);
     }

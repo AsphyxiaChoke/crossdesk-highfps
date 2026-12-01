@@ -101,6 +101,11 @@ inline const MiniRtcNativeVideoFrame *GetOpenGlNativeFrame(
                ? native
                : nullptr;
   }
+#if defined(_WIN32)
+  if (native->type == MiniRtcNativeVideoFrameD3D11DecodedNv12) {
+    return native->payload.d3d11_decoded_nv12.texture ? native : nullptr;
+  }
+#endif
   return nullptr;
 }
 

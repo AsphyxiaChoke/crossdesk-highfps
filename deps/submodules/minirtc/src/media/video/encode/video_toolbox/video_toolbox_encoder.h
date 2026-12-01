@@ -27,9 +27,11 @@ class VideoToolboxEncoder : public MediaCodec {
 
 #if TARGET_OS_OSX
   static bool IsHardwareHevcSupported();
+  bool TryScaleNativeFrame(RawFrame& frame, uint32_t width, uint32_t height) override;
 #endif
 
   int Init(const MediaCodecConfig& config) override;
+  std::pair<int, int> PrepareEncodeResolution(int width, int height) override;
 
   int Encode(const RawFrame& raw_frame,
              std::function<int(const EncodedFrame&)> on_encoded_image) override;

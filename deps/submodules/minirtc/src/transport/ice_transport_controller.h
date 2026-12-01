@@ -59,8 +59,7 @@ namespace minirtc {
 class ResolutionAdapter;
 
 class IceTransportController
-    : public std::enable_shared_from_this<IceTransportController>,
-      public ThreadBase {
+    : public std::enable_shared_from_this<IceTransportController> {
  public:
   IceTransportController(std::shared_ptr<SystemClock> clock,
                          std::shared_ptr<IceAgent> ice_agent,
@@ -86,7 +85,8 @@ class IceTransportController
               std::optional<uint8_t> audio_abs_recv_time_ext_id,
               OnReceiveVideo on_receive_video, OnReceiveAudio on_receive_audio,
               OnReceiveData on_receive_data, void* user_data,
-              MiniRtcOnReceiveEncodedVideo encoded = nullptr);
+              MiniRtcOnReceiveEncodedVideo encoded = nullptr,
+              std::function<void()> first_video_frame = {});
   void Destroy();
 
   // SRTP is negotiated from the local setting and the remote SDP before
@@ -219,7 +219,8 @@ class IceTransportController
                                           uint64_t settings_generation);
 
  private:
-  bool Process() override;
+  void ScheduleCongestionControl();
+  bool cc_tick_scheduled_ = false;  // Accessed on task_queue_cc_.
 
  private:
   enum class StreamType { kAudio, kVideo, kData };
@@ -256,7 +257,8 @@ class IceTransportController
 
     std::optional<int> target_width;
     std::optional<int> target_height;
-    int source_width = 0;   // capture fitted to this peer's viewport bound
+    VideoResolutionLimits encoder_limits;  // published by the encode queue
+    int source_width = 0;   // capture fitted to viewport and encoder limits
     int source_height = 0;  // aspect-ratio anchor for further adaptation
     std::optional<int64_t> last_active_time;
     std::optional<int64_t> last_capture_time;
@@ -276,6 +278,9 @@ class IceTransportController
     int64_t startup_keyframe_started_ms = 0;
     size_t regular_keyframe_size_budget_bytes = 0;
     size_t keyframe_size_budget_bytes = 0;
+    int64_t next_keyframe_retry_log_ms = 0;
+    int64_t keyframe_retry_after_ms = 0;
+    size_t recovery_keyframe_budget_bytes = 0;
     bool awaiting_budget_keyframe = false;
     int keyframe_budget_retry_count = 0;
     int64_t discarded_keyframe_capture_us = 0;
@@ -290,6 +295,7 @@ class IceTransportController
       int64_t expires_ms;
       double projected_bytes = 0;
     };
+    std::optional<KeyframeResolutionRecovery> last_sent_keyframe;
     std::optional<KeyframeResolutionRecovery> keyframe_resolution_recovery;
     uint64_t video_settings_generation = 0;
     bool initial_resolution_recovery = true;
@@ -333,10 +339,12 @@ class IceTransportController
     int resolution_upgrade_probe_failure_count = 0;
     int64_t next_resolution_upgrade_probe_ms = 0;
     int64_t encoded_frame_rate_window_started_ms = 0;
+    uint64_t encoded_frame_rate_window_capture_start = 0;
     int encoded_frame_rate_window_frame_count = 0;
     int measured_encoded_frame_rate = 0;
     bool encoded_frame_rate_ready = false;
     int64_t encoded_frame_rate_healthy_since_ms = 0;
+    int64_t upgrade_frame_rate_healthy_since_ms = 0;
     std::array<int, 3> encoded_frame_rate_windows{};
     size_t encoded_frame_rate_valid_window_count = 0;
     std::atomic<uint64_t> capture_input_frame_total{0};
@@ -418,6 +426,9 @@ class IceTransportController
     // still reports success, so this count is the only observable signal. The
     // decode task increments it; output delivery, which may run on a decoder
     // thread, clears it.
+    std::atomic<int64_t> max_decode_gap_us{0};
+    std::atomic<int64_t> last_decode_us{0};
+    std::atomic<bool> first_decoded_frame_seen{false};
     std::atomic<int> decode_inputs_without_output{0};
     int64_t last_decode_stall_request_ms = 0;
 
@@ -503,6 +514,7 @@ class IceTransportController
       measured_encoded_frame_rate = 0;
       encoded_frame_rate_ready = false;
       encoded_frame_rate_healthy_since_ms = 0;
+      upgrade_frame_rate_healthy_since_ms = 0;
       encoded_frame_rate_windows.fill(0);
       encoded_frame_rate_valid_window_count = 0;
       ResetFrameAdmissionTracking();
@@ -553,6 +565,8 @@ class IceTransportController
   bool CheckStreamContext(const std::string& channel_name,
                           const std::shared_ptr<StreamContext>& context,
                           StreamType expected);
+  bool IsStreamActive(const StreamContext& context, int64_t now_ms,
+                      bool include_capture = true) const;
   bool PrepareStartupKeyframe(const std::shared_ptr<StreamContext>& context,
                               int64_t frame_bitrate, bool* force_keyframe);
   void NoteKeyframeBudgetFailure(const std::shared_ptr<StreamContext>& context,
@@ -579,6 +593,7 @@ class IceTransportController
   StartingBitrates starting_bitrates_;
   bool disable_receiver_padding_probing_ = false;
 
+  std::shared_ptr<std::function<void()>> first_video_frame_;
   OnReceiveVideo on_receive_video_ = nullptr;
   MiniRtcOnReceiveEncodedVideo on_receive_encoded_video_ = nullptr;
   OnReceiveAudio on_receive_audio_ = nullptr;
@@ -635,6 +650,7 @@ class IceTransportController
   mutable std::mutex transport_feedback_adapter_mutex_;
   std::unique_ptr<CongestionControl> controller_;
   BitrateProber prober_;
+  TaskQueue data_queue_{"data channels", TaskQueue::Precision::kHigh};
   std::shared_ptr<TaskQueue> task_queue_cc_;
   std::shared_ptr<TaskQueue> task_queue_pacer_;
   std::shared_ptr<TaskQueueLockFree> task_queue_encode_;
@@ -672,7 +688,6 @@ class IceTransportController
   int video_bitrate_limit_bps_ = 0;  // Accessed only on the congestion queue.
   int64_t target_bitrate_ = 0;
   int64_t available_transport_bitrate_ = 0;
-
 };
 }  // namespace minirtc
 

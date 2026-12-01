@@ -1,4 +1,5 @@
 #include "minirtc_inner.h"
+#include "video_frame_rate.h"
 
 #include <iostream>
 #include <nlohmann/json.hpp>
@@ -282,7 +283,7 @@ int MiniRtcUpdateVideoSettingsEx(MiniRtcPeerPtr* peer_ptr, const char* remote_id
   if (!peer_ptr || !peer_ptr->peer_connection || !remote_id ||
       !remote_id_size || quality < MiniRtcVideoQualityLow ||
       quality > MiniRtcVideoQualityHigh ||
-      (frame_rate < 15 || frame_rate > 240) ||
+      !minirtc::IsVideoFrameRate(frame_rate) ||
       preference > MiniRtcVideoDegradationPreference::Balanced)
     return -1;
   return peer_ptr->peer_connection->UpdateVideoSettings(
@@ -493,6 +494,11 @@ int MiniRtcSetAnnouncementCacheDirectory(MiniRtcPeerPtr* peer, const char* direc
   if (!peer || !peer->peer_connection || !directory || !*directory) return -1;
   peer->peer_connection->SetAnnouncementCacheDirectory(directory);
   return 0;
+}
+
+int MiniRtcVerifySignal(MiniRtcPeerPtr* peer) {
+  if (!peer || !peer->peer_connection) return -1;
+  return peer->peer_connection->VerifySignal();
 }
 
 int MiniRtcReconnectSignal(MiniRtcPeerPtr* peer_ptr) {

@@ -29,6 +29,7 @@
 #include "minirtc.h"
 #include "raw_frame.h"
 #include "received_frame.h"
+#include "resolution_adapter/video_resolution_limit.h"
 #include "bitrate_limits.h"
 
 #define MINIRTC_INIT_WIDTH 1920
@@ -48,6 +49,32 @@ using EncodedAudioCallback =
                       uint32_t samples_per_channel)>;
 
 using VideoCodecType = MiniRtcVideoCodec;
+
+inline const char* VideoCodecMime(VideoCodecType type) {
+  switch (type) {
+    case VideoCodecType::H264: return "video/avc";
+    case VideoCodecType::H265: return "video/hevc";
+    case VideoCodecType::AV1: return "video/av01";
+  }
+  return nullptr;
+}
+
+struct Av1EncoderLevel {
+  int number = 0;  // SVT uses 31 for level 3.1. Zero keeps the encoder default.
+  int max_display_rate = 0;
+
+  int FrameRate(int width, int height, int ceiling) const {
+    if (!number) return ceiling;
+    const int64_t pixels = int64_t(width) * height;
+    return std::clamp<int64_t>(max_display_rate / pixels, 1, ceiling);
+  }
+
+  // AV1 signals level 2.0 as index 0, with four indices per major level.
+  int Index() const { return (number / 10 - 2) * 4 + number % 10; }
+  bool Allows(int index, bool high_tier) const {
+    return !number || (!high_tier && index <= Index());
+  }
+};
 
 class MediaCodecConfig {
  public:
@@ -75,6 +102,7 @@ class MediaCodecConfig {
   bool desktop_realtime_rate_control = true;
   bool audio_fec_enabled = false;
   bool chroma_444 = false;
+  Av1EncoderLevel av1_level;
   int init_width;
   int init_height;
   int init_bitrate;
@@ -161,6 +189,12 @@ class MediaCodec {
     return false;
   }
 
+  // Called on the encode queue. A failed native resize leaves the input intact
+  // for the transport's CPU scaler.
+  virtual bool TryScaleNativeFrame(RawFrame& frame, uint32_t width, uint32_t height) {
+    return frame.TryScaleNativeFrame(width, height);
+  }
+
   // Hardware encoders that can separate their internal stages report how long
   // the last Encode() spent copying the frame into device memory and in the
   // encoder call itself. Everything else returns false, which keeps the caller
@@ -178,6 +212,20 @@ class MediaCodec {
   }
 
   virtual int GetResolution(int* width, int* height) const { return 0; }
+
+  // Queried on the encode queue. Backends can report device/codec-specific
+  // limits as soon as Init succeeds, before the first encoded frame.
+  virtual VideoResolutionLimits GetEncoderResolutionLimits() const { return {}; }
+
+  // Called before scaling on the encode queue, outside transport locks. An
+  // encoder can negotiate the actual format here. An empty size drops the frame.
+  virtual std::pair<int, int> PrepareEncodeResolution(int width, int height) {
+    return FitVideoResolution(width, height, 0, 0, GetEncoderResolutionLimits());
+  }
+  virtual std::pair<int, int> PrepareEncodeResolutionForFrame(
+      const RawFrame&, int width, int height) {
+    return PrepareEncodeResolution(width, height);
+  }
 
   virtual std::string GetEncoderName() const { return ""; }
 

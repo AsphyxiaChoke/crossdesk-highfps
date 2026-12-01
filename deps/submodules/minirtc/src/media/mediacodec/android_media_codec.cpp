@@ -397,12 +397,14 @@ int AndroidMediaCodec::InitDecoder() {
 }
 int AndroidMediaCodec::InitEncoder(const MediaCodecConfig& config) {
   std::lock_guard<std::mutex> lock(mutex_);
-  if (!encoder_ || drain_thread_.joinable()) return -1;
+  if (!encoder_) return -1;
   config_ = config;
   config_.init_bitrate =
       ClampEncoderTargetBitrate(config.init_bitrate, config.max_bitrate);
-  if (!Configure(config.init_width, config.init_height)) return -1;
-  drain_thread_ = std::thread(&AndroidMediaCodec::DrainLoop, this);
+  if ((!state_ || width_ != config.init_width || height_ != config.init_height) &&
+      !Configure(config.init_width, config.init_height)) return -1;
+  if (!drain_thread_.joinable())
+    drain_thread_ = std::thread(&AndroidMediaCodec::DrainLoop, this);
   return 0;
 }
 bool AndroidMediaCodec::Configure(int w, int h) {
@@ -438,9 +440,7 @@ bool AndroidMediaCodec::ConfigureCandidate(const AndroidCodecInfo& info, int w, 
   s->codec = AMediaCodec_createCodecByName(info.name.c_str());
   if (!s->codec) return false;
   auto f = NewFormat();
-  AMediaFormat_setString(
-      f.get(), "mime",
-      type_ == VideoCodecType::H264 ? "video/avc" : "video/av01");
+  AMediaFormat_setString(f.get(), "mime", VideoCodecMime(type_));
   AMediaFormat_setInt32(f.get(), "width", w);
   AMediaFormat_setInt32(f.get(), "height", h);
   AMediaFormat_setInt32(f.get(), "priority", 0);  // Real-time.
@@ -465,6 +465,10 @@ bool AndroidMediaCodec::ConfigureCandidate(const AndroidCodecInfo& info, int w, 
     AMediaFormat_setInt32(f.get(), "stride", w);
     AMediaFormat_setInt32(f.get(), "slice-height", h);
   } else {
+    if (type_ == VideoCodecType::H265) {
+      const auto csd = hevc_config_.CodecData();
+      AMediaFormat_setBuffer(f.get(), "csd-0", csd.data(), csd.size());
+    }
     AMediaFormat_setInt32(f.get(), "max-input-size", 8 * 1024 * 1024);
     if (info.low_latency) AMediaFormat_setInt32(f.get(), "low-latency", 1);
     if (s->surface_output) {
@@ -607,9 +611,20 @@ AndroidMediaCodec::Result AndroidMediaCodec::Decode(
       frame.Size() > 8 * 1024 * 1024)
     return Result::InvalidInput;
   int w = width_, h = height_;
+  bool reconfigure = false;
+  size_t picture_offset = 0;
   if (type_ == VideoCodecType::H264) {
     parser_.ParseBitstream(frame.Buffer(), frame.Size());
     parser_.GetResolution(&w, &h);
+  } else if (type_ == VideoCodecType::H265) {
+    const auto action = hevc_config_.ReadAccessUnit(frame.Buffer(), frame.Size(), state_ != nullptr);
+    if (action == H265DecoderConfig::Action::NoPicture) return Result::Ok;
+    if (action == H265DecoderConfig::Action::RequestKeyFrame) return Result::NeedKeyFrame;
+    reconfigure = action == H265DecoderConfig::Action::Configure;
+    // MediaCodec receives VPS/SPS/PPS through csd-0 at configure time.
+    picture_offset = hevc_config_.picture_offset;
+    w = hevc_config_.width;
+    h = hevc_config_.height;
   } else {
     Dav1dSequenceHeader header{};
     if (dav1d_parse_sequence_header(&header, frame.Buffer(), frame.Size()) ==
@@ -619,7 +634,7 @@ AndroidMediaCodec::Result AndroidMediaCodec::Decode(
     }
   }
   if (!IsValidSize(w, h)) return Result::NeedKeyFrame;
-  if ((!state_ || width_ != w || height_ != h) && !Configure(w, h)) {
+  if ((reconfigure || !state_ || width_ != w || height_ != h) && !Configure(w, h)) {
     return Result::ConfigureFailed;
   }
   bool success = false;
@@ -631,12 +646,13 @@ AndroidMediaCodec::Result AndroidMediaCodec::Decode(
       if (index >= 0) {
         size_t capacity = 0;
         auto* input = AMediaCodec_getInputBuffer(s.codec, index, &capacity);
-        if (input && capacity >= frame.Size()) {
-          std::memcpy(input, frame.Buffer(), frame.Size());
+        const size_t picture_size = frame.Size() - picture_offset;
+        if (input && capacity >= picture_size) {
+          std::memcpy(input, frame.Buffer() + picture_offset, picture_size);
           const int64_t pts = next_pts_ =
               std::max(next_pts_ + 1, clock_->CurrentTimeUs());
           success = AMediaCodec_queueInputBuffer(
-                        s.codec, index, 0, frame.Size(), pts, 0) == AMEDIA_OK;
+                        s.codec, index, 0, picture_size, pts, 0) == AMEDIA_OK;
           if (success)
             s.pending.emplace(pts, Pending{frame.CapturedTimestamp(),
                                            frame.ReceivedTimestamp(),
@@ -684,6 +700,7 @@ int AndroidMediaCodec::GetResolution(int* w, int* h) const {
 std::string AndroidMediaCodec::GetName() const {
   std::lock_guard<std::mutex> lock(mutex_);
   // Vendor component names remain in the configuration/output logs.
+  if (type_ == VideoCodecType::H265) return "MediaCodec (H.265)";
   return type_ == VideoCodecType::AV1 ? "MediaCodec (AV1)"
                                     : "MediaCodec (H.264)";
 }

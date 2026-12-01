@@ -1,17 +1,23 @@
 #include "wmf_video_encoder.h"
 
 #include <codecapi.h>
+#include <d3d10_1.h>
+#include <d3d11.h>
+#include <dxgi.h>
 #include <strmif.h>
 #include <wrl/implements.h>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
 #include <limits>
 #include <mutex>
 
+#include "av1_temporal_unit.h"
+#include "avt/svt_av1_encoder.h"
 #include "encoder_input_timing.h"
 #include "h264_bitstream_parser.h"
 #include "openh264/openh264_encoder.h"
@@ -84,10 +90,31 @@ HRESULT SetUint(ICodecAPI* api, const GUID& key, ULONG value) {
   return api->SetValue(&key, &variant);
 }
 
-HRESULT EnumerateEncoders(bool hevc, IMFActivate*** activates, UINT32* count) {
+HRESULT EnumerateEncoders(VideoCodecType codec, IMFActivate*** activates, UINT32* count,
+                          ID3D11Device* capture_device = nullptr) {
   MFT_REGISTER_TYPE_INFO input{MFMediaType_Video, MFVideoFormat_NV12};
   MFT_REGISTER_TYPE_INFO output{MFMediaType_Video,
-                                hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264};
+                                wmf::VideoSubtype(codec)};
+  if (capture_device) {
+    ComPtr<IDXGIDevice> dxgi;
+    ComPtr<IDXGIAdapter> adapter;
+    DXGI_ADAPTER_DESC desc{};
+    ComPtr<IMFAttributes> attributes;
+    HRESULT hr = capture_device->QueryInterface(IID_PPV_ARGS(&dxgi));
+    if (SUCCEEDED(hr)) hr = dxgi->GetAdapter(&adapter);
+    if (SUCCEEDED(hr)) hr = adapter->GetDesc(&desc);
+    if (SUCCEEDED(hr)) hr = MFCreateAttributes(&attributes, 1);
+    if (SUCCEEDED(hr)) hr = attributes->SetBlob(MFT_ENUM_ADAPTER_LUID,
+        reinterpret_cast<const UINT8*>(&desc.AdapterLuid), sizeof(desc.AdapterLuid));
+    if (FAILED(hr)) return hr;
+    // Keep the legacy CPU/NVENC paths loadable on systems predating MFTEnum2.
+    const auto enumerate = reinterpret_cast<decltype(&MFTEnum2)>(
+        GetProcAddress(GetModuleHandleW(L"mfplat.dll"), "MFTEnum2"));
+    if (!enumerate) return E_NOTIMPL;
+    return enumerate(MFT_CATEGORY_VIDEO_ENCODER,
+        MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER, &input, &output,
+        attributes.Get(), activates, count);
+  }
   return MFTEnumEx(MFT_CATEGORY_VIDEO_ENCODER,
                    MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER, &input,
                    &output, activates, count);
@@ -106,8 +133,8 @@ bool ValidConfig(const MediaCodecConfig& config) {
 
 class WmfVideoEncoder::Impl {
  public:
-  Impl(std::shared_ptr<SystemClock> clock, VideoCodecType codec)
-      : clock_(std::move(clock)), hevc_(codec == VideoCodecType::H265) {}
+  Impl(std::shared_ptr<SystemClock> clock, VideoCodecType codec, ID3D11Device* device)
+      : clock_(std::move(clock)), codec_(codec), capture_device_(device) {}
   ~Impl() {
     worker_.Call([this] {
       Reset();
@@ -119,9 +146,13 @@ class WmfVideoEncoder::Impl {
     event_reader_.Reset();
     api_.Reset();
     wmf::ShutdownTransform(encoder_);
+    surface_allocator_.Reset();
+    device_manager_.Reset();
     input_credit_ = 0;
     for (auto& header : parameter_sets_) header.clear();
     parser_.Reset();
+    av1_sequence_ = {};
+    av1_packaging_ = Av1Packaging::Unknown;
     sequence_ = 0;
     burst_control_.Reset(buffer_duration_ms_);
     last_buffer_log_ms_ = -1;
@@ -343,6 +374,24 @@ class WmfVideoEncoder::Impl {
       event_reader_ = Microsoft::WRL::Make<MftEventReader>(events.Get());
       if (!event_reader_) return E_OUTOFMEMORY;
     }
+    if (capture_device_) {
+      if (!MFGetAttributeUINT32(attributes.Get(), MF_SA_D3D11_AWARE, FALSE))
+        return MF_E_UNSUPPORTED_D3D_TYPE;
+      if (capture_device_->GetCreationFlags() & D3D11_CREATE_DEVICE_SINGLETHREADED)
+        return MF_E_UNSUPPORTED_D3D_TYPE;
+      ComPtr<ID3D11DeviceContext> immediate;
+      ComPtr<ID3D10Multithread> multithread;
+      capture_device_->GetImmediateContext(&immediate);
+      hr = immediate.As(&multithread);
+      if (FAILED(hr)) return hr;
+      multithread->SetMultithreadProtected(TRUE);
+      UINT token = 0;
+      hr = MFCreateDXGIDeviceManager(&token, &device_manager_);
+      if (SUCCEEDED(hr)) hr = device_manager_->ResetDevice(capture_device_.Get(), token);
+      if (SUCCEEDED(hr)) hr = encoder_->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER,
+          reinterpret_cast<ULONG_PTR>(device_manager_.Get()));
+      if (FAILED(hr)) return hr;
+    }
     DWORD inputs = 0, outputs = 0;
     hr = encoder_->GetStreamCount(&inputs, &outputs);
     if (FAILED(hr) || inputs != 1 || outputs != 1) return E_UNEXPECTED;
@@ -384,18 +433,23 @@ class WmfVideoEncoder::Impl {
     if (FAILED(hr)) return hr;
     output->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
     output->SetGUID(MF_MT_SUBTYPE,
-                    hevc_ ? MFVideoFormat_HEVC : MFVideoFormat_H264);
+                    wmf::VideoSubtype(codec_));
     output->SetUINT32(MF_MT_AVG_BITRATE, config_.init_bitrate);
     output->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
     // AVC Baseline also forbids B pictures if the driver ignores the
     // B-picture property. HEVC Main is the negotiated 8-bit 4:2:0 profile.
-    const UINT32 profile = hevc_ ? UINT32(eAVEncH265VProfile_Main_420_8)
+    const UINT32 profile = codec_ == VideoCodecType::AV1 ? UINT32(eAVEncAV1VProfile_Main_420_8)
+                           : codec_ == VideoCodecType::H265 ? UINT32(eAVEncH265VProfile_Main_420_8)
                                  : UINT32(eAVEncH264VProfile_Base);
     output->SetUINT32(MF_MT_MPEG2_PROFILE, profile);
+    if (codec_ == VideoCodecType::AV1 && config_.av1_level.number)
+      output->SetUINT32(MF_MT_MPEG2_LEVEL, config_.av1_level.Index());
     MFSetAttributeSize(output.Get(), MF_MT_FRAME_SIZE, config_.init_width,
                        config_.init_height);
-    MFSetAttributeRatio(output.Get(), MF_MT_FRAME_RATE, config_.max_frame_rate,
-                        1);
+    const int fps = codec_ == VideoCodecType::AV1
+        ? config_.av1_level.FrameRate(config_.init_width, config_.init_height, config_.max_frame_rate)
+        : config_.max_frame_rate;
+    MFSetAttributeRatio(output.Get(), MF_MT_FRAME_RATE, fps, 1);
     MFSetAttributeRatio(output.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
     hr = encoder_->SetOutputType(output_id_, output.Get(), 0);
     if (FAILED(hr)) return hr;
@@ -404,10 +458,18 @@ class WmfVideoEncoder::Impl {
     output->CopyAllItems(input.Get());
     input->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
     input->DeleteItem(MF_MT_MPEG2_PROFILE);
+    input->DeleteItem(MF_MT_MPEG2_LEVEL);
     input->DeleteItem(MF_MT_AVG_BITRATE);
     input->SetUINT32(MF_MT_DEFAULT_STRIDE, config_.init_width);
     hr = encoder_->SetInputType(input_id_, input.Get(), 0);
     if (FAILED(hr)) return hr;
+    if (capture_device_) {
+      hr = MFCreateVideoSampleAllocatorEx(IID_PPV_ARGS(&surface_allocator_));
+      if (SUCCEEDED(hr)) hr = surface_allocator_->SetDirectXManager(device_manager_.Get());
+      if (SUCCEEDED(hr)) hr = surface_allocator_->InitializeSampleAllocatorEx(
+          2, 8, nullptr, input.Get());
+      if (FAILED(hr)) return hr;
+    }
     if (speed_hr != S_OK)
       speed_hr = SetUint(api_.Get(), CODECAPI_AVEncCommonQualityVsSpeed, 0);
     hr = SetUint(api_.Get(), CODECAPI_AVEncCommonMeanBitRate,
@@ -431,14 +493,20 @@ class WmfVideoEncoder::Impl {
     return S_OK;
   }
 
+  const char* CodecName() const {
+    if (codec_ == VideoCodecType::AV1) return "AV1";
+    return codec_ == VideoCodecType::H265 ? "H.265" : "H.264";
+  }
+
   HRESULT Initialize() {
     Reset();
     if (FAILED(worker_.Status())) return worker_.Status();
     IMFActivate** activations = nullptr;
     UINT32 count = 0;
-    HRESULT hr = EnumerateEncoders(hevc_, &activations, &count);
+    HRESULT hr = EnumerateEncoders(codec_, &activations, &count, capture_device_.Get());
     if (FAILED(hr)) return hr;
     hr = MF_E_TOPO_CODEC_NOT_FOUND;
+    bool format_rejected = false;
     for (UINT32 i = 0; i < count; ++i) {
       if (!encoder_) {
         bool applied_realtime = false;
@@ -463,8 +531,10 @@ class WmfVideoEncoder::Impl {
                                    : Configure(activations[i], false);
         }
         if (FAILED(hr)) {
+          format_rejected |= hr == MF_E_INVALIDMEDIATYPE || hr == E_INVALIDARG ||
+                             hr == E_OUTOFMEMORY;
           LOG_DEBUG("Hardware {} MFT initialization failed: 0x{:08x}",
-                    hevc_ ? "H.265" : "H.264", static_cast<uint32_t>(hr));
+                    CodecName(), static_cast<uint32_t>(hr));
           Reset();
           activations[i]->ShutdownObject();
         } else {
@@ -475,7 +545,7 @@ class WmfVideoEncoder::Impl {
           WideCharToMultiByte(CP_UTF8, 0, name, -1, utf8, sizeof(utf8), nullptr,
                               nullptr);
           LOG_INFO("Media Foundation hardware {} encoder: {}",
-                   hevc_ ? "H.265" : "H.264", utf8);
+                   CodecName(), utf8);
           // The transform's lifetime is now owned by this codec.
           activations[i]->DetachObject();
         }
@@ -484,17 +554,20 @@ class WmfVideoEncoder::Impl {
     }
     CoTaskMemFree(activations);
     reconfigure_ = false;
-    return encoder_ ? S_OK : hr;
+    if (encoder_) return S_OK;
+    // An unavailable adapter must not mask a size rejection on another GPU.
+    return format_rejected ? MF_E_INVALIDMEDIATYPE : hr;
   }
 
   unsigned CacheHeaders(const uint8_t* data,
                         const std::vector<wmf::Nalu>& nalus,
                         unsigned already_present = 0) {
     // HEVC uses consecutive VPS/SPS/PPS types 32..34, AVC uses SPS/PPS 7..8.
+    const bool hevc = codec_ == VideoCodecType::H265;
     unsigned present = 0;
     for (const auto& nalu : nalus) {
-      const int index = nalu.type - (hevc_ ? 32 : 7);
-      if (index < 0 || index >= (hevc_ ? 3 : 2)) continue;
+      const int index = nalu.type - (hevc ? 32 : 7);
+      if (index < 0 || index >= (hevc ? 3 : 2)) continue;
       if (already_present & (1u << index)) continue;
       present |= 1u << index;
       auto& header = parameter_sets_[index];
@@ -505,22 +578,92 @@ class WmfVideoEncoder::Impl {
     return present;
   }
 
-  HRESULT ReadFrame(IMFSample* sample, const RawFrame& raw,
-                    std::vector<EncodedFrame>& frames) {
-    std::vector<uint8_t> bytes;
-    HRESULT hr = wmf::ReadBytes(sample, bytes);
-    if (FAILED(hr)) return hr;
-    const auto nalus = wmf::AnnexBNalus(bytes.data(), bytes.size(), hevc_);
+  enum class Av1Packaging { Unknown, Obu, Ivf };
+
+  HRESULT UnwrapAv1(std::vector<uint8_t>& bytes) {
+    // Intel MFTs can emit IVF, even when MF_MT_SUBTYPE is AV01. Some sessions
+    // start directly with an IVF frame record instead of repeating DKIF.
+    size_t offset = 0;
+    if (bytes.size() >= 4 && std::memcmp(bytes.data(), "DKIF", 4) == 0) {
+      if (bytes.size() < 32 || bytes[4] || bytes[5] ||
+          std::memcmp(bytes.data() + 8, "AV01", 4) != 0)
+        return MF_E_INVALID_STREAM_DATA;
+      offset = bytes[6] | (size_t(bytes[7]) << 8);
+      if (offset < 32 || offset > bytes.size()) return MF_E_INVALID_STREAM_DATA;
+      av1_packaging_ = Av1Packaging::Ivf;
+      if (offset == bytes.size()) return S_FALSE;
+    }
+
+    if (av1_packaging_ == Av1Packaging::Obu) return S_OK;
+    const size_t remaining = bytes.size() - offset;
+    if (remaining > 12) {
+      const auto* p = bytes.data() + offset;
+      const uint32_t length = uint32_t(p[0]) | (uint32_t(p[1]) << 8) |
+                              (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
+      if (length == remaining - 12) {
+        // An unlabelled first record must also contain a valid AV1 picture
+        // or sequence. A coincidental length prefix alone is ambiguous.
+        Av1Sequence sequence;
+        Av1TemporalUnit unit;
+        if (av1_packaging_ == Av1Packaging::Ivf ||
+            (ReadAv1TemporalUnit(p + 12, length, sequence, unit) &&
+             (unit.has_sequence || unit.has_picture))) {
+          av1_packaging_ = Av1Packaging::Ivf;
+          bytes.erase(bytes.begin(), bytes.begin() + offset + 12);
+          return S_OK;
+        }
+      }
+    }
+    if (av1_packaging_ == Av1Packaging::Ivf) return MF_E_INVALID_STREAM_DATA;
+    av1_packaging_ = Av1Packaging::Obu;
+    return S_OK;
+  }
+
+  HRESULT PrepareAv1(std::vector<uint8_t>& bytes, bool& key) {
+    const HRESULT unwrapped = UnwrapAv1(bytes);
+    if (unwrapped != S_OK) return unwrapped;
+    Av1TemporalUnit unit;
+    if (!ReadAv1TemporalUnit(bytes.data(), bytes.size(), av1_sequence_, unit))
+      return MF_E_INVALID_STREAM_DATA;
+    if (!unit.has_picture) return S_FALSE;
+    key = unit.key_frame;
+    if (force_idr_ && !key) return MF_E_INVALID_STREAM_DATA;
+    if (key && av1_sequence_.obu.empty()) {
+      // Some MFTs publish the sequence in the output media type only.
+      ComPtr<IMFMediaType> type;
+      UINT32 length = 0;
+      if (FAILED(encoder_->GetOutputCurrentType(output_id_, &type)) ||
+          FAILED(type->GetBlobSize(MF_MT_MPEG_SEQUENCE_HEADER, &length)) ||
+          !length) return MF_E_INVALID_STREAM_DATA;
+      std::vector<uint8_t> header(length);
+      if (FAILED(type->GetBlob(MF_MT_MPEG_SEQUENCE_HEADER, header.data(), length, nullptr)))
+        return MF_E_INVALID_STREAM_DATA;
+      const size_t offset = length >= 4 && header[0] == 0x81 ? 4 : 0;
+      Av1TemporalUnit config;
+      if (!ReadAv1TemporalUnit(header.data() + offset, length - offset, av1_sequence_, config) ||
+          !config.has_sequence) return MF_E_INVALID_STREAM_DATA;
+    }
+    if (av1_sequence_.obu.empty() ||
+        !config_.av1_level.Allows(av1_sequence_.level_index, av1_sequence_.high_tier))
+      return MF_E_INVALID_STREAM_DATA;
+    if (key && !unit.has_sequence)
+      bytes.insert(bytes.begin(), av1_sequence_.obu.begin(), av1_sequence_.obu.end());
+    return S_OK;
+  }
+
+  HRESULT PrepareNalus(std::vector<uint8_t>& bytes, bool& key) {
+    const bool hevc = codec_ == VideoCodecType::H265;
+    const auto nalus = wmf::AnnexBNalus(bytes.data(), bytes.size(), hevc);
     if (nalus.empty()) return MF_E_INVALID_STREAM_DATA;
-    const bool key =
+    key =
         std::any_of(nalus.begin(), nalus.end(),
-                    [&](const auto& nalu) { return nalu.IsKeySlice(hevc_); });
+                    [&](const auto& nalu) { return nalu.IsKeySlice(hevc); });
     const unsigned present = CacheHeaders(bytes.data(), nalus);
-    if (hevc_ && std::none_of(nalus.begin(), nalus.end(),
+    if (hevc && std::none_of(nalus.begin(), nalus.end(),
                               [](const auto& nalu) { return nalu.type <= 31; }))
       return S_FALSE;  // Parameter sets can precede the coded picture.
     if (force_idr_ && !key) return MF_E_INVALID_STREAM_DATA;
-    const int count = hevc_ ? 3 : 2;
+    const int count = hevc ? 3 : 2;
     if (key && present != (1u << count) - 1) {
       ComPtr<IMFMediaType> type;
       UINT32 size = 0;
@@ -532,7 +675,7 @@ class WmfVideoEncoder::Impl {
         if (SUCCEEDED(type->GetBlob(MF_MT_MPEG_SEQUENCE_HEADER, header.data(),
                                     size, nullptr)))
           CacheHeaders(header.data(),
-                       wmf::AnnexBNalus(header.data(), size, hevc_), present);
+                       wmf::AnnexBNalus(header.data(), size, hevc), present);
       }
       std::vector<uint8_t> headers;
       for (int i = 0; i < count; ++i) {
@@ -542,13 +685,24 @@ class WmfVideoEncoder::Impl {
       }
       bytes.insert(bytes.begin(), headers.begin(), headers.end());
     }
+    return S_OK;
+  }
+
+  HRESULT ReadFrame(IMFSample* sample, const RawFrame& raw,
+                    std::vector<EncodedFrame>& frames) {
+    std::vector<uint8_t> bytes;
+    HRESULT hr = wmf::ReadBytes(sample, bytes);
+    if (FAILED(hr)) return hr;
+    bool key = false;
+    hr = codec_ == VideoCodecType::AV1 ? PrepareAv1(bytes, key) : PrepareNalus(bytes, key);
+    if (hr != S_OK) return hr;
     EncodedFrame frame(bytes.data(), bytes.size(), raw.Width(), raw.Height());
     frame.SetEncodedWidth(raw.Width());
     frame.SetEncodedHeight(raw.Height());
     frame.SetFrameType(key ? kVideoFrameKey : kVideoFrameDelta);
     frame.SetCapturedTimestamp(raw.CapturedTimestamp());
     frame.SetEncodedTimestamp(clock_->CurrentTime());
-    if (!hevc_) {
+    if (codec_ == VideoCodecType::H264) {
       parser_.ParseBitstream(bytes.data(), bytes.size());
       if (const auto qp = parser_.GetLastSliceQp())
         frame.SetQp(*qp, 0, 51, false);
@@ -558,6 +712,59 @@ class WmfVideoEncoder::Impl {
       ObserveBufferSize(config_.init_bitrate, key);
     force_idr_ = false;
     return S_OK;
+  }
+
+  // Give the asynchronous MFT its own pooled surface so the capture slot can
+  // immediately be reused or read by another viewer. Both devices are identical.
+  HRESULT CreateSurfaceSample(const RawFrame& raw, LONGLONG time, LONGLONG duration,
+                              ComPtr<IMFSample>& sample) {
+    HRESULT hr = surface_allocator_->AllocateSample(&sample);
+    ComPtr<IMFMediaBuffer> buffer;
+    ComPtr<IMFDXGIBuffer> dxgi;
+    ComPtr<ID3D11Texture2D> target;
+    UINT index = 0;
+    if (SUCCEEDED(hr)) hr = sample->GetBufferByIndex(0, &buffer);
+    if (SUCCEEDED(hr)) hr = buffer.As(&dxgi);
+    if (SUCCEEDED(hr)) hr = dxgi->GetResource(IID_PPV_ARGS(&target));
+    if (SUCCEEDED(hr)) hr = dxgi->GetSubresourceIndex(&index);
+    if (FAILED(hr)) return hr;
+    D3D11_TEXTURE2D_DESC target_desc{};
+    target->GetDesc(&target_desc);
+    ComPtr<ID3D11Device> target_device;
+    target->GetDevice(&target_device);
+    if (target_device.Get() != capture_device_.Get() ||
+        target_desc.Format != DXGI_FORMAT_NV12 || target_desc.Width < raw.Width() ||
+        target_desc.Height < raw.Height()) return E_INVALIDARG;
+    ComPtr<ID3D11DeviceContext> context;
+    capture_device_->GetImmediateContext(&context);
+    if (const auto* native = raw.NativeFrame()) {
+      if (native->type != MiniRtcNativeVideoFrameD3D11Nv12) return E_INVALIDARG;
+      auto* texture = static_cast<ID3D11Texture2D*>(native->payload.d3d11_nv12.texture);
+      ComPtr<ID3D11Device> device;
+      texture->GetDevice(&device);
+      D3D11_TEXTURE2D_DESC desc{};
+      texture->GetDesc(&desc);
+      if (device.Get() != capture_device_.Get() || desc.Format != DXGI_FORMAT_NV12 ||
+          desc.Width != raw.Width() || desc.Height != raw.Height()) return E_INVALIDARG;
+      ComPtr<IDXGIKeyedMutex> mutex;
+      hr = texture->QueryInterface(IID_PPV_ARGS(&mutex));
+      if (FAILED(hr)) return hr;
+      hr = mutex->AcquireSync(0, 100);
+      if (hr != S_OK) return FAILED(hr) ? hr : E_FAIL;
+      context->CopySubresourceRegion(target.Get(), index, 0, 0, 0, texture, 0, nullptr);
+      hr = mutex->ReleaseSync(0);
+      if (FAILED(hr)) return hr;
+    } else {
+      // Occasional CPU-composited cursor frames should not recreate the encoder.
+      if (target_desc.Width != raw.Width() || target_desc.Height != raw.Height())
+        return wmf::CreateSample(raw.Buffer(), size_t(raw.Width()) * raw.Height() * 3 / 2,
+                                 time, duration, sample);
+      context->UpdateSubresource(target.Get(), index, nullptr, raw.Buffer(), raw.Width(), 0);
+    }
+    hr = capture_device_->GetDeviceRemovedReason();
+    if (SUCCEEDED(hr)) hr = buffer->SetCurrentLength(static_cast<DWORD>(raw.Width() * raw.Height() * 3 / 2));
+    if (SUCCEEDED(hr)) hr = sample->SetSampleTime(time);
+    return SUCCEEDED(hr) ? sample->SetSampleDuration(duration) : hr;
   }
 
   HRESULT EncodeHardware(const RawFrame& raw,
@@ -582,8 +789,9 @@ class WmfVideoEncoder::Impl {
         raw.CapturedTimestamp(), clock_->CurrentTimeUs(), input_frame_rate_);
     size_t input_size = 0;
     GetNv12FrameSize(raw.Width(), raw.Height(), &input_size);
-    HRESULT hr = wmf::CreateSample(raw.Buffer(), input_size, timing.time_100ns,
-                                   timing.duration_100ns, input);
+    HRESULT hr = capture_device_
+        ? CreateSurfaceSample(raw, timing.time_100ns, timing.duration_100ns, input)
+        : wmf::CreateSample(raw.Buffer(), input_size, timing.time_100ns, timing.duration_100ns, input);
     if (FAILED(hr)) return hr;
     const auto deadline =
         std::chrono::steady_clock::now() + std::chrono::seconds(2);
@@ -617,7 +825,7 @@ class WmfVideoEncoder::Impl {
       ComPtr<IMFSample> output;
       hr = wmf::ReadOutput(encoder_.Get(), output_id_, output);
       if (hr == MF_E_TRANSFORM_STREAM_CHANGE) {
-        const GUID& codec = hevc_ ? MFVideoFormat_HEVC : MFVideoFormat_H264;
+        const GUID& codec = wmf::VideoSubtype(codec_);
         for (DWORD i = 0;; ++i) {
           ComPtr<IMFMediaType> type;
           hr = encoder_->GetOutputAvailableType(output_id_, i, &type);
@@ -650,7 +858,12 @@ class WmfVideoEncoder::Impl {
 
   wmf::CodecThread worker_;
   std::shared_ptr<SystemClock> clock_;
-  const bool hevc_;
+  const VideoCodecType codec_;
+  Av1Sequence av1_sequence_;
+  Av1Packaging av1_packaging_ = Av1Packaging::Unknown;
+  const ComPtr<ID3D11Device> capture_device_;
+  ComPtr<IMFDXGIDeviceManager> device_manager_;
+  ComPtr<IMFVideoSampleAllocatorEx> surface_allocator_;
   MediaCodecConfig config_;
   ComPtr<IMFTransform> encoder_;
   ComPtr<MftEventReader> event_reader_;
@@ -674,16 +887,21 @@ class WmfVideoEncoder::Impl {
   EncoderSampleClock sample_clock_;
   std::array<std::vector<uint8_t>, 3> parameter_sets_;
   H264BitstreamParser parser_;
-  std::unique_ptr<OpenH264Encoder> fallback_;
+  std::unique_ptr<MediaCodec> fallback_;
+  std::atomic<bool> using_svt_{false};
 };
 
 WmfVideoEncoder::WmfVideoEncoder(std::shared_ptr<SystemClock> clock,
-                                 VideoCodecType codec)
-    : impl_(std::make_unique<Impl>(std::move(clock), codec)) {}
+                                 VideoCodecType codec, ID3D11Device* capture_device)
+    : impl_(std::make_unique<Impl>(std::move(clock), codec, capture_device)) {}
 WmfVideoEncoder::~WmfVideoEncoder() = default;
 
+bool WmfVideoEncoder::SupportsNativeFrameInput(MiniRtcNativeVideoFrameType type) const {
+  return impl_->capture_device_ && type == MiniRtcNativeVideoFrameD3D11Nv12;
+}
+
 bool WmfVideoEncoder::IsSupported(VideoCodecType codec) {
-  if (codec == VideoCodecType::H265) {
+  if (codec == VideoCodecType::H265 || codec == VideoCodecType::AV1) {
     // A registered encoder may reject NV12 / Main or fail to start. Probe
     // with the same initial configuration used by native sessions.
     WmfVideoEncoder probe(std::make_shared<SystemClock>(), codec);
@@ -695,7 +913,7 @@ bool WmfVideoEncoder::IsSupported(VideoCodecType codec) {
   return worker.Call([] {
     IMFActivate** activations = nullptr;
     UINT32 count = 0;
-    const HRESULT hr = EnumerateEncoders(false, &activations, &count);
+    const HRESULT hr = EnumerateEncoders(VideoCodecType::H264, &activations, &count);
     for (UINT32 i = 0; i < count; ++i) activations[i]->Release();
     CoTaskMemFree(activations);
     return SUCCEEDED(hr) && count > 0;
@@ -703,22 +921,62 @@ bool WmfVideoEncoder::IsSupported(VideoCodecType codec) {
 }
 
 int WmfVideoEncoder::Init(const MediaCodecConfig& config) {
-  if (!ValidConfig(config)) return -1;
-  return impl_->worker_.Call([&] {
+  auto bounded = config;
+  const auto [width, height] = FitVideoResolution(
+      config.init_width, config.init_height, 0, 0, GetEncoderResolutionLimits());
+  bounded.init_width = width;
+  bounded.init_height = height;
+  if (!ValidConfig(bounded)) return -1;
+  resolution_selector_ = {};
+  impl_->worker_.Call([&] {
+    impl_->Reset();
     impl_->fallback_.reset();
-    impl_->config_ = config;
+    impl_->using_svt_ = false;
+    impl_->initialized_ = false;
+    impl_->config_ = bounded;
     impl_->input_frame_rate_ = config.max_frame_rate;
     impl_->config_.init_bitrate =
         ClampEncoderTargetBitrate(config.init_bitrate, config.max_bitrate);
-    impl_->initialized_ = SUCCEEDED(impl_->Initialize());
-    return impl_->initialized_ ? 0 : -1;
   });
+  impl_->initialized_ = PrepareEncodeResolution(width, height).first > 0;
+  return impl_->initialized_ ? 0 : -1;
+}
+
+VideoResolutionLimits WmfVideoEncoder::GetEncoderResolutionLimits() const {
+  return impl_->using_svt_ ? SvtAv1Encoder::ResolutionLimits() : VideoResolutionLimits{8192, 8192};
+}
+
+bool WmfVideoEncoder::SupportsInputFrameRateUpdates() const {
+  return !impl_->using_svt_;
+}
+
+std::pair<int, int> WmfVideoEncoder::PrepareEncodeResolution(int width, int height) {
+  const auto limits = GetEncoderResolutionLimits();
+  if (impl_->using_svt_) return FitVideoResolution(width, height, 0, 0, limits);
+  auto size = resolution_selector_.Select(width, height, limits, [&](int w, int h) {
+    return impl_->worker_.Call([&] {
+      if (impl_->fallback_ || (impl_->encoder_ && impl_->config_.init_width == w &&
+                               impl_->config_.init_height == h && !impl_->reconfigure_))
+        return EncoderSizeSupport::Supported;
+      impl_->config_.init_width = w;
+      impl_->config_.init_height = h;
+      const HRESULT hr = impl_->Initialize();
+      if (SUCCEEDED(hr)) return EncoderSizeSupport::Supported;
+      return hr == MF_E_INVALIDMEDIATYPE || hr == E_INVALIDARG
+                 ? EncoderSizeSupport::Unsupported : EncoderSizeSupport::Unavailable;
+    });
+  });
+  // After device loss, let Encode switch to the negotiated software codec.
+  if (!size.first && impl_->initialized_ && impl_->codec_ != VideoCodecType::H265 && !impl_->capture_device_)
+    return FitVideoResolution(width, height, 0, 0, limits);
+  return size;
 }
 
 int WmfVideoEncoder::Encode(const RawFrame& raw,
                            std::function<int(const EncodedFrame&)> callback) {
   size_t size = 0;
-  if (!raw.Buffer() || raw.Width() > 8192 || raw.Height() > 8192 ||
+  if ((!raw.Buffer() && !(raw.NativeFrame() && SupportsNativeFrameInput(raw.NativeFrame()->type))) ||
+      raw.Width() > 8192 || raw.Height() > 8192 ||
       !GetNv12FrameSize(raw.Width(), raw.Height(), &size) || raw.Size() < size)
     return -1;
   std::vector<EncodedFrame> frames;
@@ -727,24 +985,37 @@ int WmfVideoEncoder::Encode(const RawFrame& raw,
     if (!impl_->fallback_) {
       const HRESULT hr = impl_->EncodeHardware(raw, frames);
       if (SUCCEEDED(hr)) return 0;
-      if (impl_->hevc_) {
+      if (impl_->capture_device_) {
+        LOG_WARN("Quick Sync surface encoding failed (0x{:08x})", static_cast<uint32_t>(hr));
+        return -1;  // The selector retries this frame on the previous path.
+      }
+      if (impl_->codec_ == VideoCodecType::H265) {
         LOG_WARN("Media Foundation HEVC encoding failed (0x{:08x})",
                  static_cast<uint32_t>(hr));
         impl_->Reset();
         impl_->reconfigure_ = true;
         return -1;
       }
-      LOG_WARN(
-          "Media Foundation hardware encoding failed (0x{:08x}); using "
-          "OpenH264",
-          static_cast<uint32_t>(hr));
       impl_->Reset();
-      impl_->fallback_ = std::make_unique<OpenH264Encoder>(impl_->clock_);
+      if (impl_->codec_ == VideoCodecType::AV1) {
+        impl_->fallback_ = std::make_unique<SvtAv1Encoder>(impl_->clock_);
+        impl_->config_.average_bitrate = impl_->config_.init_bitrate;
+      } else {
+        impl_->fallback_ = std::make_unique<OpenH264Encoder>(impl_->clock_);
+      }
+      LOG_WARN("Media Foundation hardware encoding failed (0x{:08x}); using {}",
+               static_cast<uint32_t>(hr), impl_->fallback_->GetEncoderName());
       if (impl_->fallback_->Init(impl_->config_) != 0) {
         impl_->fallback_.reset();
         return -1;
       }
-      impl_->fallback_->SetTargetFrameRate(impl_->input_frame_rate_);
+      if (impl_->codec_ == VideoCodecType::AV1) {
+        impl_->using_svt_ = true;
+        if (impl_->fallback_->PrepareEncodeResolution(raw.Width(), raw.Height()) !=
+            std::make_pair(int(raw.Width()), int(raw.Height()))) return -1;
+      } else {
+        impl_->fallback_->SetTargetFrameRate(impl_->input_frame_rate_);
+      }
     }
     return impl_->fallback_->Encode(raw, [&](const EncodedFrame& frame) {
       frames.push_back(frame);
@@ -831,8 +1102,8 @@ int WmfVideoEncoder::GetResolution(int* width, int* height) const {
 std::string WmfVideoEncoder::GetEncoderName() const {
   return impl_->worker_.Call([&]() -> std::string {
     if (impl_->fallback_) return impl_->fallback_->GetEncoderName();
-    return impl_->hevc_ ? "Media Foundation (H.265, HW)"
-                        : "Media Foundation (H.264, HW)";
+    return impl_->capture_device_ ? std::string("Quick Sync (") + impl_->CodecName() + ")"
+                                  : std::string("Media Foundation (") + impl_->CodecName() + ", HW)";
   });
 }
 }  // namespace minirtc

@@ -1,4 +1,9 @@
 #include "peer_connection.h"
+#include "video_frame_rate.h"
+
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 
 #include <chrono>
 #include <array>
@@ -67,10 +72,6 @@ const char* SignalStatusToString(MiniRtcSignalStatus status) {
 
 bool IsValidTurnMode(MiniRtcTurnMode mode) {
   return mode >= MiniRtcTurnMode::MiniRtcTurnDisabled && mode <= MiniRtcTurnMode::MiniRtcTurnForceTcp;
-}
-
-int NormalizeVideoFrameRate(int frame_rate) {
-  return (frame_rate >= 15 && frame_rate <= 240) ? frame_rate : 60;
 }
 
 MiniRtcVideoContentType ParseVideoContentType(const std::string& value) {
@@ -374,6 +375,13 @@ int PeerConnection::Init(PeerConnectionParams params) {
           return;
         }
       }
+      if ((t == "join_delivery" || t == "user_join_transmission") && j.contains("request_id")) {
+        std::lock_guard lock(signal_status_mutex_);
+        const auto it = outgoing_joins_.find(j.value("transmission_id", ""));
+        if (it == outgoing_joins_.end() || j["request_id"] != it->second.id) return;
+        if (t == "user_join_transmission")
+          outgoing_joins_.erase(it);
+      }
       if (internal_signal_types_.find(t) != internal_signal_types_.end()) {
         ProcessSignal(msg);
         return;
@@ -507,6 +515,13 @@ int PeerConnection::Login() {
       ? json{{"type", "login"}, {"user_id", user_id_with_pwd_}}
       : reconnect_login_.Request(user_id_with_pwd_, now);
   if (announcements_) announcements_->PrepareLogin(message, uri_, user_id_);
+  message["join_delivery_version"] = 1;
+  message["heartbeat_version"] = 1;
+#if defined(__ANDROID__) || defined(__OHOS__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+  message["heartbeat_profile"] = "mobile";
+#else
+  message["heartbeat_profile"] = "desktop";
+#endif
   message["session_resume_version"] = 1;
   message["ice_config_version"] = 1;
   legacy_turn_config_.reset();
@@ -533,10 +548,17 @@ int PeerConnection::SendJoinRequestLocked(
   json message = {{"type", "join_transmission"},
                   {"user_id", user_id_},
                   {"transmission_id", transmission_id}};
+  if (join_delivery_enabled_) {
+    const auto target = transmission_id.substr(0, transmission_id.find('@'));
+    const auto id = std::to_string(++join_sequence_);
+    outgoing_joins_[target] = {id, std::chrono::steady_clock::now()};
+    message["request_id"] = id;
+  }
   remote_transmission_id_ = transmission_id;
 
   if (ws_transport_) {
     ws_transport_->Send(message.dump());
+    if (join_delivery_enabled_) ws_transport_->VerifyConnection();
 #ifndef NDEBUG
     ws_transport_->TraceSignal("join_submitted");
 #endif
@@ -581,6 +603,7 @@ int PeerConnection::Leave(const std::string& transmission_id) {
   {
     std::lock_guard<std::mutex> lock(signal_status_mutex_);
     signal_status = signal_status_;
+    outgoing_joins_.erase(transmission_id.substr(0, transmission_id.find('@')));
     if (pending_join_transmission_id_) {
       LOG_INFO("Cancel queued join transmission");
       pending_join_transmission_id_.reset();
@@ -641,11 +664,7 @@ int PeerConnection::DisconnectPeer(const std::string& transmission_id,
       result = 0;
     }
   }
-  if (RetirePeerConnection(remote_user_id, connection,
-                           MiniRtcConnectionStatus::MiniRtcConnectionClosed) && on_connection_status_) {
-    on_connection_status_(MiniRtcConnectionStatus::MiniRtcConnectionClosed, remote_user_id.data(),
-                          remote_user_id.size(), user_data_);
-  }
+  RetirePeerConnection(remote_user_id, connection, MiniRtcConnectionClosed);
   return result;
 }
 
@@ -673,6 +692,10 @@ int PeerConnection::Destroy() {
     pending_join_transmission_id_.reset();
     leave_ = true;
   }
+  {
+    std::unique_lock lock(peer_connection_map_mutex_);
+    destroying_ = true;
+  }
   ClearPeerConnections("destroy peer connection");
   StopIceWorker();
   if (ws_transport_) {
@@ -699,6 +722,20 @@ PeerConnection::CreateManagedPeerConnection(const std::string& remote_user_id,
                                             const ConnectionInfo& info) {
   auto weak_connection = std::make_shared<std::weak_ptr<ConnectionInterface>>();
   ConnectionCallbacks callbacks = connection_callbacks_;
+  {
+    std::lock_guard lock(signal_status_mutex_);
+    auto attempt = outgoing_joins_.find(remote_user_id);
+    if (attempt != outgoing_joins_.end() && remote_user_id == info.transmission_id) {
+      callbacks.on_first_video_frame = [ws = std::weak_ptr<WsClient>(ws_transport_),
+          tx = info.transmission_id, join = attempt->second] {
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - join.submitted).count();
+        if (auto socket = ws.lock(); socket && socket->GetStatus() == WsOpened)
+          socket->Send(json{{"type", "join_first_frame"}, {"transmission_id", tx},
+                            {"request_id", join.id}, {"elapsed_ms", elapsed}}.dump());
+      };
+    }
+  }
   if (!info.route_generation.empty()) {
     callbacks.on_selected_route =
         [this, remote_user_id, weak_connection, tx = info.transmission_id,
@@ -718,49 +755,23 @@ PeerConnection::CreateManagedPeerConnection(const std::string& remote_user_id,
   }
   callbacks.on_connection_status = [this, remote_user_id, weak_connection](
                                        MiniRtcConnectionStatus status,
-                                       const char* peer_id, size_t peer_id_size,
-                                       void* user_data) {
-    auto connection = weak_connection->lock();
-    if (!connection) {
-      return;
-    }
-
-    if (direct_ && IsTerminalConnectionStatus(status) &&
-        direct_terminal_reported_.exchange(true))
-      return;
-    if (direct_ && !IsTerminalConnectionStatus(status) && direct_closing_)
-      return;
+                                       const char*, size_t, void*) {
+    const auto connection = weak_connection->lock();
+    if (!connection) return;
     if (IsTerminalConnectionStatus(status)) {
-      // Retiring first serializes terminal transport callbacks against an
-      // explicit leave or a bulk clear. The ICE worker owns an extra strong
-      // reference and shuts the transport down before releasing it, so a
-      // libnice callback can never destroy and join its own worker thread.
-      if (!RetirePeerConnection(remote_user_id, connection, status)) {
-        return;
-      }
-      if (on_connection_status_) {
-        on_connection_status_(status, peer_id, peer_id_size, user_data);
-      }
+      RetirePeerConnection(remote_user_id, connection, status);
       return;
     }
-
-    if (!IsCurrentPeerConnection(remote_user_id, connection)) {
-      // A managed connection can be removed before its transport finishes
-      // shutting down. Ignore those late callbacks so callers observe one
-      // authoritative terminal transition for that connection generation.
-      return;
-    }
-
-    if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
-      {
-        std::unique_lock lock(peer_connection_map_mutex_);
-        connected_peers_.insert(remote_user_id);
-      }
-      ReportSessions();
-    }
-    if (on_connection_status_) {
-      on_connection_status_(status, peer_id, peer_id_size, user_data);
-    }
+    std::unique_lock lock(peer_connection_map_mutex_);
+    const auto current = peer_connection_map_.find(remote_user_id);
+    if (current == peer_connection_map_.end() || current->second != connection ||
+        (direct_ && direct_closing_)) return;
+    if (status == MiniRtcConnectionConnected)
+      connected_peers_.insert(remote_user_id);
+    pending_statuses_.emplace_back(status, remote_user_id);
+    DrainConnectionStatuses(lock);
+    lock.unlock();
+    if (status == MiniRtcConnectionConnected) ReportSessions();
   };
 
   std::shared_ptr<ConnectionInterface> connection;
@@ -776,40 +787,59 @@ PeerConnection::CreateManagedPeerConnection(const std::string& remote_user_id,
   return connection;
 }
 
-bool PeerConnection::RetirePeerConnection(
+// An ICE callback may race a new join for the same ID. Order notifications
+// while updating the map, but let callbacks send data or disconnect reentrantly.
+void PeerConnection::DrainConnectionStatuses(std::unique_lock<std::shared_mutex>& lock) {
+  if (dispatching_statuses_) return;
+  dispatching_statuses_ = true;
+  while (!pending_statuses_.empty()) {
+    auto [status, id] = std::move(pending_statuses_.front());
+    pending_statuses_.pop_front();
+    lock.unlock();
+    try {
+      if (on_connection_status_)
+        on_connection_status_(status, id.data(), id.size(), user_data_);
+    } catch (...) {
+      LOG_ERROR("Connection status callback failed");
+    }
+    lock.lock();
+  }
+  dispatching_statuses_ = false;
+}
+
+void PeerConnection::QueueTransportCleanup(
+    const std::shared_ptr<ConnectionInterface>& connection) {
+  // The worker serializes teardown with ICE work already in progress. It
+  // drains this queue before it stops, so a transport never joins itself.
+  std::lock_guard lock(ice_work_mutex_);
+  terminal_connection_cleanup_queue_.push(connection);
+  ice_work_cv_.notify_one();
+}
+
+void PeerConnection::RetirePeerConnection(
     const std::string& remote_user_id,
     const std::shared_ptr<ConnectionInterface>& connection,
     MiniRtcConnectionStatus status) {
   std::unique_lock lock(peer_connection_map_mutex_);
-  auto it = peer_connection_map_.find(remote_user_id);
-  if (it != peer_connection_map_.end() && it->second == connection) {
-    {
-      // Queue the strong reference before erasing the map entry. Destroy()
-      // clears the map before stopping the worker, so this lock ordering also
-      // prevents a terminal callback from enqueueing after the worker exits.
-      std::lock_guard<std::mutex> work_lock(ice_work_mutex_);
-      if (!ice_worker_running_.load()) {
-        return false;
-      }
-      terminal_connection_cleanup_queue_.push(connection);
-    }
-    peer_connection_map_.erase(it);
-    connected_peers_.erase(remote_user_id);
-    session_routes_.erase(remote_user_id);
-    auto ticket = session_tickets_.find(remote_user_id);
-    if (ticket != session_tickets_.end()) {
-      auto report = ticket->second;
-      report["type"] = "session_report"; report["alive"] = false;
-      if (ws_transport_ && ws_transport_->GetStatus() == WsStatus::WsOpened)
-        ws_transport_->Send(report.dump());
-      session_tickets_.erase(ticket);
-    }
-    LOG_INFO("Retire peer connection after status [{}]",
-             ConnectionStatusToString(status));
-    ice_work_cv_.notify_one();
-    return true;
+  const auto it = peer_connection_map_.find(remote_user_id);
+  if (it == peer_connection_map_.end() || it->second != connection) return;
+  QueueTransportCleanup(connection);
+  peer_connection_map_.erase(it);
+  connected_peers_.erase(remote_user_id);
+  session_routes_.erase(remote_user_id);
+  auto ticket = session_tickets_.find(remote_user_id);
+  if (ticket != session_tickets_.end()) {
+    auto report = ticket->second;
+    report["type"] = "session_report"; report["alive"] = false;
+    if (ws_transport_ && ws_transport_->GetStatus() == WsStatus::WsOpened)
+      ws_transport_->Send(report.dump());
+    session_tickets_.erase(ticket);
   }
-  return false;
+  LOG_INFO("Retire peer connection after status [{}]", ConnectionStatusToString(status));
+  if (!direct_ || !direct_terminal_reported_.exchange(true)) {
+    pending_statuses_.emplace_back(status, remote_user_id);
+    DrainConnectionStatuses(lock);
+  }
 }
 
 bool PeerConnection::IsCurrentPeerConnection(
@@ -822,36 +852,35 @@ bool PeerConnection::IsCurrentPeerConnection(
 
 std::shared_ptr<ConnectionInterface>
 PeerConnection::ReplaceOrCreatePeerConnection(const std::string& remote_user_id,
-                                              const char* context,
+                                              ConnectionOrigin origin,
                                               const ConnectionInfo& info) {
-  std::shared_ptr<ConnectionInterface> replaced;
-  std::shared_ptr<ConnectionInterface> connection;
+  auto connection = CreateManagedPeerConnection(remote_user_id, info);
+  const int init_result = connection->Init();
   {
     std::unique_lock lock(peer_connection_map_mutex_);
+    if (destroying_) return nullptr;
     auto it = peer_connection_map_.find(remote_user_id);
     if (it != peer_connection_map_.end()) {
-      replaced = it->second;
-      peer_connection_map_.erase(it);
-      LOG_WARN("Replace existing peer connection on {}", context);
+      QueueTransportCleanup(it->second);
+      // A fresh incoming join starts a new controller session. A replacement
+      // offer on the viewer side continues the existing viewing session.
+      if (origin == ConnectionOrigin::Join)
+        pending_statuses_.emplace_back(MiniRtcConnectionClosed, remote_user_id);
+      LOG_WARN("Replacing existing peer connection");
     }
     connected_peers_.erase(remote_user_id);
     session_routes_.erase(remote_user_id);
-
-    connection = CreateManagedPeerConnection(remote_user_id, info);
-    peer_connection_map_.emplace(remote_user_id, connection);
+    auto ticket = pending_session_tickets_.extract(remote_user_id);
+    if (!ticket.empty())
+      session_tickets_[remote_user_id] = std::move(ticket.mapped());
+    else if (origin == ConnectionOrigin::Join)
+      session_tickets_.erase(remote_user_id);
+    peer_connection_map_[remote_user_id] = connection;
+    DrainConnectionStatuses(lock);
   }
 
-  if (replaced) {
-    replaced->ReleaseAllIceTransmission();
-  }
-
-  if (connection && connection->Init() != 0) {
-    if (RetirePeerConnection(remote_user_id, connection,
-                             MiniRtcConnectionStatus::MiniRtcConnectionFailed) &&
-        on_connection_status_) {
-      on_connection_status_(MiniRtcConnectionStatus::MiniRtcConnectionFailed, remote_user_id.data(),
-                            remote_user_id.size(), user_data_);
-    }
+  if (init_result != 0) {
+    RetirePeerConnection(remote_user_id, connection, MiniRtcConnectionFailed);
     return nullptr;
   }
 
@@ -859,35 +888,20 @@ PeerConnection::ReplaceOrCreatePeerConnection(const std::string& remote_user_id,
 }
 
 void PeerConnection::ClearPeerConnections(const char* reason) {
-  std::vector<std::pair<std::string, std::shared_ptr<ConnectionInterface>>>
-      connections;
-  {
-    std::unique_lock lock(peer_connection_map_mutex_);
-    for (auto& [remote_user_id, connection] : peer_connection_map_) {
-      if (connection) {
-        connections.emplace_back(remote_user_id, connection);
-      }
-    }
-    peer_connection_map_.clear();
-    connected_peers_.clear();
-    session_tickets_.clear();
-    session_routes_.clear();
+  std::unique_lock lock(peer_connection_map_mutex_);
+  if (!peer_connection_map_.empty())
+    LOG_INFO("Clear [{}] peer connection(s), reason=[{}]", peer_connection_map_.size(), reason);
+  for (const auto& [id, connection] : peer_connection_map_) {
+    QueueTransportCleanup(connection);
+    if (!direct_ || !direct_terminal_reported_.exchange(true))
+      pending_statuses_.emplace_back(MiniRtcConnectionClosed, id);
   }
-
-  if (connections.empty()) {
-    return;
-  }
-
-  LOG_INFO("Clear [{}] peer connection(s), reason=[{}]", connections.size(),
-           reason);
-  for (auto& [remote_user_id, connection] : connections) {
-    if (on_connection_status_ &&
-        (!direct_ || !direct_terminal_reported_.exchange(true))) {
-      on_connection_status_(MiniRtcConnectionStatus::MiniRtcConnectionClosed, remote_user_id.data(),
-                            remote_user_id.size(), user_data_);
-    }
-    connection->ReleaseAllIceTransmission();
-  }
+  peer_connection_map_.clear();
+  connected_peers_.clear();
+  session_tickets_.clear();
+  pending_session_tickets_.clear();
+  session_routes_.clear();
+  DrainConnectionStatuses(lock);
 }
 
 void PeerConnection::ReportSessions(bool replay_routes) {
@@ -1118,6 +1132,13 @@ int PeerConnection::SendSignalMessage(const char* message, size_t size) {
   return 0;
 }
 
+int PeerConnection::VerifySignal() {
+  if (!ws_transport_) return -1;
+  if (GetSignalStatus() == MiniRtcSignalStatus::MiniRtcSignalConnected)
+    ws_transport_->VerifyConnection();
+  return 0;
+}
+
 int PeerConnection::ForceSignalReconnect() {
   if (!ws_transport_) {
     LOG_ERROR("Websocket transport is unavailable");
@@ -1126,6 +1147,7 @@ int PeerConnection::ForceSignalReconnect() {
   // A live WebSocket can still have a failed login. Only an authenticated
   // signaling connection is a no-op; the transport status alone is not enough.
   if (MiniRtcSignalStatus::MiniRtcSignalConnected == GetSignalStatus()) {
+    ws_transport_->VerifyConnection();
     return 0;
   }
   ws_transport_->ForceReconnect();
@@ -1262,8 +1284,9 @@ void PeerConnection::ProcessSignal(const std::string& signal) {
       const auto remote = user_id_ == host ? guest : host;
       {
         std::unique_lock lock(peer_connection_map_mutex_);
-        session_tickets_[remote] = j;
-        connected_peers_.erase(remote);
+        // A late terminal callback from the old ICE transport must never
+        // report alive=false with the new join's ticket.
+        pending_session_tickets_[remote] = std::move(j);
       }
       // Tickets precede SDP on a new connection. Confirm after ICE connects.
       break;
@@ -1272,6 +1295,9 @@ void PeerConnection::ProcessSignal(const std::string& signal) {
       break;
     case "login"_H: {
       if (j["status"].get<std::string>() == "success") {
+        received_delivery_ids_.clear();
+        if (ws_transport_ && j.contains("heartbeat_seconds") && j["heartbeat_seconds"].is_number_integer())
+          ws_transport_->UseServerHeartbeat(j["heartbeat_seconds"].get<int>());
         per_connection_ice_config_ =
             j.contains("ice_config_version") && j["ice_config_version"] == 1;
         ApplyTurnCredentials(j);
@@ -1304,6 +1330,8 @@ void PeerConnection::ProcessSignal(const std::string& signal) {
         LOG_DEBUG("Local user id: [{}]", user_id_);
         {
           std::lock_guard<std::mutex> lock(signal_status_mutex_);
+          outgoing_joins_.clear();
+          join_delivery_enabled_ = j.contains("join_delivery_version") && j["join_delivery_version"] == 1;
           signal_status_ = MiniRtcSignalStatus::MiniRtcSignalConnected;
           if (pending_join_transmission_id_) {
             std::string transmission_id =
@@ -1316,6 +1344,12 @@ void PeerConnection::ProcessSignal(const std::string& signal) {
                           user_id_.size(), user_data_);
         ReportSessions(true);
       } else if (j["status"].get<std::string>() == "fail") {
+        const auto code = j.value("error_code", "");
+        if (code == "CREDENTIAL_SERVICE_BUSY" || code == "CREDENTIAL_RATE_LIMITED" ||
+            code == "AUTHENTICATION_THROTTLED") {
+          if (ws_transport_) ws_transport_->RetryAfter(j.value("retry_after", 1));
+          break;
+        }
         if (!on_signal_exchange_ && reconnect_login_.RetryPassword()) {
           LOG_INFO("Reconnect credential rejected; retrying password login");
           Login();
@@ -1368,13 +1402,22 @@ void PeerConnection::ProcessSignal(const std::string& signal) {
           break;
         }
 
+        if (ws_transport_ && j.contains("delivery_id") && j["delivery_id"].is_string()) {
+          const auto id = j["delivery_id"].get<std::string>();
+          ws_transport_->Send(json{{"type", "join_receipt"}, {"delivery_id", id},
+              {"transmission_id", transmission_id}, {"user_id", remote_user_id}}.dump());
+          if (std::find(received_delivery_ids_.begin(), received_delivery_ids_.end(), id) !=
+              received_delivery_ids_.end()) break;
+          received_delivery_ids_.push_back(id);
+          if (received_delivery_ids_.size() > 256) received_delivery_ids_.pop_front();
+        }
         ConnectionInfo info;
         if (!BuildConnectionInfo(j, transmission_id, remote_user_id, info)) {
           on_connection_status_(MiniRtcConnectionStatus::MiniRtcConnectionFailed, remote_user_id.data(),
                                 remote_user_id.size(), user_data_);
           break;
         }
-        if (!ReplaceOrCreatePeerConnection(remote_user_id, "join", info)) break;
+        if (!ReplaceOrCreatePeerConnection(remote_user_id, ConnectionOrigin::Join, info)) break;
 
         IceWorkMsg msg;
         msg.type = IceWorkMsg::Type::UserJoinTransmission;
@@ -1387,10 +1430,17 @@ void PeerConnection::ProcessSignal(const std::string& signal) {
     }
     case "user_leave_transmission"_H: {
       std::string remote_user_id = j["user_id"];
-      IceWorkMsg msg;
-      msg.type = IceWorkMsg::Type::UserLeaveTransmission;
-      msg.remote_user_id = remote_user_id;
-      PushIceWorkMsg(msg);
+      std::shared_ptr<ConnectionInterface> connection;
+      {
+        std::unique_lock lock(peer_connection_map_mutex_);
+        pending_session_tickets_.erase(remote_user_id);
+        const auto it = peer_connection_map_.find(remote_user_id);
+        if (it == peer_connection_map_.end()) break;
+        connection = it->second;
+      }
+      // Claim the departing generation in signaling order. Only its transport
+      // cleanup needs to wait for the ICE worker.
+      RetirePeerConnection(remote_user_id, connection, MiniRtcConnectionClosed);
 
       break;
     }
@@ -1417,7 +1467,7 @@ void PeerConnection::ProcessSignal(const std::string& signal) {
                                 remote_user_id.size(), user_data_);
           break;
         }
-        if (!ReplaceOrCreatePeerConnection(remote_user_id, "offer", info))
+        if (!ReplaceOrCreatePeerConnection(remote_user_id, ConnectionOrigin::Offer, info))
           break;
 
         IceWorkMsg msg;
@@ -1426,9 +1476,6 @@ void PeerConnection::ProcessSignal(const std::string& signal) {
         msg.remote_user_id = remote_user_id;
         msg.remote_sdp = remote_sdp;
         PushIceWorkMsg(msg);
-        on_connection_status_(MiniRtcConnectionStatus::MiniRtcConnectionConnecting,
-                              remote_user_id.data(), remote_user_id.size(),
-                              user_data_);
       } else {
         LOG_ERROR("Invalid offer msg");
       }
@@ -1450,9 +1497,6 @@ void PeerConnection::ProcessSignal(const std::string& signal) {
         msg.remote_user_id = remote_user_id;
         msg.remote_sdp = remote_sdp;
         PushIceWorkMsg(msg);
-        on_connection_status_(MiniRtcConnectionStatus::MiniRtcConnectionConnecting,
-                              remote_user_id.data(), remote_user_id.size(),
-                              user_data_);
       } else {
         LOG_ERROR("Invalid answer msg");
       }
@@ -1545,8 +1589,7 @@ void PeerConnection::StartIceWorker() {
   ice_worker_ = std::thread([this]() {
     while (true) {
       std::shared_ptr<ConnectionInterface> connection_to_cleanup;
-      IceWorkMsg msg{};
-      bool has_msg = false;
+      QueuedIceWork work{};
 
       std::unique_lock<std::mutex> lck(ice_work_mutex_);
       ice_work_cv_.wait(lck, [this] {
@@ -1564,9 +1607,8 @@ void PeerConnection::StartIceWorker() {
       } else if (!ice_worker_running_) {
         break;
       } else {
-        msg = std::move(ice_work_msg_queue_.front());
+        work = std::move(ice_work_msg_queue_.front());
         ice_work_msg_queue_.pop();
-        has_msg = true;
       }
 
       lck.unlock();
@@ -1574,8 +1616,8 @@ void PeerConnection::StartIceWorker() {
       try {
         if (connection_to_cleanup) {
           connection_to_cleanup->ReleaseAllIceTransmission();
-        } else if (has_msg) {
-          ProcessIceWorkMsg(msg);
+        } else {
+          ProcessIceWorkMsg(work);
         }
       } catch (const std::exception& error) {
         // Connection task failures are retired below. Also contain exceptions
@@ -1588,7 +1630,7 @@ void PeerConnection::StartIceWorker() {
     }
 
     std::lock_guard<std::mutex> lck(ice_work_mutex_);
-    std::queue<IceWorkMsg> empty_queue;
+    decltype(ice_work_msg_queue_) empty_queue;
     std::swap(ice_work_msg_queue_, empty_queue);
   });
 }
@@ -1605,73 +1647,34 @@ void PeerConnection::StopIceWorker() {
 }
 
 void PeerConnection::PushIceWorkMsg(const IceWorkMsg& msg) {
-  std::lock_guard<std::mutex> lck(ice_work_mutex_);
-  ice_work_msg_queue_.push(msg);
+  std::unique_lock lock(peer_connection_map_mutex_);
+  const auto it = peer_connection_map_.find(msg.remote_user_id);
+  if (it == peer_connection_map_.end()) return;
+  {
+    std::lock_guard work_lock(ice_work_mutex_);
+    ice_work_msg_queue_.push({msg, it->second});
+  }
   ice_work_cv_.notify_one();
+  if (!direct_ && (msg.type == IceWorkMsg::Offer || msg.type == IceWorkMsg::Answer)) {
+    pending_statuses_.emplace_back(MiniRtcConnectionConnecting, msg.remote_user_id);
+    DrainConnectionStatuses(lock);
+  }
 }
 
-void PeerConnection::ProcessIceWorkMsg(const IceWorkMsg& msg) {
-  if (msg.remote_user_id.empty()) {
+void PeerConnection::ProcessIceWorkMsg(const QueuedIceWork& work) {
+  const auto& msg = work.msg;
+  auto connection = work.connection.lock();
+  if (!connection || !IsCurrentPeerConnection(msg.remote_user_id, connection)) return;
+  try {
+    connection->ProcessIceWorkMsg(msg);
     return;
+  } catch (const std::exception& error) {
+    LOG_ERROR("ICE connection task failed");
+    LOG_DEBUG("ICE task {} for [{}]: {}", static_cast<int>(msg.type),
+              msg.remote_user_id, error.what());
+  } catch (...) {
+    LOG_ERROR("ICE connection task failed with an unknown exception");
   }
-
-  if (msg.type == IceWorkMsg::Type::UserLeaveTransmission) {
-    std::string remote_user_id = msg.remote_user_id;
-    std::shared_ptr<ConnectionInterface> connection;
-    {
-      std::unique_lock lock(peer_connection_map_mutex_);
-      auto it = peer_connection_map_.find(remote_user_id);
-      if (it != peer_connection_map_.end()) {
-        connection = it->second;
-        peer_connection_map_.erase(it);
-        connected_peers_.erase(remote_user_id);
-        session_routes_.erase(remote_user_id);
-        session_tickets_.erase(remote_user_id);
-      }
-    }
-    if (connection) {
-      LOG_INFO("Remove peer connection after leave transmission");
-      if (on_connection_status_) {
-        on_connection_status_(MiniRtcConnectionStatus::MiniRtcConnectionClosed, remote_user_id.data(),
-                              remote_user_id.size(), user_data_);
-      }
-      // The map entry is already gone, so any transport callback emitted by
-      // teardown is recognized as stale and suppressed by the managed
-      // callback wrapper above.
-      connection->ProcessIceWorkMsg(msg);
-    }
-  } else {
-    std::shared_ptr<ConnectionInterface> connection;
-    {
-      std::shared_lock lock(peer_connection_map_mutex_);
-      auto it = peer_connection_map_.find(msg.remote_user_id);
-      if (it != peer_connection_map_.end()) {
-        connection = it->second;
-      }
-    }
-    if (connection) {
-      try {
-        connection->ProcessIceWorkMsg(msg);
-        return;
-      } catch (const std::exception& error) {
-        LOG_ERROR("ICE connection task failed");
-        LOG_DEBUG("ICE task {} for [{}]: {}", static_cast<int>(msg.type),
-                  msg.remote_user_id, error.what());
-      } catch (...) {
-        LOG_ERROR("ICE connection task failed with an unknown exception");
-      }
-
-      // Retire only the failed generation. Queue teardown on this worker so
-      // partial initialization cannot leave an unusable peer in the map, and
-      // late transport callbacks cannot report a second terminal transition.
-      const auto status = MiniRtcConnectionStatus::MiniRtcConnectionFailed;
-      if (RetirePeerConnection(msg.remote_user_id, connection, status) &&
-          (!direct_ || !direct_terminal_reported_.exchange(true)) &&
-          on_connection_status_) {
-        on_connection_status_(status, msg.remote_user_id.data(),
-                              msg.remote_user_id.size(), user_data_);
-      }
-    }
-  }
+  RetirePeerConnection(msg.remote_user_id, connection, MiniRtcConnectionFailed);
 }
 }  // namespace minirtc

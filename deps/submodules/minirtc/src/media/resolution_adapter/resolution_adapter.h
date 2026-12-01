@@ -34,6 +34,8 @@ class ResolutionAdapter {
   int GetStartupResolution(int source_width, int source_height,
                            int* target_width, int* target_height) const;
 
+  static std::pair<int, int> MinimumResolution(int source_width, int source_height);
+
   int ResolutionDowngrade(const MiniRtcVideoFrame* video_frame, int target_width,
                           int target_height, MiniRtcVideoFrame* scaled_frame);
 
@@ -47,6 +49,7 @@ class ResolutionAdapter {
 
  public:
   std::vector<ResolutionBitrateLimits> GetBitrateLimits() const;
+  int GetMaxPixelsForQuality() const;
 
   int SetTargetBitrate(int bitrate);
 
@@ -65,8 +68,6 @@ class ResolutionAdapter {
   // signalling "no upper cap" so the encoder is never forced to upgrade.
   ResolutionBitrateLimits ComputeBitrateLimitsForResolution(
       int w, int h, bool is_highest) const;
-
-  int GetMaxPixelsForQuality() const;
 
   float GetBitrateCoefficient() const;
 

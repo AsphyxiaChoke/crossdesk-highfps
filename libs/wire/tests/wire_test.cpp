@@ -41,7 +41,8 @@ int main() {
                    static_cast<int>(crossdesk::ControlType::video_codec_status) == 14 &&
                    static_cast<int>(crossdesk::ControlType::display_resolution) == 15 &&
                    static_cast<int>(crossdesk::ControlType::display_resolution_status) == 16 &&
-                   static_cast<int>(crossdesk::ControlType::gamepad_state) == 17,
+                   static_cast<int>(crossdesk::ControlType::touch_frame) == 17 &&
+                   static_cast<int>(crossdesk::ControlType::gamepad_state) == 18,
                "ControlType wire values changed");
   ok &= Expect(static_cast<int>(crossdesk::RemoteCursorShape::default_cursor) ==
                        0 &&
@@ -85,17 +86,17 @@ int main() {
 
   crossdesk::RemoteAction relative_mouse{};
   relative_mouse.type = crossdesk::ControlType::mouse;
-  relative_mouse.m = {-16384.0f, 13.5f, 0, crossdesk::MouseFlag::move, true};
+  relative_mouse.m = {0.0f, 0.0f, 0, crossdesk::MouseFlag::move, true, -10000.0f, 13.5f};
   ok &= Expect(parsed_mouse.from_json(relative_mouse.to_json()) &&
-                   parsed_mouse.m.relative && parsed_mouse.m.x == -16384.0f &&
-                   parsed_mouse.m.y == 13.5f &&
+                   parsed_mouse.m.relative && parsed_mouse.m.dx == -10000.0f &&
+                   parsed_mouse.m.dy == 13.5f &&
                    parsed_mouse.m.flag == crossdesk::MouseFlag::move,
                "relative mouse move should preserve signed deltas");
   for (const auto flag : {crossdesk::MouseFlag::left_down,
                          crossdesk::MouseFlag::right_up,
                          crossdesk::MouseFlag::middle_down,
                          crossdesk::MouseFlag::wheel_horizontal}) {
-    relative_mouse.m = {0.0f, 0.0f, -1, flag, true};
+    relative_mouse.m = {0.0f, 0.0f, -1, flag, true, 0.0f, 0.0f};
     ok &= Expect(parsed_mouse.from_json(relative_mouse.to_json()) &&
                      parsed_mouse.m.relative && parsed_mouse.m.x == 0.0f &&
                      parsed_mouse.m.y == 0.0f && parsed_mouse.m.flag == flag &&
@@ -105,16 +106,16 @@ int main() {
   ok &= Expect(parsed_mouse.from_json(mouse.to_json()) && !parsed_mouse.m.relative,
                "legacy event must clear relative mode when reusing the decoder");
 
-  relative_mouse.m = {1.0f, 16384.5f, 0, crossdesk::MouseFlag::move, true};
+  relative_mouse.m = {0.0f, 0.0f, 0, crossdesk::MouseFlag::move, true, 1.0f, 10000.5f};
   ok &= Expect(relative_mouse.to_json().empty(),
                "relative mouse must not encode a delta outside the bounds");
-  relative_mouse.m.y = std::numeric_limits<float>::quiet_NaN();
+  relative_mouse.m.dy = std::numeric_limits<float>::quiet_NaN();
   ok &= Expect(relative_mouse.to_json().empty(),
                "relative mouse must not encode a non-finite delta");
-  for (const std::string dx : {"16385", "-16385", "3.5e38", "null"}) {
+  for (const std::string dx : {"10001", "-10001", "3.5e38", "null"}) {
     ok &= Expect(!parsed_mouse.from_json(
-                     "{\"type\":0,\"mouse\":{\"x\":" + dx +
-                     ",\"y\":0,\"s\":0,\"flag\":0,\"relative\":true}}"),
+                     "{\"type\":0,\"mouse\":{\"x\":0,\"y\":0,\"dx\":" + dx +
+                     ",\"dy\":0,\"s\":0,\"flag\":0,\"relative\":true}}"),
                  "relative mouse must reject an invalid decoded delta");
   }
 

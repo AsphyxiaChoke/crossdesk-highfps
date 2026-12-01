@@ -110,6 +110,7 @@ bool IsServiceCliCommand(const char* arg) {
          std::strcmp(arg, "--unattended-enable") == 0 ||
          std::strcmp(arg, "--unattended-disable") == 0 ||
          std::strcmp(arg, "--unattended-status") == 0 ||
+         std::strcmp(arg, "--purge-unattended-profile") == 0 ||
          std::strcmp(arg, "--service-uninstall") == 0 ||
          std::strcmp(arg, "--service-start") == 0 ||
          std::strcmp(arg, "--service-stop") == 0 ||
@@ -183,6 +184,23 @@ int HandleServiceCliCommand(const std::string& command) {
                        : crossdesk::InstallCrossDeskService(service_path.wstring());
     std::cout << (success ? "install ok" : "install failed") << std::endl;
     return success ? 0 : 1;
+  }
+
+  if (command == "--purge-unattended-profile") {
+    crossdesk::platform::SingleInstanceGuard gui;
+    std::string error;
+    if (gui.TryAcquire(crossdesk::platform::InstanceRole::kClient, error) !=
+            crossdesk::platform::InstanceResult::kAcquired ||
+        crossdesk::SharedHostIdentity::GuiPresent() ||
+        crossdesk::QueryCrossDeskServiceRegistration(GetSiblingServiceExecutablePath().wstring()) !=
+            crossdesk::ServiceRegistrationState::not_installed) {
+      std::cerr << "Close CrossDesk and remove its service before deleting the machine profile.\n";
+      return 1;
+    }
+    const auto result = crossdesk::unattended_detail::RemovePrivateDirectory(
+        crossdesk::UnattendedDataPath());
+    if (result) std::cerr << "Could not delete the machine profile (Win32 " << result << ").\n";
+    return result == ERROR_SUCCESS ? 0 : 1;
   }
 
   if (command == "--service-uninstall") {
@@ -388,7 +406,9 @@ int main(int argc, char* argv[]) {
     CSimpleIniA config;
     config.SetUnicode(true);
     config.LoadFile((paths.GetCachePath() / "config.ini").string().c_str());
-    console.SetLanguage(static_cast<int>(config.GetLongValue("Settings", "language", 10)));
+    const auto language = config.GetLongValue(
+        "Settings", "language", crossdesk::ConfigCenter::kSystemLanguageSetting);
+    console.SetLanguage(static_cast<int>(crossdesk::ConfigCenter::LanguageFromSetting(language)));
     std::cout << console.Text("console_cli_help");
     return 0;
   }
@@ -398,8 +418,9 @@ int main(int argc, char* argv[]) {
     // Internal service entry point: never elevate an ordinary invocation into
     // a SYSTEM host, and never open the GUI or the per-user daemon here.
     if (argc != 4 || !crossdesk::IsLocalSystemProcess() ||
-        (!crossdesk::IsUnattendedEnabled() && !crossdesk::SharedHostIdentity::GuiPresent()) ||
-        !crossdesk::PrepareUnattendedDirectory(false))
+        !crossdesk::RepairUnattendedDirectory(false) ||
+        (!crossdesk::IsUnattendedEnabled() &&
+         !crossdesk::SharedHostIdentity::GuiPresent()))
       return 1;
     const std::string name(argv[2]);
     if (name.rfind("Global\\CrossDeskUnattendedStop-", 0) != 0) return 1;
@@ -415,9 +436,18 @@ int main(int argc, char* argv[]) {
     }
     // Runtime members can log during construction. Select the protected host
     // log before constructing Render, not after its logger has already opened.
-    crossdesk::InitLogger((crossdesk::UnattendedDataPath() / L"logs").string());
+    const auto log_directory = crossdesk::UnattendedLogPath();
+    if (log_directory.empty()) {
+      CloseHandle(stop);
+      return 1;
+    }
+    crossdesk::InitLogger(log_directory.string());
     crossdesk::Render render;
-    const int result = render.RunUnattended(stop);
+    // Older registered services do not provide a progress event.
+    HANDLE heartbeat = OpenEventW(EVENT_MODIFY_STATE, FALSE,
+                                  (wide_name + L".heartbeat").c_str());
+    const int result = render.RunUnattended(stop, heartbeat);
+    if (heartbeat) CloseHandle(heartbeat);
     CloseHandle(stop);
     return result;
   }

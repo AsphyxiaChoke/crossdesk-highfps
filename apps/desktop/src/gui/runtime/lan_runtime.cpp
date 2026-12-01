@@ -42,13 +42,14 @@ void GuiRuntime::InitializeLan() {
 #endif
   lan_error_.clear();
   lan::SessionManager::Hooks hooks;
+  hooks.diagnostic = [](const std::string& line) {
+    LOG_INFO("LAN dial {}", line);
+  };
   hooks.error = [this](const std::string& error) {
     if (!lan_stopping_ && !stopping_) lan_error_ = error;
   };
   hooks.prepare = [this](const std::shared_ptr<lan::Session>& session) {
-    if (stopping_ || lan_stopping_ || devices_.EnsureCaptureReady() != 0)
-      throw std::runtime_error("Capture initialization failed");
-    const size_t displays = devices_.display_info_list().size();
+    if (stopping_ || lan_stopping_) throw std::runtime_error("LAN session cancelled");
     auto events = std::make_shared<PeerEventHandler>(*this);
     events->BindDirect(session);
     // Direct initialization must not depend on cloud login/configuration having
@@ -56,7 +57,7 @@ void GuiRuntime::InitializeLan() {
     MiniRtcParams params{};
     params.hardware_acceleration = true;
     params.native_video_output = true;
-    const auto codec = config_center_->GetVideoEncodeFormat();
+    const auto codec = config_center_->GetPreferredVideoCodec();
     params.enable_srtp = true;
     params.turn_mode = MiniRtcTurnMode::MiniRtcTurnDisabled;
     params.direct_start_bitrate_bps = config_center_->GetDirectStartBitrateBps();
@@ -69,18 +70,26 @@ void GuiRuntime::InitializeLan() {
     params.video_frame_rate = 60;
     params.video_degradation_preference =
         MiniRtcVideoDegradationPreference::MaintainResolution;
-    params.on_receive_video_frame = PeerEventHandler::OnReceiveVideoBuffer;
     params.on_receive_audio_buffer = PeerEventHandler::OnReceiveAudioBuffer;
     params.on_receive_data_buffer = PeerEventHandler::OnReceiveDataBuffer;
     params.on_connection_status = PeerEventHandler::OnConnectionStatus;
     params.on_net_status_report = PeerEventHandler::OnNetStatusReport;
     params.user_id = session->local_id.c_str();
     params.user_data = events.get();
-    if (!session->incoming) {
-      std::shared_lock lock(remote_sessions_mutex_);
-      const auto current = remote_sessions_.find(session->key);
-      if (current == remote_sessions_.end() || current->second->lan_session_ != session)
+    size_t displays = 0;
+    if (session->incoming) {
+      if (devices_.EnsureCaptureReady() != 0)
+        throw std::runtime_error("Capture initialization failed");
+      displays = devices_.display_info_list().size();
+    } else {
+      params.on_receive_video_frame = PeerEventHandler::OnReceiveVideoBuffer;
+      auto props = FindRemoteSession(session->key);
+      if (!props || props->lan_session_ != session)
         throw std::runtime_error("LAN session cancelled");
+      props->device_preference_key_ =
+          nlohmann::json::array({"lan", session->target.device_id}).dump();
+      props->peer_events_ = events;
+      props->local_id_ = session->local_id;
     }
     return [this, session, events, params, codec, displays, log_directory = dll_log_path_] {
       lan::SessionManager::Prepared result;
@@ -110,6 +119,13 @@ void GuiRuntime::InitializeLan() {
     viewer->peer_ = session->peer;
   };
   hooks.connected = [this](const std::shared_ptr<lan::Session>& session) {
+    if (!session->incoming && lan::IsDnsName(session->target.address)) {
+      if (auto props = FindRemoteSession(session->key);
+          props && props->history_store_) {
+        props->history_generation_ = props->history_store_->ClaimRecordGeneration(
+            props->lan_record_id_, props->history_generation_);
+      }
+    }
     auto events =
         std::static_pointer_cast<PeerEventHandler>(session->callback_owner);
     events->ApplyConnectionStatus(MiniRtcConnectionStatus::MiniRtcConnectionConnected, session->key);
@@ -199,19 +215,26 @@ void GuiRuntime::RetryLanViewer(const std::shared_ptr<RemoteSession>& props) {
 
 void GuiRuntime::ConnectLan(const std::string& address, unsigned port,
                             std::string password, bool remember_password,
-                            bool file_only) {
+                            bool background, bool file_only) {
   if (!LanAvailable() || (lan_connecting_ && !lan_connecting_->closing))
     return;
   try {
     auto props = std::make_shared<RemoteSession>();
+    props->wall_managed_ = background;
+    props->stream_window_open_ = !background;
+    props->control_mouse_ = !background;
+    props->enable_mouse_control_ = !background;
+    props->audio_capture_button_pressed_ = !background;
     props->remember_password_ = remember_password;
     if (lan::ValidPassword(password))
       std::memcpy(props->remote_password_, password.data(), password.size());
-    auto session = lan_->Connect(address, port, std::move(password));
+    auto session =
+        lan_->Connect(address, port, std::move(password), lan_expected_key_,
+                      std::exchange(lan_saved_password_, false));
     lan_connecting_ = session;
     props->history_store_ = thumbnail_;
-    props->history_generation_ = thumbnail_->RecordGeneration(
-        Thumbnail::LanRecordId(session->target.address, session->target.port));
+    props->lan_record_id_ = Thumbnail::LanRecordId(session->target.address, session->target.port);
+    props->history_generation_ = thumbnail_->RecordGeneration(props->lan_record_id_);
     props->lan_session_ = session;
     props->remote_id_ = session->key;
     if (file_only) ConfigureFileOnlySession(props);
@@ -221,8 +244,10 @@ void GuiRuntime::ConnectLan(const std::string& address, unsigned port,
       std::unique_lock lock(remote_sessions_mutex_);
       remote_sessions_[session->key] = props;
     }
-    connection_dialog_target_ = session->key;
-    show_connection_status_window_ = false;
+    if (!background) {
+      connection_dialog_target_ = session->key;
+      show_connection_status_window_ = false;
+    }
     lan_error_.clear();
   } catch (const std::exception& error) {
     lan_error_ = error.what();

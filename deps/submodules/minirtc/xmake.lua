@@ -11,7 +11,7 @@ option_end()
 option("MINIRTC_ENABLE_AOM")
     set_default(false)
     set_showmenu(true)
-    set_description("Build the optional libaom codec backends (AV1 uses SVT-AV1 and dav1d by default)")
+    set_description("Build the optional libaom codec backends (AV1 software fallback uses SVT-AV1 and dav1d)")
 option_end()
 
 option("CUDA_DIR")
@@ -194,6 +194,10 @@ target("frame")
     set_kind("object")
     add_deps("common")
     add_files("src/frame/*.cpp")
+    if is_os("macosx") or is_iphoneos then
+        add_files("src/frame/cv_pixel_buffer_frame.mm")
+        add_includedirs("src/shared")
+    end
     add_includedirs("src/frame", "src/api", {public = true})
 
 target("fec")
@@ -268,6 +272,7 @@ target("transport")
 target("media")
     set_kind("object")
     add_deps("log", "frame", "common", "rtp")
+    add_includedirs("src/shared")
     if is_harmony then
         add_files("src/media/video/decode/harmony/*.cpp")
         add_syslinks("native_media_codecbase", "native_media_core", "native_media_vdec", "hilog_ndk.z", {public = true})

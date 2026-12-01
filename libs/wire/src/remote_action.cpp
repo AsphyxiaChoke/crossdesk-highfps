@@ -10,6 +10,10 @@
 #include <new>
 #include <cctype>
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
 #include <nlohmann/json.hpp>
 
 namespace crossdesk {
@@ -41,7 +45,9 @@ bool ValidGamepadState(const GamepadState& state) {
 bool ValidRelativeMouse(const Mouse& mouse) {
   return mouse.flag >= MouseFlag::move && mouse.flag <= MouseFlag::wheel_horizontal &&
          std::isfinite(mouse.x) && std::abs(mouse.x) <= kMaxRelativeMouseDelta &&
-         std::isfinite(mouse.y) && std::abs(mouse.y) <= kMaxRelativeMouseDelta;
+         std::isfinite(mouse.y) && std::abs(mouse.y) <= kMaxRelativeMouseDelta &&
+         std::isfinite(mouse.dx) && std::abs(mouse.dx) <= kMaxRelativeMouseDelta &&
+         std::isfinite(mouse.dy) && std::abs(mouse.dy) <= kMaxRelativeMouseDelta;
 }
 
 json DisplayResolutionsJson(const std::vector<DisplayResolutionInfo>& displays) {
@@ -50,10 +56,10 @@ json DisplayResolutionsJson(const std::vector<DisplayResolutionInfo>& displays) 
     json modes = json::array();
     for (const auto& mode : display.modes)
       modes.push_back({{"width", mode.width}, {"height", mode.height}});
-    result.push_back({{"display_id", display.display_id},
-                      {"display_key", display.display_key},
-                      {"width", display.current.width},
-                      {"height", display.current.height}, {"modes", modes}});
+    auto value = DisplayResolutionPreferenceJson(display.CurrentPreference());
+    value["display_id"] = display.display_id;
+    value["modes"] = std::move(modes);
+    result.push_back(std::move(value));
   }
   return result;
 }
@@ -73,12 +79,15 @@ bool ReadInteger(const json& object, const char* key, int64_t min,
   return result >= min && result <= max;
 }
 
-bool ReadResolution(const json& object, DisplayResolution& result) {
-  int64_t width = 0, height = 0;
-  if (!ReadInteger(object, "width", 1, 32768, width) ||
-      !ReadInteger(object, "height", 1, 32768, height)) return false;
-  result = {int(width), int(height)};
-  return true;
+bool ReadMouseDelta(const json& mouse, const char* key, float& delta) {
+  const auto value = mouse.find(key);
+  if (value == mouse.end()) {
+    delta = 0.f;
+    return true;
+  }
+  if (!value->is_number()) return false;
+  delta = value->get<float>();
+  return std::isfinite(delta);
 }
 
 bool ReadDisplayKey(const json& object, int& id, std::string& key) {
@@ -99,7 +108,8 @@ bool ReadDisplayResolutions(const json& values,
   for (const auto& value : values) {
     DisplayResolutionInfo display;
     if (!ReadDisplayKey(value, display.display_id, display.display_key) ||
-        !ReadResolution(value, display.current)) return false;
+        !ReadResolution(value, display.current) ||
+        !ReadDisplayPixelSize(value, display.pixel_size)) return false;
     if (std::any_of(result.begin(), result.end(), [&](const auto& existing) {
           return existing.display_id == display.display_id;
         })) return false;
@@ -129,8 +139,11 @@ void ResetHostInfo(HostInfo& info) {
   info.bottom = nullptr;
   info.supports_privacy_screen = false;
   info.supports_video_settings = false;
+  info.supports_high_frame_rate = false;
   info.supports_video_codec_status = false;
   info.supports_text_input = false;
+  info.supports_native_touch = false;
+  info.supports_relative_mouse = false;
   info.supports_deskhub_preview = false;
   info.supports_deskhub_resolution = false;
   info.supports_deskhub_fps15 = false;
@@ -258,13 +271,36 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
   json object;
   object["type"] = action.type;
   switch (action.type) {
+    case ControlType::touch_frame: {
+      auto points = json::array();
+      if (action.touch_display < 0 || action.contacts.size() > kMaxTouchContacts) return {};
+      uint32_t used = 0;
+      for (const auto& p : action.contacts) {
+        if (p.id < 0 || p.id > 31 || (used & (1u << p.id)) ||
+            p.phase < TouchPhase::down || p.phase > TouchPhase::cancel ||
+            !std::isfinite(p.x) || !std::isfinite(p.y) ||
+            p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1) return {};
+        used |= 1u << p.id;
+        points.push_back({p.id, int(p.phase), p.x, p.y});
+      }
+      object["contacts"] = std::move(points);
+      object["display"] = action.touch_display;
+      break;
+    }
     case ControlType::mouse:
       if (action.m.relative && !ValidRelativeMouse(action.m)) return {};
       object["mouse"] = {{"x", action.m.x},
                          {"y", action.m.y},
                          {"s", action.m.s},
                          {"flag", action.m.flag}};
-      if (action.m.relative) object["mouse"]["relative"] = true;
+      if (action.m.relative) {
+        object["mouse"]["relative"] = true;
+        if (action.m.flag == MouseFlag::move) {
+          object["mouse"]["dx"] = action.m.dx;
+          object["mouse"]["dy"] = action.m.dy;
+        }
+      }
+      if (action.pointer_sequence) object["mouse"]["seq"] = action.pointer_sequence;
       break;
     case ControlType::text_input:
       if (action.text.empty() || action.text.size() > kMaxTextInputBytes ||
@@ -398,8 +434,11 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
           {"displays", displays},
           {"supports_privacy_screen", action.i.supports_privacy_screen},
           {"supports_video_settings", action.i.supports_video_settings},
+          {"supports_high_frame_rate", action.i.supports_high_frame_rate},
           {"supports_video_codec_status", action.i.supports_video_codec_status},
           {"supports_text_input", action.i.supports_text_input},
+          {"supports_native_touch", action.i.supports_native_touch},
+          {"supports_relative_mouse", action.i.supports_relative_mouse},
           {"supports_deskhub_preview", action.i.supports_deskhub_preview},
           {"supports_deskhub_resolution", action.i.supports_deskhub_resolution},
           {"supports_deskhub_fps15", action.i.supports_deskhub_fps15},
@@ -454,21 +493,53 @@ bool RemoteAction::FromJson(const std::string& json_string,
         }
         break;
       }
+      case ControlType::touch_frame: {
+        const auto& points = object.at("contacts");
+        int64_t display = 0;
+        if (!ReadInteger(object, "display", 0, INT32_MAX, display) ||
+            !points.is_array() || points.size() > kMaxTouchContacts) return false;
+        output.touch_display = int(display);
+        output.contacts.clear();
+        uint32_t used = 0;
+        for (const auto& p : points) {
+          if (!p.is_array() || p.size() != 4 || !p[0].is_number_integer() ||
+              !p[1].is_number_integer() || p[0] < 0 || p[0] > 31 ||
+              p[1] < 0 || p[1] > 3 || !p[2].is_number() || !p[3].is_number() ||
+              p[2] < 0 || p[2] > 1 || p[3] < 0 || p[3] > 1) return false;
+          const int id = p[0].get<int>();
+          if (used & (1u << id)) return false;
+          used |= 1u << id;
+          output.contacts.push_back({id, TouchPhase(p[1].get<int>()),
+                                     p[2].get<float>(), p[3].get<float>()});
+        }
+        break;
+      }
       case ControlType::mouse: {
-        const auto& value = object.at("mouse");
-        const bool relative = value.value("relative", false);
+        const auto& mouse = object.at("mouse");
+        output.pointer_sequence = mouse.value("seq", uint64_t{0});
+        Mouse parsed{};
+        parsed.x = mouse.at("x").get<float>();
+        parsed.y = mouse.at("y").get<float>();
+        parsed.s = mouse.at("s").get<int>();
+        parsed.relative = mouse.value("relative", false);
         int64_t flag = 0;
-        if (relative) {
-          if (!ReadInteger(value, "flag", MouseFlag::move, MouseFlag::wheel_horizontal, flag))
+        if (parsed.relative) {
+          if (!ReadInteger(mouse, "flag", MouseFlag::move, MouseFlag::wheel_horizontal, flag))
             return false;
         } else {
-          flag = value.at("flag").get<int>();
+          flag = mouse.at("flag").get<int>();
         }
-        const Mouse mouse{value.at("x").get<float>(), value.at("y").get<float>(),
-                          value.at("s").get<int>(), static_cast<MouseFlag>(flag),
-                          relative};
-        if (mouse.relative && !ValidRelativeMouse(mouse)) return false;
-        ::new (static_cast<void*>(&output.m)) Mouse(mouse);
+        parsed.flag = static_cast<MouseFlag>(flag);
+        if (!ReadMouseDelta(mouse, "dx", parsed.dx) ||
+            !ReadMouseDelta(mouse, "dy", parsed.dy)) return false;
+        if (parsed.relative && parsed.flag == MouseFlag::move &&
+            parsed.dx == 0.f && parsed.dy == 0.f &&
+            (parsed.x != 0.f || parsed.y != 0.f)) {
+          parsed.dx = parsed.x;
+          parsed.dy = parsed.y;
+        }
+        if (parsed.relative && !ValidRelativeMouse(parsed)) return false;
+        ::new (static_cast<void*>(&output.m)) Mouse(parsed);
         break;
       }
       case ControlType::text_input:
@@ -568,7 +639,7 @@ bool RemoteAction::FromJson(const std::string& json_string,
         for (const auto* field : {"quality", "frame_rate", "preference"}) {
           if (!settings.at(field).is_number_integer()) return false;
           const auto value = settings.at(field).get<int64_t>();
-          if (value < 0 || value > 240) return false;
+          if (value < 0 || value > kVideoFrameRates.back()) return false;
         }
         output.vs = {settings.at("quality").get<int>(),
                      settings.at("frame_rate").get<int>(),
@@ -701,6 +772,11 @@ bool RemoteAction::FromJson(const std::string& json_string,
             privacy_support->is_boolean() && privacy_support->get<bool>();
         output.i.supports_text_input =
             host_info_object.value("supports_text_input", false);
+        output.i.supports_native_touch = host_info_object.value("supports_native_touch", false);
+        output.i.supports_relative_mouse =
+            host_info_object.value("supports_relative_mouse", false);
+        output.i.supports_high_frame_rate =
+            host_info_object.value("supports_high_frame_rate", false);
         output.i.supports_video_settings =
             host_info_object.value("supports_video_settings", false);
         output.i.supports_video_codec_status =
@@ -783,6 +859,15 @@ bool RemoteAction::FromJson(const std::string& json_string,
                  exception.what());
     return false;
   }
+}
+
+bool HostSupportsRelativeMouse() {
+#if defined(_WIN32) || (defined(__APPLE__) && TARGET_OS_OSX) || \
+    (defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__))
+  return true;
+#else
+  return false;
+#endif
 }
 
 void FreeRemoteAction(RemoteAction& action) {
