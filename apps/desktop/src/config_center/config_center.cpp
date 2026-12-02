@@ -285,6 +285,8 @@ int ConfigCenter::Load(LoadMode mode) {
       ini_->GetBoolValue(section_, "pause_video_when_minimized", true));
   swap_macos_ctrl_cmd_.store(
       ini_->GetBoolValue(section_, "swap_macos_ctrl_cmd", false));
+  auto_match_resolution_.store(
+      ini_->GetBoolValue(section_, "auto_match_resolution", false));
   auto read_sensitivity = [&](const char* key) {
     const long percent = ini_->GetLongValue(section_, key, 100);
     return IsValidInputSensitivity(percent) ? static_cast<int>(percent) : 100;
@@ -427,6 +429,8 @@ int ConfigCenter::Save() {
                     pause_video_when_minimized_.load());
   ini_->SetBoolValue(section_, "swap_macos_ctrl_cmd",
                     swap_macos_ctrl_cmd_.load());
+  ini_->SetBoolValue(section_, "auto_match_resolution",
+                    auto_match_resolution_.load());
   ini_->SetLongValue(section_, "mouse_sensitivity_percent", GetMouseSensitivityPercent());
   ini_->SetBoolValue(section_, "portable_service_prompt_suppressed",
                     portable_service_prompt_suppressed_);
@@ -832,6 +836,15 @@ int ConfigCenter::SetSwapMacosCtrlCmd(bool enabled) {
     return -1;
   }
   swap_macos_ctrl_cmd_.store(enabled);
+  return 0;
+}
+
+int ConfigCenter::SetAutoMatchResolution(bool enabled) {
+  if (auto_match_resolution_.load() == enabled) return 0;
+  if (StoreValues({{"auto_match_resolution", enabled ? "true" : "false"}}) != 0) {
+    return -1;
+  }
+  auto_match_resolution_.store(enabled);
   return 0;
 }
 

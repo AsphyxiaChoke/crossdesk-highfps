@@ -1,6 +1,7 @@
 #include "window_taskbar.h"
 
 #include <commctrl.h>
+#include <dwmapi.h>
 #include <propkey.h>
 #include <propsys.h>
 #include <propvarutil.h>
@@ -12,6 +13,27 @@ namespace {
 
 constexpr wchar_t kStreamAppId[] = L"CrossDesk.RemoteControl";
 constexpr UINT_PTR kTaskbarSubclassId = 1;
+constexpr DWORD kDwmwaUseImmersiveDarkMode = 20;
+constexpr DWORD kDwmwaUseImmersiveDarkModeLegacy = 19;
+constexpr DWORD kDwmwaCaptionColor = 35;
+constexpr DWORD kDwmwaTextColor = 36;
+
+void ApplyWindowsStreamDarkTitlebar(HWND window) {
+  const BOOL dark = TRUE;
+  if (FAILED(DwmSetWindowAttribute(window, kDwmwaUseImmersiveDarkMode, &dark,
+                                   sizeof(dark)))) {
+    DwmSetWindowAttribute(window, kDwmwaUseImmersiveDarkModeLegacy, &dark,
+                          sizeof(dark));
+  }
+  // Match UU dark stream theme (#111520 caption, #e2e8f0 text) on Win11+;
+  // ignored safely on Windows 10.
+  const COLORREF caption_color = RGB(17, 21, 32);
+  const COLORREF text_color = RGB(226, 232, 240);
+  DwmSetWindowAttribute(window, kDwmwaCaptionColor, &caption_color,
+                        sizeof(caption_color));
+  DwmSetWindowAttribute(window, kDwmwaTextColor, &text_color,
+                        sizeof(text_color));
+}
 
 void ClearTaskbarProperties(IPropertyStore* properties) {
   const PROPVARIANT empty{};
@@ -43,6 +65,7 @@ bool ConfigureWindowsStreamTaskbar(HWND window) {
                         &existing)) {
     return true;
   }
+  ApplyWindowsStreamDarkTitlebar(window);
 
   Microsoft::WRL::ComPtr<IPropertyStore> properties;
   if (FAILED(SHGetPropertyStoreForWindow(window, IID_PPV_ARGS(&properties)))) {

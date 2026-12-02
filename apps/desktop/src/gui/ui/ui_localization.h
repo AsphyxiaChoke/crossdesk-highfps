@@ -371,6 +371,9 @@ inline int ApplyStreamWindowStrings(
   strings.set_uu_control_center(tr3("控制中心", "控制中心", "Control Center"));
   strings.set_uu_display_section(tr3("屏幕切换", "螢幕切換", "Displays"));
   strings.set_uu_match_window(tr3("匹配窗口", "匹配視窗", "Fit Window"));
+  strings.set_uu_auto_match(tr3("自动适配", "自動適配", "Auto Fit"));
+  strings.set_uu_drop_files_title(tr3("松开鼠标，立即发送到远程桌面", "放開滑鼠，立即傳送到遠端桌面", "Drop files to send to remote desktop"));
+  strings.set_uu_drop_files_hint(tr3("支持多文件或文件夹直传（6 路高速通道）", "支援多檔案或資料夾直傳（6 路高速通道）", "Supports multi-file & folder upload (6-channel)"));
   strings.set_uu_reconnecting(tr3("网络波动，正在自动重连...", "網路波動，正在自動重新連線...", "Reconnecting..."));
   strings.set_uu_mouse_on(tr3("键鼠控制", "鍵鼠控制", "Mouse On"));
   strings.set_uu_mouse_off(tr3("释放鼠标", "釋放滑鼠", "Mouse Off"));

@@ -71,6 +71,7 @@
 #include "platform/windows/gui/slint_backend.h"
 #include "platform/windows/gui/session_end_observer.h"
 #include "platform/windows/gui/tray/win_tray.h"
+#include "platform/windows/gui/window_file_drop.h"
 #include "platform/windows/gui/window_fullscreen_shortcut.h"
 #include "platform/windows/gui/window_icons.h"
 #include "platform/windows/gui/window_taskbar.h"
@@ -1065,6 +1066,10 @@ struct GuiApplication::StreamView {
   std::shared_ptr<slint::VectorModel<slint::SharedString>> resolution_model =
       std::make_shared<slint::VectorModel<slint::SharedString>>();
   DisplayResolutionInfo resolution_choices;
+  int auto_matched_display_id = -1;
+  int auto_matched_width = 0;
+  int auto_matched_height = 0;
+  bool auto_matched_fullscreen = false;
   std::optional<int> confirmed_frame_rate;
   std::shared_ptr<slint::VectorModel<ui::NetworkStatsRow>> stats_model =
       std::make_shared<slint::VectorModel<ui::NetworkStatsRow>>();
@@ -1083,6 +1088,7 @@ struct GuiApplication::StreamView {
   bool game_mouse_temp_unlocked = false;
   slint::Timer game_mouse_timer;
   WindowsGameMouseCapture game_mouse;
+  WindowsFileDropTarget file_drop;
 #endif
 
   bool Visible() const {
@@ -1266,6 +1272,7 @@ struct GuiApplication::SlintUi {
 #if _WIN32
   std::unique_ptr<WinTray> tray;
   WindowFullscreenShortcut window_shortcut;
+  bool window_shortcut_warned = false;
 #elif defined(__APPLE__)
   std::unique_ptr<MacTray> tray;
 #elif defined(__OHOS__)
@@ -1601,7 +1608,12 @@ void GuiApplication::InitializeUi() {
         }
         return false;
       })) {
-    LOG_WARN("Could not install the fullscreen shortcut for window keyboard input");
+    if (!ui_->window_shortcut_warned) {
+      ui_->window_shortcut_warned = true;
+      LOG_WARN("Could not install the fullscreen shortcut for window keyboard input");
+    }
+  } else {
+    ui_->window_shortcut_warned = false;
   }
 #endif
   const auto last_presented = config_center_->GetLastPresentedRelease();
@@ -2939,6 +2951,18 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
       }
     }
   });
+  stream->set_auto_match_resolution(config_center_->IsAutoMatchResolution());
+  stream->on_toggle_auto_match_resolution([this, &view] {
+    const bool next = !config_center_->IsAutoMatchResolution();
+    if (config_center_->SetAutoMatchResolution(next) != 0) return;
+    for (auto& [_, item] : ui_->streams) {
+      item.window->set_auto_match_resolution(next);
+      if (next) item.auto_matched_display_id = -1;
+    }
+    if (next && view.window->get_remote_resolution_enabled()) {
+      view.window->invoke_match_window_resolution();
+    }
+  });
   stream->on_match_window_resolution([&view] {
     const auto& stream = view.window;
     if (!stream->get_remote_resolution_enabled()) return;
@@ -2970,10 +2994,14 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     if (!text) {
       return;
     }
-    const std::string path = DecodeDroppedPath(std::string(*text));
-    if (!path.empty()) {
-      transfers_.ProcessSelectedFile(path, props, props->file_label_,
-                                     props->remote_id_);
+    std::istringstream lines(std::string(*text));
+    std::string line;
+    while (std::getline(lines, line)) {
+      const std::string path = DecodeDroppedPath(std::move(line));
+      if (!path.empty()) {
+        transfers_.ProcessSelectedFile(path, props, props->file_label_,
+                                       props->remote_id_);
+      }
     }
   });
   stream->on_toggle_stats([&view] {
@@ -3086,16 +3114,21 @@ void GuiApplication::Tick() {
 #if _WIN32
   if (ui_) {
     ui_->session_end.Start();
-  if (!ui_->window_shortcut.Start([this](HWND target) {
-        if (!ui_ || exit_ || !target || target != GetForegroundWindow()) return false;
-        for (auto& [_, view] : ui_->streams) {
-          if (view.Visible() && target == view.window->window().win32_hwnd())
-            return RequestWindowFullscreen(view);
-        }
-        return false;
-      })) {
-    LOG_WARN("Could not install the fullscreen shortcut for window keyboard input");
-  }  // Retry a transient native-window creation failure.
+    if (!ui_->window_shortcut.Start([this](HWND target) {
+          if (!ui_ || exit_ || !target || target != GetForegroundWindow()) return false;
+          for (auto& [_, view] : ui_->streams) {
+            if (view.Visible() && target == view.window->window().win32_hwnd())
+              return RequestWindowFullscreen(view);
+          }
+          return false;
+        })) {
+      if (!ui_->window_shortcut_warned) {
+        ui_->window_shortcut_warned = true;
+        LOG_WARN("Could not install the fullscreen shortcut for window keyboard input");
+      }
+    } else {
+      ui_->window_shortcut_warned = false;
+    }
     if (ui_->session_end.Ending()) exit_ = true;
   }
 #endif
@@ -4739,8 +4772,32 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   if (view.endpoint_window_number > 1) title += " #" + std::to_string(view.endpoint_window_number);
   stream->set_session_title(UiText(title));
 #if _WIN32
-  ConfigureWindowsStreamTaskbar(stream->window().win32_hwnd());
-  ConfigureWindowsWindowIcons(stream->window().win32_hwnd());
+  HWND stream_hwnd = stream->window().win32_hwnd();
+  ConfigureWindowsStreamTaskbar(stream_hwnd);
+  ConfigureWindowsWindowIcons(stream_hwnd);
+  if (stream_hwnd) {
+    view.file_drop.Attach(
+        stream_hwnd,
+        [weak = slint::ComponentWeakHandle(stream), props] {
+          auto handle = weak.lock();
+          return handle && !(*handle)->get_modal_visible() && !props->closing_ &&
+                 props->connection_status_.load() ==
+                     MiniRtcConnectionStatus::MiniRtcConnectionConnected;
+        },
+        [weak = slint::ComponentWeakHandle(stream)](bool active, int count) {
+          if (auto handle = weak.lock()) {
+            (*handle)->set_file_drop_active(active);
+            (*handle)->set_file_drop_count(count);
+          }
+        },
+        [this, props](std::vector<std::string> paths) {
+          if (props->closing_) return;
+          for (const auto& path : paths) {
+            transfers_.ProcessSelectedFile(path, props, props->file_label_,
+                                           props->remote_id_);
+          }
+        });
+  }
 #elif defined(__APPLE__)
   if (view.chrome_attempts > 0) {
     if (ConfigureStreamWindowLiveResize(stream->window().appkit_view(),
@@ -4934,8 +4991,42 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
     stream->set_remote_resolution_visible(visible);
     stream->set_remote_resolution_enabled(visible && !state.pending);
     stream->set_remote_resolution_index(selected);
+    stream->set_auto_match_resolution(config_center_->IsAutoMatchResolution());
     stream->set_remote_resolution_feedback(UiText(
         state.failed ? localization::video_settings_failed[localization_language_index_] : ""));
+    const bool can_auto_match =
+        config_center_->IsAutoMatchResolution() && visible && !state.pending &&
+        !state.failed && view.Visible() && view.position_attempts == 0 &&
+        !stream->get_fullscreen_transitioning();
+    if (can_auto_match) {
+      const double scale = stream->window().scale_factor();
+      const int phys_w = static_cast<int>(std::lround(stream->get_video_area_width() * scale));
+      const int phys_h = static_cast<int>(std::lround(stream->get_video_area_height() * scale));
+      const bool fullscreen = view.Fullscreen();
+      const bool layout_changed =
+          view.auto_matched_display_id != props->selected_display_ ||
+          view.auto_matched_fullscreen != fullscreen ||
+          std::abs(phys_w - view.auto_matched_width) >= 48 ||
+          std::abs(phys_h - view.auto_matched_height) >= 48;
+      if (phys_w >= 320 && phys_h >= 200 && layout_changed) {
+        view.auto_matched_display_id = props->selected_display_;
+        view.auto_matched_width = phys_w;
+        view.auto_matched_height = phys_h;
+        view.auto_matched_fullscreen = fullscreen;
+        const int best = FindWindowResolution(view.resolution_choices.modes, phys_w, phys_h);
+        if (best >= 0 && best != selected) {
+          // Defer outside display_resolution_mutex_ via invoke after unlock.
+          slint::invoke_from_event_loop(
+              [weak = slint::ComponentWeakHandle(stream), best] {
+                if (auto handle = weak.lock()) {
+                  if ((*handle)->get_remote_resolution_enabled()) {
+                    (*handle)->invoke_change_remote_resolution(best);
+                  }
+                }
+              });
+        }
+      }
+    }
   }
 
   const auto net = props->net_traffic_stats_.Load();

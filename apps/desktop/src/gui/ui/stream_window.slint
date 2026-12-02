@@ -94,6 +94,9 @@ export global StreamStrings {
     in-out property <string> uu-control-center: "Control Center";
     in-out property <string> uu-display-section: "Displays";
     in-out property <string> uu-match-window: "Fit Window";
+    in-out property <string> uu-auto-match: "Auto Fit";
+    in-out property <string> uu-drop-files-title: "Drop files to send to remote desktop";
+    in-out property <string> uu-drop-files-hint: "Release mouse button to upload via 6-channel transfer";
     in-out property <string> uu-reconnecting: "Reconnecting...";
     in-out property <string> uu-mouse-on: "Mouse On";
     in-out property <string> uu-mouse-off: "Mouse Off";
@@ -544,8 +547,10 @@ export component StreamWindow inherits Window {
     }
     in property <bool> remote-resolution-enabled: false;
     in property <string> remote-resolution-feedback: "";
+    in property <bool> auto-match-resolution: false;
     callback change-remote-resolution(int);
     callback match-window-resolution;
+    callback toggle-auto-match-resolution;
     in property <bool> fullscreen-enabled: false;
     in property <string> fullscreen-shortcut-label;
     in-out property <bool> fullscreen-transitioning: false;
@@ -573,6 +578,8 @@ export component StreamWindow inherits Window {
     in property <string> stats-loss-summary: "0%";
     in property <bool> file-transfer-visible: false;
     in property <[FileTransferEntry]> file-transfers;
+    in property <bool> file-drop-active: false;
+    in property <int> file-drop-count: 0;
 
     callback switch-display(int);
     in property <bool> secure-attention-supported: false;
@@ -625,8 +632,8 @@ export component StreamWindow inherits Window {
         running: root.control-can-idle && !root.control-idle;
         triggered => { root.control-idle = true; }
     }
-    private property <length> control-edge-offset: root.control-idle ? 22px : 0px;
-    animate control-edge-offset { duration: 160ms; easing: ease-out; }
+    private property <length> control-edge-offset: root.control-idle ? 26px : 0px;
+    animate control-edge-offset { duration: 180ms; easing: ease-out; }
 
     private property <string> pill-latency-text:
         root.stats-connection-latency != "" && root.stats-connection-latency != "—"
@@ -669,7 +676,7 @@ export component StreamWindow inherits Window {
     private property <length> panel-width:
         min(360px, max(240px, video.width - 16px));
     private property <length> panel-height:
-        min(root.panel-content-height, max(120px, max(root.available-below, root.available-above)));
+        min(root.panel-scroll-height, max(120px, max(root.available-below, root.available-above)));
     private property <length> panel-x:
         root.control-docked-left
             ? clamp(control.x, 8px, max(8px, video.width - root.panel-width - 8px))
@@ -1037,7 +1044,7 @@ export component StreamWindow inherits Window {
             y: 0px;
             width: parent.width;
             height: root.titlebar-height;
-            background: #f6f5f4;
+            background: #111520;
             z: 100;
 
             Text {
@@ -1045,7 +1052,7 @@ export component StreamWindow inherits Window {
                 width: parent.width - 240px;
                 height: parent.height;
                 text: root.session-title;
-                color: root.window-active ? #3d3d3d : #747474;
+                color: root.window-active ? #e2e8f0 : #8b9bb4;
                 font-size: 12px;
                 font-weight: 600;
                 horizontal-alignment: center;
@@ -1073,9 +1080,9 @@ export component StreamWindow inherits Window {
                 width: 24px;
                 height: 24px;
                 border-radius: 12px;
-                background: stream-minimize-touch.pressed ? #c0bfbc
-                          : stream-minimize-touch.has-hover ? #deddda
-                          : root.window-active ? #e6e6e6
+                background: stream-minimize-touch.pressed ? #334155
+                          : stream-minimize-touch.has-hover ? #253047
+                          : root.window-active ? #1c2436
                                                : transparent;
                 accessible-role: button;
                 accessible-label: StreamStrings.window-minimize;
@@ -1087,7 +1094,7 @@ export component StreamWindow inherits Window {
                     height: 0.75px;
                     background: root.window-active
                         || stream-minimize-touch.has-hover
-                        || stream-minimize-touch.pressed ? #454545 : #898989;
+                        || stream-minimize-touch.pressed ? #cbd5e1 : #64748b;
                 }
                 stream-minimize-touch := TouchArea {
                     clicked => { root.minimize-stream-window(); }
@@ -1099,9 +1106,9 @@ export component StreamWindow inherits Window {
                 width: 24px;
                 height: 24px;
                 border-radius: 12px;
-                background: stream-maximize-touch.pressed ? #c0bfbc
-                          : stream-maximize-touch.has-hover ? #deddda
-                          : root.window-active ? #e6e6e6
+                background: stream-maximize-touch.pressed ? #334155
+                          : stream-maximize-touch.has-hover ? #253047
+                          : root.window-active ? #1c2436
                                                : transparent;
                 accessible-role: button;
                 accessible-label: root.window-maximized ? StreamStrings.window-restore : StreamStrings.window-maximize;
@@ -1115,7 +1122,7 @@ export component StreamWindow inherits Window {
                     border-width: 1px;
                     border-color: root.window-active
                         || stream-maximize-touch.has-hover
-                        || stream-maximize-touch.pressed ? #454545 : #898989;
+                        || stream-maximize-touch.pressed ? #cbd5e1 : #64748b;
                 }
                 if root.window-maximized: Rectangle {
                     x: 9px;
@@ -1126,7 +1133,7 @@ export component StreamWindow inherits Window {
                     border-width: 1px;
                     border-color: root.window-active
                         || stream-maximize-touch.has-hover
-                        || stream-maximize-touch.pressed ? #454545 : #898989;
+                        || stream-maximize-touch.pressed ? #cbd5e1 : #64748b;
                 }
                 if root.window-maximized: Rectangle {
                     x: 7px;
@@ -1137,7 +1144,7 @@ export component StreamWindow inherits Window {
                     border-width: 1px;
                     border-color: root.window-active
                         || stream-maximize-touch.has-hover
-                        || stream-maximize-touch.pressed ? #454545 : #898989;
+                        || stream-maximize-touch.pressed ? #cbd5e1 : #64748b;
                 }
                 stream-maximize-touch := TouchArea {
                     clicked => { root.toggle-maximize-stream-window(); }
@@ -1151,7 +1158,7 @@ export component StreamWindow inherits Window {
                 border-radius: 12px;
                 background: stream-close-touch.pressed ? #b2161d
                           : stream-close-touch.has-hover ? #e01b24
-                          : root.window-active ? #e6e6e6
+                          : root.window-active ? #1c2436
                                                : transparent;
                 accessible-role: button;
                 accessible-label: StreamStrings.window-close;
@@ -1164,7 +1171,7 @@ export component StreamWindow inherits Window {
                     commands: "M 14.75 14.75 L 8.25 8.25 M 14.75 8.25 L 8.25 14.75";
                     stroke: stream-close-touch.has-hover
                         || stream-close-touch.pressed ? white
-                        : root.window-active ? #454545 : #898989;
+                        : root.window-active ? #cbd5e1 : #64748b;
                     stroke-width: 1px;
                 }
                 stream-close-touch := TouchArea {
@@ -1174,7 +1181,7 @@ export component StreamWindow inherits Window {
             SurfaceSeparator {
                 y: parent.height - 1px;
                 height: 1px;
-                outline-color: UiSurface.separator;
+                outline-color: #242d3f;
             }
         }
 
@@ -1327,7 +1334,7 @@ export component StreamWindow inherits Window {
             // UU-style Floating Capsule (collapsed state shows live latency).
             control := FlatSurface {
                 visible: !root.fullscreen-transitioning;
-                opacity: root.fullscreen-transitioning ? 0 : root.control-idle ? 0.62 : 1;
+                opacity: root.fullscreen-transitioning ? 0 : root.control-idle ? 0.45 : 1;
                 animate opacity {
                     duration: root.fullscreen-transitioning ? 0ms : 160ms;
                     easing: ease-out;
@@ -1601,7 +1608,7 @@ export component StreamWindow inherits Window {
                                     }
                                 }
                                 FlatSurface {
-                                    width: 88px;
+                                    width: 66px;
                                     height: 28px;
                                     border-radius: 7px;
                                     background: !fit-touch.enabled ? #161b26
@@ -1617,9 +1624,10 @@ export component StreamWindow inherits Window {
                                         height: parent.height;
                                         text: StreamStrings.uu-match-window;
                                         color: fit-touch.enabled ? UuStyle.text-primary : UuStyle.text-disabled;
-                                        font-size: 11.5px;
+                                        font-size: 11px;
                                         horizontal-alignment: TextHorizontalAlignment.center;
                                         vertical-alignment: TextVerticalAlignment.center;
+                                        overflow: TextOverflow.elide;
                                         accessible-role: AccessibleRole.none;
                                     }
                                     fit-touch := TouchArea {
@@ -1629,6 +1637,40 @@ export component StreamWindow inherits Window {
                                         clicked => {
                                             root.resolution-list-open = false;
                                             root.match-window-resolution();
+                                        }
+                                    }
+                                }
+                                FlatSurface {
+                                    width: 66px;
+                                    height: 28px;
+                                    border-radius: 7px;
+                                    background: root.auto-match-resolution
+                                        ? (auto-fit-touch.pressed ? UuStyle.accent-pressed
+                                            : auto-fit-touch.has-hover ? UuStyle.accent-hover : UuStyle.accent-fill)
+                                        : auto-fit-touch.pressed ? UuStyle.item-pressed
+                                        : auto-fit-touch.has-hover ? UuStyle.item-hover : UuStyle.item-bg;
+                                    outline-color: root.auto-match-resolution ? UuStyle.accent-border : UuStyle.item-border;
+                                    accessible-role: AccessibleRole.button;
+                                    accessible-label: StreamStrings.uu-auto-match;
+                                    accessible-action-default => { root.toggle-auto-match-resolution(); }
+                                    Text {
+                                        width: parent.width;
+                                        height: parent.height;
+                                        text: StreamStrings.uu-auto-match;
+                                        color: root.auto-match-resolution ? white : UuStyle.text-secondary;
+                                        font-size: 11px;
+                                        font-weight: root.auto-match-resolution ? 600 : 400;
+                                        horizontal-alignment: TextHorizontalAlignment.center;
+                                        vertical-alignment: TextVerticalAlignment.center;
+                                        overflow: TextOverflow.elide;
+                                        accessible-role: AccessibleRole.none;
+                                    }
+                                    auto-fit-touch := TouchArea {
+                                        mouse-cursor: MouseCursor.pointer;
+                                        scroll-event(event) => { return EventResult.accept; }
+                                        clicked => {
+                                            root.resolution-list-open = false;
+                                            root.toggle-auto-match-resolution();
                                         }
                                     }
                                 }
@@ -1837,14 +1879,20 @@ export component StreamWindow inherits Window {
                                     muted: !root.gamepad-local-available || !root.gamepad-remote-supported;
                                     clicked => { root.toggle-gamepad(); }
                                 }
-                                if !root.gamepad-local-available || !root.gamepad-remote-supported: Text {
+                                UuActionTile {
                                     horizontal-stretch: 1;
-                                    height: 50px;
-                                    text: StreamStrings.gamepad-unavailable;
-                                    color: UuStyle.text-muted;
-                                    font-size: 10.5px;
-                                    vertical-alignment: center;
-                                    wrap: word-wrap;
+                                    icon: FontAwesomeIcons.computer-mouse;
+                                    label: !root.game-mouse-available ? StreamStrings.game-mouse
+                                        : root.game-mouse-mode == 1 ? StreamStrings.game-mouse-lock
+                                        : root.game-mouse-mode == 2 ? StreamStrings.game-mouse-off
+                                        : StreamStrings.game-mouse-auto;
+                                    active: root.game-mouse-available && (root.game-mouse-locked || root.game-mouse-mode == 1);
+                                    action-enabled: root.game-mouse-available;
+                                    muted: !root.game-mouse-available;
+                                    slashed: root.game-mouse-available && root.game-mouse-mode == 2;
+                                    clicked => {
+                                        root.select-game-mouse-mode(mod(root.game-mouse-mode + 1, 3));
+                                    }
                                 }
                                 UuActionTile {
                                     horizontal-stretch: 1;
@@ -2544,6 +2592,51 @@ export component StreamWindow inherits Window {
                     text: StreamStrings.remote-update-dismiss;
                     text-size: 14px;
                     clicked => { root.dismiss-remote-update(); }
+                }
+            }
+
+            // UU Dark File Drop Overlay when dragging OS files onto the remote desktop.
+            if root.file-drop-active && !root.modal-visible: Rectangle {
+                width: parent.width;
+                height: parent.height;
+                background: #0b101cc8;
+                z: 18;
+                Rectangle {
+                    x: 24px;
+                    y: 24px;
+                    width: parent.width - 48px;
+                    height: parent.height - 48px;
+                    border-radius: 16px;
+                    background: #131c2ee0;
+                    border-width: 2px;
+                    border-color: UuStyle.accent-border;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 10px;
+                        Text {
+                            text: FontAwesomeIcons.folder-open;
+                            font-family: "Font Awesome 6 Free";
+                            font-weight: 900;
+                            font-size: 36px;
+                            color: UuStyle.accent-border;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: root.file-drop-count > 1
+                                ? StreamStrings.uu-drop-files-title + " (" + root.file-drop-count + ")"
+                                : StreamStrings.uu-drop-files-title;
+                            color: UuStyle.text-primary;
+                            font-size: 18px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: StreamStrings.uu-drop-files-hint;
+                            color: UuStyle.text-muted;
+                            font-size: 13px;
+                            horizontal-alignment: center;
+                        }
+                    }
                 }
             }
 
