@@ -32,7 +32,7 @@ namespace updater { class Controller; }
 // device, clipboard, transfer and settings behavior.
 class GuiApplication final : private GuiRuntime {
 public:
-  GuiApplication();
+  explicit GuiApplication(std::unique_ptr<ConfigCenter> config = nullptr);
   ~GuiApplication();
 
   int Run(bool login_launch = false);
@@ -101,6 +101,7 @@ private:
                    bool gallery_window);
   bool DeleteGroup(const std::string& name);
   void ReleasePressedInput(bool preserve_local_ui = false);
+  void ReleasePressedMouseButtons();
   void ReleaseControl(bool preserve_local_ui = false);
   void SyncAudioPlayback();
   void SaveGalleryWindowState();
@@ -115,6 +116,9 @@ private:
   void FlushGameMouseMovement(StreamView& view);
 #endif
   void ShowStreamWindow(const std::shared_ptr<RemoteSession>& session);
+#if defined(__APPLE__)
+  void ShowWindowForDockReopen();
+#endif
   void SyncStreamVideoFrame(StreamView& view, std::optional<double> timer_lateness_ms);
   void SyncSessionVideoStats();
   void ScheduleNextVideoFrame();
@@ -125,6 +129,8 @@ private:
   void RequestVideoPresent();
   void UpdateVideoFrameScheduler();
   void SyncStreamKeyboardFocus();
+  bool RequestWindowFullscreen(StreamView& view);
+  bool WindowFullscreenKeyDown();
   void SetStreamKeyboardFocus(StreamView& view, bool focused);
   bool AcceptStreamInput(StreamView& view);
   void SyncIncomingControllers();
@@ -139,6 +145,7 @@ private:
 #endif
   void UpdateLocalization();
   void ResetSettingsUi(bool gallery_window = false);
+  void SyncMacosModifierSwapSetting();
   bool ValidateSelfHostedSettingsFromUi(bool gallery_window = false);
   bool SaveSettingsFromUi(bool gallery_window = false);
   bool PersistSettingsFromUi(bool gallery_window);

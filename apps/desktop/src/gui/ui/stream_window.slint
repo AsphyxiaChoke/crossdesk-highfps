@@ -2,7 +2,7 @@ import { SurfaceSeparator, FlatSurface, UiSurface } from "ui_surface.slint";
 import { UiRadius } from "ui_radius.slint";
 import { ScrollView, Slider } from "std-widgets.slint";
 import { RemoteCursor, AdjustedPointer } from "remote_cursor.slint";
-import { FontAwesomeIcons, IconButton, PrimaryButton, SecondaryButton, DialogSurface, ImGuiFontStyle, ControlStyle, ScrollingText } from "common.slint";
+import { FontAwesomeIcons, IconButton, PrimaryButton, SecondaryButton, DialogSurface, ImGuiFontStyle, ControlStyle, ScrollingText, ToggleSwitch } from "common.slint";
 
 export struct FileTransferEntry {
     name: string,
@@ -35,6 +35,7 @@ export global StreamStrings {
     in-out property <string> game-mouse-lock: "Lock";
     in-out property <string> game-mouse-off: "Off";
     in-out property <string> game-mouse-shortcut: "Ctrl+Alt+M to release or resume";
+    in-out property <string> swap-macos-ctrl-cmd: "Swap Ctrl and Command";
     in-out property <string> remote-resolution: "Resolution";
     in-out property <string> video-settings-unavailable: "The remote device does not support live video settings";
     in-out property <string> video-quality: "Video quality";
@@ -518,6 +519,9 @@ export component StreamWindow inherits Window {
     in-out property <float> wheel-sensitivity-percent: 100;
     in property <string> sensitivity-error;
     callback save-input-sensitivity(int, int);
+    in property <bool> swap-macos-ctrl-cmd-visible: false;
+    in-out property <bool> swap-macos-ctrl-cmd: false;
+    callback save-swap-macos-ctrl-cmd(bool);
     function commit-input-sensitivity() {
         root.save-input-sensitivity(round(root.mouse-sensitivity-percent), round(root.wheel-sensitivity-percent));
     }
@@ -543,6 +547,7 @@ export component StreamWindow inherits Window {
     callback change-remote-resolution(int);
     callback match-window-resolution;
     in property <bool> fullscreen-enabled: false;
+    in property <string> fullscreen-shortcut-label;
     in-out property <bool> fullscreen-transitioning: false;
     pure callback fullscreen-video-inset(length, length) -> length;
     Timer {
@@ -700,7 +705,6 @@ export component StreamWindow inherits Window {
     private property <length> file-panel-y: video.height - min(210px, video.height * 0.35);
     private property <length> file-panel-width: min(430px, video.width * 0.6);
     private property <length> file-panel-height: min(190px, video.height * 0.32);
-
     out property <length> control-pill-x: control.x;
     out property <length> control-pill-y: control.y;
     out property <length> control-pill-width: control.width;
@@ -839,7 +843,7 @@ export component StreamWindow inherits Window {
 
     function cancel-remote-pointer() {
         if root.remote-pointer-active {
-            root.reset-input-state();
+            root.reset-pressed-input();
             root.pointer-input(PointerEventButton.other, PointerEventKind.cancel,
                 pointer.mouse-x, pointer.mouse-y);
         }
@@ -851,7 +855,7 @@ export component StreamWindow inherits Window {
             : button == PointerEventButton.middle ? root.remote-middle-down : false;
     }
 
-    function set-remote-button(button: PointerEventButton, down: bool) {
+    public function set-remote-button(button: PointerEventButton, down: bool) {
         if button == PointerEventButton.left { root.remote-left-down = down; }
         if button == PointerEventButton.right { root.remote-right-down = down; }
         if button == PointerEventButton.middle { root.remote-middle-down = down; }
@@ -891,6 +895,10 @@ export component StreamWindow inherits Window {
         return true;
     }
 
+    pure function inside-video-surface(x: length, y: length) -> bool {
+        return x >= 0px && x < video.width && y >= 0px && y < video.height;
+    }
+
     function route-remote-pointer(button: PointerEventButton, kind: PointerEventKind,
         x: length, y: length, shift: bool) {
         // Releases and cancellation must not be gated on hit testing. A local
@@ -901,11 +909,18 @@ export component StreamWindow inherits Window {
             if root.remote-button-down(button) {
                 root.set-remote-button(button, false);
                 root.pointer-input(button, kind, x, y);
-                if !root.game-mouse-locked && !root.remote-pointer-active {
+                if !root.game-mouse-locked && !root.remote-pointer-active && root.inside-video-surface(x, y) {
                     root.hand-off-control-pointer(x, y, true);
                 }
             }
         } else if root.window-active && root.mouse-control-enabled && !root.modal-visible {
+            // A captured drag can deliver positions outside the window. Keep
+            // the button owner and the last remote point until its release.
+            if !root.inside-video-surface(x, y) {
+                root.clear-control-handoff();
+                RemoteCursor.reset();
+                return;
+            }
             let remote-target = root.remote-pointer-active
                 || (!root.control-menu-open && (root.game-mouse-locked || !root.is-local-control-area(x, y)));
             if kind == PointerEventKind.down && remote-target
@@ -930,7 +945,7 @@ export component StreamWindow inherits Window {
 
     function route-remote-scroll(dx: length, dy: length, x: length, y: length, shift: bool) {
         if root.window-active && root.mouse-control-enabled && !root.control-menu-open && !root.awaiting-control-hover
-            && (root.game-mouse-locked || !root.is-local-control-area(x, y)) {
+            && (root.game-mouse-locked || (root.inside-video-surface(x, y) && !root.is-local-control-area(x, y))) {
             root.native-approach-distance = -1px;
             root.pointer-shift = shift;
             root.scroll-input(dx, dy, x, y);
@@ -1244,11 +1259,11 @@ export component StreamWindow inherits Window {
                 }
                 pointer := TouchArea {
                     private property <bool> over-local-control: root.is-local-control-area(self.mouse-x, self.mouse-y);
-                    private property <bool> remote-hover-or-grab: root.remote-pointer-active
-                        || (self.has-hover && !self.over-local-control);
+                    private property <bool> remote-hover-or-grab: root.window-active && root.mouse-control-enabled
+                        && (root.remote-pointer-active || (self.has-hover && !self.over-local-control));
                     mouse-cursor: root.game-mouse-locked ? MouseCursor.none
-                        : self.over-local-control && !root.remote-pointer-active ? MouseCursor.default
-                        : RemoteCursor.adjusted && root.mouse-control-enabled ? MouseCursor.none : root.remote-cursor-active
+                        : !self.remote-hover-or-grab ? MouseCursor.default
+                        : RemoteCursor.adjusted ? MouseCursor.none : root.remote-cursor-active
                         ? RemoteCursor.shape(root.remote-cursor-shape) : MouseCursor.default;
                     changed remote-hover-or-grab => {
                         if !self.remote-hover-or-grab {
@@ -1266,6 +1281,8 @@ export component StreamWindow inherits Window {
                 }
             }
 
+            // Keep the active gesture above local controls until all buttons are up.
+            // The logo also retains a stable owner if another button is used.
             if root.remote-pointer-active || root.control-drag-pending: TouchArea {
                 z: 15;
                 mouse-cursor: root.game-mouse-locked ? MouseCursor.none
@@ -1301,7 +1318,9 @@ export component StreamWindow inherits Window {
                 }
             }
 
-            if !root.game-mouse-locked && pointer.remote-hover-or-grab && root.mouse-control-enabled && !root.modal-visible && !root.control-menu-open: AdjustedPointer {
+            if !root.game-mouse-locked && pointer.remote-hover-or-grab && !root.modal-visible && !root.control-menu-open: AdjustedPointer {
+                // Paint above the toolbar during a remote drag or when just
+                // the tip is outside a local control. This item takes no input.
                 z: 16; shape: root.remote-cursor-active ? root.remote-cursor-shape : 0;
             }
 
