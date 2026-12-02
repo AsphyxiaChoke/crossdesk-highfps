@@ -2994,7 +2994,7 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     if (!text) {
       return;
     }
-    std::istringstream lines(std::string(*text));
+    std::istringstream lines{std::string(*text)};
     std::string line;
     while (std::getline(lines, line)) {
       const std::string path = DecodeDroppedPath(std::move(line));
