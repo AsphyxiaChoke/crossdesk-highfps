@@ -303,10 +303,18 @@ int SessionDeviceManager::InitializeScreenCapturer() {
 
 bool SessionDeviceManager::ShouldCaptureCursor() const {
   std::shared_lock lock(owner_.connection_status_mutex_);
+#ifdef _WIN32
+  std::lock_guard cursor_lock(cursor_capture_mutex_);
+#endif
   return std::any_of(owner_.connection_status_.begin(),
-                     owner_.connection_status_.end(), [](const auto& entry) {
-    return entry.second == MiniRtcConnectionStatus::MiniRtcConnectionConnected &&
-           entry.first.find("web") != std::string::npos;
+                     owner_.connection_status_.end(), [&](const auto& entry) {
+    if (entry.second != MiniRtcConnectionStatus::MiniRtcConnectionConnected ||
+        (owner_.managed_host_frontend_ && entry.first.rfind("lan/", 0) != 0))
+      return false;
+#ifdef _WIN32
+    if (cursor_capture_controllers_.count(entry.first)) return true;
+#endif
+    return entry.first.find("web") != std::string::npos;
   });
 }
 
@@ -344,16 +352,7 @@ int SessionDeviceManager::StartScreenCapturer() {
   return ret;
 }
 
-void SessionDeviceManager::SetChroma444(bool enabled) {
-  if (screen_capturer_) {
-    screen_capturer_->SetChroma444(enabled);
-  }
-}
-
 int SessionDeviceManager::StopScreenCapturer() {
-  if (screen_capturer_) {
-    screen_capturer_->SetChroma444(false);
-  }
   if (screen_capturer_) {
     LOG_INFO("Stop screen capturer");
     const int ret = screen_capturer_->Stop();
@@ -805,7 +804,28 @@ bool SessionDeviceManager::SetControllerDisplays(const std::string& id,
   return true;
 }
 
+#ifdef _WIN32
+void SessionDeviceManager::SetControllerCursorCapture(const std::string& id,
+                                                      bool enabled) {
+  std::shared_lock status_lock(owner_.connection_status_mutex_);
+  const auto status = owner_.connection_status_.find(id);
+  if (enabled && (status == owner_.connection_status_.end() ||
+                  status->second != MiniRtcConnectionStatus::MiniRtcConnectionConnected))
+    return;
+  std::lock_guard lock(cursor_capture_mutex_);
+  const bool changed = enabled ? cursor_capture_controllers_.insert(id).second
+                               : cursor_capture_controllers_.erase(id) != 0;
+  if (changed) OnControllerConnectionsChanged();
+}
+#endif
+
 void SessionDeviceManager::RemoveControllerDisplays(const std::string& id) {
+#ifdef _WIN32
+  {
+    std::lock_guard lock(cursor_capture_mutex_);
+    if (cursor_capture_controllers_.erase(id)) OnControllerConnectionsChanged();
+  }
+#endif
   std::lock_guard lock(display_subscriptions_mutex_);
   controller_display_subscriptions_.erase(id);
 }
@@ -878,9 +898,8 @@ void SessionDeviceManager::UpdateInteractions(bool window_shortcut_in_progress) 
   owner_.HandleDisplayResolutionChanges();
 #ifdef _WIN32
   if (owner_.screen_capturer_is_started_ &&
-      cursor_capture_dirty_.load(std::memory_order_relaxed)) {
+      cursor_capture_dirty_.exchange(false, std::memory_order_relaxed)) {
     if (auto* windows = dynamic_cast<ScreenCapturerWin*>(screen_capturer_)) {
-      cursor_capture_dirty_.store(false, std::memory_order_relaxed);
       windows->SetCursorCapture(ShouldCaptureCursor());
     }
   }
@@ -902,6 +921,10 @@ void SessionDeviceManager::UpdateInteractions(bool window_shortcut_in_progress) 
   if (screen_capturer_ && capture_needed) {
     capture_frame_rate_.store(capture_rate, std::memory_order_relaxed);
     screen_capturer_->SetCaptureFrameRate(capture_rate);
+#ifdef _WIN32
+    // DXGI 的采集格式由所有有效下游的实际编码档共同决定。
+    screen_capturer_->SetChroma444(owner_.preview_subscriptions_.WantsChroma444(controllers));
+#endif
   }
   if (capture_needed && !owner_.screen_capturer_is_started_) {
     const auto now = std::chrono::steady_clock::now();

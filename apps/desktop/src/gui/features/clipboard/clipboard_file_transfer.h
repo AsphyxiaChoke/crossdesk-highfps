@@ -35,14 +35,18 @@ class ClipboardFileTransfer {
     file_transfer::ReceiveStatus status = file_transfer::ReceiveStatus::Receiving;
   };
   using OnReceiveProgress = std::function<void(const ReceiveProgress&)>;
+  using CanPaste = std::function<bool()>;
   ClipboardFileTransfer(Send send, Begin begin, Offer offer, Progress progress = {},
-                        OnReceiveProgress receive_progress = {});
+                        OnReceiveProgress receive_progress = {}, CanPaste can_paste = {});
   ~ClipboardFileTransfer();
   void Copy(std::vector<std::string> paths);
   void Receive(const char* data, size_t size);
-  void Paste(uint32_t token);
+  bool Paste(uint32_t token);
+  void SetSyncEnabled(bool enabled);
   void CancelReceive(uint32_t token);
+  void Revoke(uint32_t token, ClipboardFilePromise& offer);
   bool Current(uint32_t token) const { return current_receive_token_.load() == token; }
+  bool CanUseOffer(uint32_t token) const;
   void Stop();
 
  private:
@@ -54,8 +58,9 @@ class ClipboardFileTransfer {
   };
   void Run();
   void StartCopy(const std::vector<std::string>& paths);
-  void Handle(const std::string& packet);
+  void Handle(const std::string& packet, uint64_t generation);
   bool SendPacket(uint8_t type, uint32_t token, const char* data = nullptr, size_t size = 0);
+  bool CanSubmitLocked() const;
   void ResetIncoming();
   void ResetOutgoing(file_transfer::Status status = file_transfer::Status::Cancelled);
   void ReportOutgoing();
@@ -68,17 +73,30 @@ class ClipboardFileTransfer {
   Offer offer_;
   Progress progress_;
   OnReceiveProgress receive_progress_;
+  CanPaste can_paste_;
+  // 关闭和撤回等待已经进入提交区间的发包；提交锁先于队列锁。
+  mutable std::mutex submission_mutex_;
   std::mutex mutex_, stop_mutex_;
   std::condition_variable wake_;
   bool stopping_ = false;
+  // 修改开关和代数时同时持有两把锁。旧工作不能在重新开启后提交。
+  bool sync_enabled_ = true;
+  uint64_t generation_ = 0;
+  bool revoke_files_ = false;
+  std::weak_ptr<ClipboardFilePromise> current_offer_;
   size_t queued_bytes_ = 0;
-  std::deque<std::string> packets_;
+  struct QueuedPacket {
+    std::string bytes;
+    uint64_t generation;
+  };
+  std::deque<QueuedPacket> packets_;
   std::deque<uint32_t> cancellations_;
   std::optional<std::vector<std::string>> copy_;
   uint32_t paste_ = 0;
   std::thread worker_;
   std::atomic<uint32_t> current_receive_token_{0};
   // Worker thread only below.
+  uint64_t work_generation_ = 0;
   std::unique_ptr<file_transfer::Session> outgoing_, incoming_;
   std::vector<Item> items_;
   size_t next_ = 0;

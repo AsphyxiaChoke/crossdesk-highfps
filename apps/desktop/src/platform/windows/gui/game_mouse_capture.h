@@ -6,6 +6,8 @@
 #include <functional>
 #include <optional>
 
+#include "game_mouse_policy.h"
+
 namespace crossdesk {
 
 inline constexpr UINT kGameMouseHotkeyMessage = WM_APP + 73;
@@ -22,9 +24,12 @@ class WindowsGameMouseCapture {
   void SetCallbacks(std::function<void()> toggle, std::function<void()> released);
   bool Attach(HWND window);
   bool SetHotkeyEnabled(bool enabled);
-  bool Capture(const RECT& video_client_rect);
+  bool SetMode(GameMouseCaptureMode mode, const RECT& video_client_rect);
   void Release();
-  bool active() const { return active_; }
+  GameMouseCaptureMode mode() const { return mode_; }
+  bool IsRelativeLocked() const { return mode_ == GameMouseCaptureMode::RelativeLock; }
+  std::optional<POINT> ClientCursor() const;
+  void WarpToClientPoint(POINT target) const;
   POINT TakeMotion(int sensitivity_percent);
 
  private:
@@ -36,7 +41,8 @@ class WindowsGameMouseCapture {
   void ReadMotion(HRAWINPUT input);
 
   HWND window_ = nullptr;
-  bool active_ = false;
+  GameMouseCaptureMode mode_ = GameMouseCaptureMode::Free;
+  bool sizing_ = false;
   bool hotkey_enabled_ = false;
   bool window_hotkey_down_ = false;
   RECT clip_{};

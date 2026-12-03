@@ -277,6 +277,15 @@ function setup_targets()
         add_files("apps/desktop/tests/windows_mouse_controller_safety_test.cpp")
 
     if is_os("windows") then
+        target("windows_game_mouse_policy_test")
+            set_kind("binary")
+            set_default(false)
+            set_languages("c++20")
+            add_deps("crossdesk_wire")
+            add_includedirs("apps/desktop/src")
+            add_files("apps/desktop/tests/windows_game_mouse_policy_test.cpp")
+        target_end()
+
         target("windows_keyboard_capturer_test")
             set_kind("binary")
             set_default(false)
@@ -622,7 +631,7 @@ function setup_targets()
     target("config_center")
         set_kind("object")
         add_packages("nlohmann_json")
-        add_deps("rd_log", "autostart")
+        add_deps("rd_log", "autostart", "crossdesk_wire")
         if is_os("linux") then
             add_deps("linux_runtime_daemon")
         elseif is_os("windows") then
@@ -651,6 +660,39 @@ function setup_targets()
             add_mxxflags("-fobjc-arc")
             add_frameworks("AppKit", "CoreFoundation", {public = true})
     end
+
+    target("remote_stream_preferences_test")
+        set_kind("binary")
+        set_default(false)
+        set_languages("c++20")
+        add_deps("config_center", "private_file", "minirtc")
+        add_includedirs("apps/desktop/src/gui", "apps/desktop/src/common")
+        add_files("apps/desktop/tests/remote_stream_preferences_test.cpp",
+                  "apps/desktop/src/gui/features/settings/remote_resolution_store.cpp")
+        if is_os("windows") then
+            add_deps("path_manager", "single_instance", "windows_unattended_config")
+            add_packages("nlohmann_json")
+            add_includedirs("apps/desktop/src/platform/windows/service",
+                "apps/desktop/src/platform/windows/screen_capturer")
+            add_files("apps/desktop/src/platform/windows/service/autostart_control.cpp",
+                "apps/desktop/src/platform/windows/service/autostart_state.cpp",
+                "apps/desktop/src/platform/windows/service/service_host.cpp",
+                "apps/desktop/src/platform/windows/service/rdp_session_handoff.cpp",
+                "apps/desktop/src/platform/windows/virtual_display/usbmmidd_virtual_display.cpp")
+            add_syslinks("Wtsapi32", "Userenv", "Setupapi", "User32")
+        end
+
+    target("clipboard_file_sync_test")
+        set_kind("binary")
+        set_default(false)
+        set_languages("c++20")
+        add_deps("crossdesk_wire")
+        add_packages("nlohmann_json")
+        add_includedirs("apps/desktop/src/common", "apps/desktop/src/tools",
+            "apps/desktop/src/gui/features/clipboard", "libs/controller/include")
+        add_files("apps/desktop/tests/clipboard_file_sync_test.cpp",
+            "apps/desktop/src/gui/features/clipboard/clipboard_file_transfer.cpp",
+            "apps/desktop/src/tools/clipboard_file_promise.cpp")
 
     target("assets")
         set_kind("headeronly")

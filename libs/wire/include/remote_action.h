@@ -40,6 +40,7 @@ enum ControlType {
   touch_frame = 17,
   gamepad_state = 18,
   display_streams = 19,
+  cursor_capture = 20,
 };
 
 enum MouseFlag {
@@ -146,6 +147,8 @@ struct CursorState {
   // embedded pointer from a hidden pointer and an unavailable sample.
   CursorRenderMode render_mode;
   CursorHiddenReason hidden_reason;
+  bool pointer_locked;
+  bool pointer_confined;
 };
 
 enum class HostPlatform { Unknown, Windows, MacOS, Linux, IOS, Android, HarmonyOS };
@@ -188,6 +191,7 @@ struct HostInfo {
   bool supports_gamepad;
   bool supports_yuv444;
   bool supports_multi_display_stream;
+  bool supports_cursor_capture;
 };
 
 struct ServiceStatus {

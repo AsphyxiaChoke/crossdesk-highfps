@@ -1,3 +1,5 @@
+#include <SDL3/SDL_timer.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cstring>
@@ -16,6 +18,7 @@
 #include "screen_lock.h"
 #include "runtime/device_presence_request.h"
 #include "runtime/gui_runtime.h"
+#include "runtime/stream_video_preferences.h"
 #ifdef _WIN32
 #include "service_host.h"
 #endif
@@ -44,6 +47,59 @@ bool GuiRuntime::HasActiveSession() {
                      });
 }
 
+void GuiRuntime::LoadStreamPreferences(RemoteSession& session) {
+  if (session.stream_preferences_loaded_ || session.device_preference_key_.empty() ||
+      session.file_only_) return;
+  ApplyStreamPreferences(session, config_center_->GetStreamPreferences(session.device_preference_key_));
+}
+
+void GuiRuntime::OpenDesktopSession(const std::shared_ptr<RemoteSession>& props) {
+  const bool was_file_only = props->file_only_.exchange(false);
+  const bool entering_desktop = !props->stream_window_open_.exchange(true);
+  if (entering_desktop && props->wall_managed_) {
+    props->wall_preview_display_ = props->selected_display_.load();
+    props->wall_preview_audio_ = props->audio_capture_button_pressed_.load();
+  }
+  props->file_only_open_pending_ = false;
+  if (was_file_only && !config_center_->IsAutoMatchResolution()) {
+    auto remembered = remote_resolutions_.Get(props->device_preference_key_);
+    std::lock_guard lock(props->display_resolution_mutex_);
+    props->display_resolution_.remembered_to_restore = std::move(remembered);
+  }
+  LoadStreamPreferences(*props);
+  if (entering_desktop || was_file_only) {
+    props->preview_needs_sync_ = true;
+    if (props->connection_established_) {
+      if (props->audio_capture_button_pressed_) UnmuteRemoteAudio(props);
+      else MuteRemoteAudio(props);
+    }
+  }
+}
+
+// 调用者持有 video_settings_mutex_。有效请求和用户原始偏好分别保存。
+bool GuiRuntime::SendStreamVideoSettings(RemoteSession& session, VideoSettings settings) {
+  if (!session.video_settings_supported_ || !session.peer_ ||
+      session.connection_status_ != MiniRtcConnectionStatus::MiniRtcConnectionConnected) return false;
+  settings = StreamVideoForHost(settings,
+      session.high_frame_rate_supported_ && !session.stream_video_safe_fallback_,
+      session.remote_yuv444_supported_ && !session.stream_video_safe_fallback_ &&
+          MiniRtcSupportsYuv444Decode());
+  settings.request_id = session.video_settings_.request_id + 1;
+  if (!settings.request_id) ++settings.request_id;
+  settings.accepted = false;
+  RemoteAction action{};
+  action.type = ControlType::video_settings;
+  action.vs = settings;
+  const auto message = action.to_json();
+  if (message.empty() || MiniRtcSendReliableDataFrame(session.peer_, message.data(), message.size(),
+                                       session.control_data_label_.c_str()) != 0) return false;
+  session.video_settings_ = settings;
+  session.video_settings_pending_ = true;
+  session.video_settings_failed_ = false;
+  session.video_settings_request_tick_ = SDL_GetTicks();
+  return true;
+}
+
 void GuiRuntime::ConfigureFileOnlySession(const std::shared_ptr<RemoteSession>& props) {
   props->file_only_ = true;
   props->file_only_open_pending_ = true;
@@ -66,10 +122,18 @@ void GuiRuntime::MuteRemoteAudio(const std::shared_ptr<RemoteSession>& props) {
   props->preview_needs_sync_ = true;
 }
 
+void GuiRuntime::SetWallPreviewAudio(const std::shared_ptr<RemoteSession>& props, bool enabled) {
+  props->wall_preview_audio_ = enabled;
+  if (!props->UsesWallPreview()) return;
+  if (enabled) UnmuteRemoteAudio(props);
+  else MuteRemoteAudio(props);
+}
+
 void GuiRuntime::UnmuteRemoteAudio(const std::shared_ptr<RemoteSession>& props) {
   if (!props || props->closing_) return;
   props->audio_capture_button_pressed_ = true;
   props->preview_needs_sync_ = true;
+  if (!props->peer_ || !props->connection_established_) return;
   // Also resume capture on old peers, or after a legacy controller stopped it.
   RemoteAction action{};
   action.type = ControlType::audio_capture;
@@ -121,7 +185,7 @@ void GuiRuntime::HandlePendingRejoins() {
     // probe has no auth callback and would leave the prompt validating forever.
     const bool file_only = props->file_only_.load();
     ConnectTo(props->remote_id_, props->remote_password_, props->remember_password_,
-              true, props->wall_managed_.load() && !file_only, file_only);
+              true, props->UsesWallPreview() && !file_only, file_only);
   }
 }
 
@@ -701,7 +765,7 @@ bool GuiRuntime::InitializeViewerPeer(const std::shared_ptr<RemoteSession>& prop
     props->peer_events_ = std::make_shared<PeerEventHandler>(*this);
     props->params_.user_data = props->peer_events_.get();
     peer = MiniRtcCreatePeerWithVideoCodec(
-        &props->params_, dll_log_path_.c_str(), preferred_video_codec_);
+        &props->params_, dll_log_path_.c_str(), config_center_->GetPreferredVideoCodec());
     if (!peer) return false;
     RegisterStreams(peer, devices_.display_info_list().size());
     props->peer_ = peer;
@@ -745,6 +809,11 @@ void GuiRuntime::AdvanceAutoReconnect(
   if (session_cleanup_tasks_.count(props->remote_id_)) return;
 
   retry.Attempt(now);
+  {
+    // 新 Peer 启动前再清理一次，防止已断开连接的最后一条 HostInfo 留在窗口里。
+    std::lock_guard lock(props->display_resolution_mutex_);
+    props->display_resolution_.ResetConnection();
+  }
   props->connection_status_ = MiniRtcConnectionStatus::MiniRtcConnectionConnecting;
   if (!props->connection_auth_.Begin(props->remote_password_) ||
       !InitializeViewerPeer(props)) return;
@@ -852,6 +921,7 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
     props->control_mouse_ = desktop_enabled;
     props->enable_mouse_control_ = desktop_enabled;
     props->audio_capture_button_pressed_ = desktop_enabled;
+    if (!file_only) LoadStreamPreferences(*props);
     props->connection_status_ = MiniRtcConnectionStatus::MiniRtcConnectionConnecting;
     if (!background) show_connection_status_window_ = true;
     bool inserted;
@@ -872,14 +942,11 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
   if (background) {
     // This also covers reusing a foreground connection that is awaiting auth.
     props->wall_managed_ = true;
-    MuteRemoteAudio(props);
+    SetWallPreviewAudio(props, false);
   } else if (file_only) {
     if (!props->connection_established_) ConfigureFileOnlySession(props);
   } else {
-    if (props->file_only_.exchange(false)) props->enable_mouse_control_ = true;
-    props->file_only_open_pending_ = false;
-    props->stream_window_open_ = true;
-    props->control_mouse_ = true;
+    OpenDesktopSession(props);
   }
   if (!props->connection_established_) {
     if (!background) show_connection_status_window_ = true;

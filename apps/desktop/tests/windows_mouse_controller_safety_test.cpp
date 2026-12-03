@@ -15,7 +15,9 @@ std::filesystem::path FindRepoRoot() {
             "apps/desktop/src/platform/windows/input/mouse/mouse_controller.cpp")) {
       return current;
     }
-    current = current.parent_path();
+    const auto parent = current.parent_path();
+    if (parent == current) break;
+    current = parent;
   }
   return {};
 }
@@ -55,7 +57,7 @@ int main() {
 
   bool ok = true;
   ok &= ExpectContains("mouse_controller.cpp", mouse_controller,
-                       "INPUT ip = {0};");
+                       "INPUT ip{};");
   ok &= ExpectContains("mouse_controller.cpp", mouse_controller,
                        "SendInput failed for mouse");
   return ok ? 0 : 1;

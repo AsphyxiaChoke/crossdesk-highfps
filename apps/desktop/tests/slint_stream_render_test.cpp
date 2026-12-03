@@ -80,71 +80,88 @@ int main() {
   const auto is_dark_surface = [](slint::Rgb8Pixel p) {
     return p.r >= 12 && p.r <= 80 && p.g >= 14 && p.g <= 90 && p.b >= 20 && p.b <= 110;
   };
-  const auto click_pill = [&] {
-    const slint::LogicalPosition pill({
-        stream->get_control_pill_x() + stream->get_control_pill_width() / 2,
-        top + stream->get_control_pill_y() + stream->get_control_pill_height() / 2});
-    stream->window().dispatch_pointer_move_event(pill);
-    stream->window().dispatch_pointer_press_event(pill, slint::PointerEventButton::Left);
-    stream->window().dispatch_pointer_release_event(pill, slint::PointerEventButton::Left);
+  const auto click_at = [&](float x, float y) {
+    const slint::LogicalPosition point({x, y});
+    stream->window().dispatch_pointer_move_event(point);
+    stream->window().dispatch_pointer_press_event(point, slint::PointerEventButton::Left);
+    stream->window().dispatch_pointer_release_event(point, slint::PointerEventButton::Left);
     settle();
   };
-  // The initial control is only the UU floating capsule. Expand the Control Center first.
-  click_pill();
-  for (bool dock_right : {false, true}) {
-    if (dock_right) {
-      stream->invoke_begin_control_drag(64, 25);
-      stream->invoke_move_control_drag(1220, 25);
-      stream->invoke_end_control_drag();
-      settle();
-      click_pill();
-    }
-    const int panel_x = int(stream->get_control_panel_x());
-    const int panel_y = int(stream->get_control_panel_y_pos());
-    if (!is_dark_surface(adapter.pixels[(int(top) + panel_y + 30) * 1280 + panel_x + 4])) {
-      std::cerr << "UU Control Center panel did not render dark surface; dock_right=" << dock_right << '\n';
-      return 1;
-    }
-    const slint::LogicalPosition button(
-        {float(panel_x + 308), top + stream->get_quick_grid_y() + 81});
-    stream->window().dispatch_pointer_move_event(button);
-    settle();
-    for (bool expanded : {true, false, true, false}) {
-      stream->window().dispatch_pointer_press_event(button, slint::PointerEventButton::Left);
-      stream->window().dispatch_pointer_release_event(button, slint::PointerEventButton::Left);
-      settle(); // No pointer movement: panel must appear/clear on its own.
-      if (stats_visible != expanded) {
-        std::cerr << "Network status tile did not toggle the panel; dock_right="
-                  << dock_right << '\n';
+  const auto pill_center = [&] {
+    return slint::LogicalPosition({
+        stream->get_control_pill_x() + stream->get_control_pill_width() / 2,
+        stream->get_video_area_top() + stream->get_control_pill_y() + stream->get_control_pill_height() / 2});
+  };
+  const auto click_pill = [&] {
+    const auto p = pill_center();
+    click_at(p.x, p.y);
+  };
+  const auto toolbar_click = [&](float offset) {
+    click_at(stream->get_toolbar_x() + offset,
+             stream->get_video_area_top() + stream->get_toolbar_y() + stream->get_toolbar_height() / 2);
+  };
+  float saved_x = -1;
+  int saves = 0;
+  stream->on_save_toolbar([&](bool, int x) { saved_x = float(x); ++saves; });
+  if (pill_center().x != 640 || stream->get_control_pill_y() < 0) {
+    std::cerr << "The collapsed handle must start at the top center of the video\n";
+    return 1;
+  }
+
+  for (bool dragged : {false, true}) {
+    if (dragged) {
+      auto& window = stream->window();
+      const auto from = pill_center();
+      const slint::LogicalPosition to({from.x + 400, from.y + 15});
+      window.dispatch_pointer_move_event(from);
+      window.dispatch_pointer_press_event(from, slint::PointerEventButton::Left);
+      window.dispatch_pointer_move_event(to);
+      settle(2);
+      if (saves != 0 || !stream->get_game_mouse_local_blocked()) {
+        std::cerr << "Dragging may only save on drop and must block game capture\n";
         return 1;
       }
+      window.dispatch_pointer_release_event(to, slint::PointerEventButton::Left);
+      settle(2);
+      if (saves != 1 || saved_x <= 500 || pill_center().x < 1000 || pill_center().y != from.y) {
+        std::cerr << "Drag must remember the horizontal position without moving down the video\n";
+        return 1;
+      }
+    }
+    click_pill();
+    const int x = int(stream->get_toolbar_x() + 8);
+    const int y = int(top + stream->get_toolbar_y() + 3);
+    if (!stream->get_video_menu_open() || !is_dark_surface(adapter.pixels[y * 1280 + x])) {
+      std::cerr << "The toolbar did not repaint after opening; dragged=" << dragged << '\n';
+      return 1;
+    }
+    for (bool expanded : {true, false, true, false}) {
+      toolbar_click(452);
       const int stats_x = int(stream->get_stats_card_x());
       const int stats_y = int(stream->get_stats_card_y());
-      for (int y : {stats_y + 25, stats_y + 180}) {
-        const auto pixel = adapter.pixels[(int(top) + y) * 1280 + stats_x + 4];
+      if (stats_visible != expanded) {
+        std::cerr << "The toolbar statistics button did not toggle the panel\n";
+        return 1;
+      }
+      for (int probe : {stats_y + 25, stats_y + 180}) {
+        const auto pixel = adapter.pixels[(int(top) + probe) * 1280 + stats_x + 4];
         const bool painted = is_dark_surface(pixel);
         const bool cleared = pixel.r == 0 && pixel.g == 0 && pixel.b == 0;
-        if (expanded ? !painted : !cleared) {
-          std::cerr << "Stats must fully " << (expanded ? "expand" : "collapse")
-                    << " without pointer movement; dock_right=" << dock_right
-                    << ", y=" << y << ", pixel=" << int(pixel.r) << ','
-                    << int(pixel.g) << ',' << int(pixel.b) << '\n';
-          return 1;
-        }
-        if (stream->invoke_is_local_control_area(stats_x + 4, y) != expanded) {
-          std::cerr << "Stats input area must match the rendered panel\n";
+        if ((expanded ? !painted : !cleared) ||
+            stream->invoke_is_local_control_area(stats_x + 4, probe) != expanded) {
+          std::cerr << "Statistics rendering and local hit testing must change together\n";
           return 1;
         }
       }
     }
-    // Collapse Control Center and confirm retained-buffer pixels clear cleanly.
     click_pill();
-    const auto cleared_panel = adapter.pixels[(int(top) + panel_y + 30) * 1280 + panel_x + 4];
-    if (cleared_panel.r != 0 || cleared_panel.g != 0 || cleared_panel.b != 0) {
-      std::cerr << "Collapsing UU Control Center must clear panel pixels; dock_right=" << dock_right << '\n';
+    const auto cleared = adapter.pixels[y * 1280 + x];
+    if (cleared.r != 0 || cleared.g != 0 || cleared.b != 0) {
+      std::cerr << "Collapsing the toolbar must clear its retained pixels\n";
       return 1;
     }
   }
+  stream->set_toolbar_position(500);
   const auto display_names = std::make_shared<slint::VectorModel<slint::SharedString>>(
       std::vector<slint::SharedString>{"Display 1", "Display 2"});
   const auto tabs = std::make_shared<slint::VectorModel<crossdesk::ui::MonitorTabEntry>>(
@@ -230,6 +247,46 @@ int main() {
   settle(2);
   if (docked != 1 || stream->get_video_area_top() != top) {
     std::cerr << "Dock button or fullscreen layout did not work\n";
+    return 1;
+  }
+  using Group = crossdesk::ui::StreamControlGroup;
+  stream->set_fullscreen_enabled(false);
+  stream->set_is_detached_window(false);
+  stream->set_remote_resolution_visible(true);
+  stream->set_remote_resolution_enabled(true);
+  stream->set_game_mouse_available(true);
+  stream->set_remote_resolutions(std::make_shared<slint::VectorModel<slint::SharedString>>(
+      std::vector<slint::SharedString>{"1920×1080", "1600×900", "1280×720", "800×600"}));
+  window.dispatch_resize_event(slint::LogicalSize({640, 360}));
+  const auto check_layout = [&](float expected_top) {
+    const float video_top = stream->get_video_area_top();
+    const float pill_y = stream->get_control_pill_y();
+    const float toolbar_y = stream->get_toolbar_y();
+    return video_top == expected_top && pill_y >= 0 &&
+        toolbar_y >= pill_y + stream->get_control_pill_height() &&
+        stream->get_toolbar_x() >= 0 &&
+        stream->get_toolbar_x() + stream->get_toolbar_width() <= 640 &&
+        stream->get_control_panel_y_pos() >= toolbar_y + stream->get_toolbar_height() &&
+        stream->get_control_panel_y_pos() + stream->get_control_panel_height() <=
+            stream->get_video_area_height();
+  };
+  settle(3);
+  click_pill();
+  toolbar_click(68);
+  if (stream->get_control_group() != Group::Video || !check_layout(top + 34)) {
+    std::cerr << "The toolbar and video group must fit under the 34px tabs at 640px\n";
+    return 1;
+  }
+  stream->set_is_detached_window(true);
+  settle(3);
+  if (!check_layout(top + 30)) {
+    std::cerr << "The detached toolbar must stay below its 30px docking strip\n";
+    return 1;
+  }
+  stream->set_fullscreen_enabled(true);
+  settle(3);
+  if (!check_layout(top)) {
+    std::cerr << "The toolbar must stay at the top of the video in fullscreen\n";
     return 1;
   }
   std::cout << "Stream stats and monitor tab rendering passed.\n";

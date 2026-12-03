@@ -39,7 +39,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: D:\xmake_global\.xmake\packages
-          key: windows-xmake-deps-cuda-${{ hashFiles('xmake.lua', 'apps/desktop/xmake/**/*.lua', 'deps/submodules/minirtc/xmake.lua') }}
+          key: windows-xmake-deps-cuda-${{ hashFiles('xmake.lua', 'apps/desktop/xmake/**/*.lua', 'deps/submodules/minirtc/xmake.lua', 'deps/thirdparty/slint/xmake.lua', 'deps/thirdparty/slint/patches/*.patch') }}
           restore-keys: |
             windows-xmake-deps-cuda-
 
@@ -96,7 +96,7 @@ jobs:
           Copy-Item "$env:RUNNER_TEMP\InetC\x86-unicode\INetC.dll" "$nsisPluginDir\INetC.dll" -Force
           Copy-Item "${{ github.workspace }}\apps\desktop\scripts\windows\nsProcess.dll" $nsisPluginDir -Force
 
-      - name: Build CrossDesk & Run Wire Unit Tests
+      - name: Build CrossDesk & Run Windows Regression Tests
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -130,6 +130,27 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           xmake r cursor_position_test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          xmake b -vy remote_stream_preferences_test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          xmake r remote_stream_preferences_test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          xmake b -vy windows_game_mouse_policy_test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          xmake r windows_game_mouse_policy_test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($target in @(
+            'windows_mouse_controller_safety_test',
+            'windows_service_mouse_ipc_test',
+            'windows_keyboard_capturer_test',
+            'video_callback_lifetime_test',
+            'windows_sas_guard_test',
+            'clipboard_file_sync_test'
+          )) {
+            xmake b -vy $target
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            xmake r $target
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
           xmake b -vy slint_stream_render_test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           xmake r slint_stream_render_test

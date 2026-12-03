@@ -108,10 +108,14 @@ class GuiRuntime : protected gui_detail::GuiState {
   int ConnectTo(const std::string& remote_id, const char* password,
                 bool remember_password, bool bypass_presence_check = false,
                 bool background = false, bool file_only = false);
+  void LoadStreamPreferences(RemoteSession& session);
+  bool SendStreamVideoSettings(RemoteSession& session, VideoSettings settings);
   void ConfigureFileOnlySession(const std::shared_ptr<RemoteSession>& props);
+  void OpenDesktopSession(const std::shared_ptr<RemoteSession>& props);
   // UI thread: mute this receiver without stopping audio for other controllers.
   void MuteRemoteAudio(const std::shared_ptr<RemoteSession>& props);
   void UnmuteRemoteAudio(const std::shared_ptr<RemoteSession>& props);
+  void SetWallPreviewAudio(const std::shared_ptr<RemoteSession>& props, bool enabled);
   int RequestSingleDevicePresence(const std::string& remote_id,
                                   const char* password, bool remember_password,
                                   bool file_only = false);
@@ -181,9 +185,10 @@ class GuiRuntime : protected gui_detail::GuiState {
                                     PeerEventHandler* source,
                                     const DisplayResolutionChange& change);
   void HandleDisplayResolutionChanges();
+  void RestoreViewerDisplayResolutions(RemoteSession& session);
+  void SendViewerDisplayResolution(RemoteSession& session, const DisplayResolutionChange& request);
   void RestoreHostDisplayResolutions(bool force = false);
-  bool ApplyHostDisplayResolution(const DisplayResolutionChange& change,
-                                  std::optional<DisplayResolution> pixel_size = std::nullopt);
+  bool ApplyHostDisplayResolution(const DisplayResolutionChange& change);
   void BeginDisplayResolutionStartup(const std::string& id, PeerEventHandler* source);
   void ReceiveDisplayResolutionStartup(const std::string& id, PeerEventHandler* source,
       std::vector<DisplayResolutionPreference> preferences);
@@ -332,6 +337,9 @@ class GuiRuntime : protected gui_detail::GuiState {
   // waiting for the next fallback timer tick. Set once by the application shell
   // (macOS uses its display scheduler, other platforms post to the Slint event
   // loop) and cleared during shutdown.
+#ifdef _WIN32
+  std::shared_ptr<const std::function<void()>> remote_cursor_wakeup_;
+#endif
   std::shared_ptr<const std::function<void()>> video_frame_wakeup_;
   void NotifyVideoFrameReady() {
     if (auto wake = std::atomic_load_explicit(&video_frame_wakeup_,

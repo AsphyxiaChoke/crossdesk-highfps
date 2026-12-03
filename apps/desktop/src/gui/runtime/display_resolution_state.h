@@ -8,6 +8,7 @@
 #define _DISPLAY_RESOLUTION_STATE_H_
 
 #include <display_resolution.h>
+#include <cmath>
 
 namespace crossdesk {
 
@@ -19,23 +20,56 @@ struct DisplayResolutionState {
   bool pending = false;
   bool failed = false;
   uint64_t request_tick = 0;
+  uint64_t host_info_generation = 0;
+  bool host_info_received = false;
+  std::vector<DisplayResolutionPreference> remembered_to_restore;
 
-  bool Begin(const DisplayResolutionChange &selection, uint64_t now) {
+  bool remember = true;
+
+  void ReceiveHostInfo(std::vector<DisplayResolutionInfo> available) {
+    if (!host_info_received) ++host_info_generation;
+    host_info_received = true;
+    displays = std::move(available);
+  }
+
+  void ResetConnection() {
+    const auto generation = host_info_generation;
+    *this = {};
+    host_info_generation = generation;
+  }
+
+  std::optional<DisplayResolutionChange> BeginRemembered(uint64_t now) {
+    if (!host_info_received || pending) return std::nullopt;
+    while (!remembered_to_restore.empty()) {
+      const auto saved = std::move(remembered_to_restore.back());
+      remembered_to_restore.pop_back();
+      const auto display = std::find_if(displays.begin(), displays.end(),
+          [&](const auto& info) { return info.display_key == saved.display_key; });
+      if (display == displays.end()) continue;
+      DisplayResolutionChange change{display->display_id, display->display_key, saved.resolution};
+      change.pixel_size = saved.pixel_size;
+      if (Begin(change, now, false)) return requested;
+    }
+    return std::nullopt;
+  }
+
+  bool Begin(const DisplayResolutionChange &selection, uint64_t now, bool remember_selection = true) {
     if (pending)
       return false;
     for (const auto &display : displays) {
       if (!SupportsDisplayResolution(display, selection))
         continue;
-      if (display.current == selection.resolution)
+      if (IsCurrentDisplayResolution(display, selection))
         return false;
       uint32_t next = requested.request_id + 1;
       if (next == 0)
         next = 1;
       requested = {display.display_id, display.display_key,
-                   selection.resolution, next, false};
+                   selection.resolution, next, false, selection.pixel_size};
       pending = true;
       failed = false;
       request_tick = now;
+      remember = remember_selection;
       return true;
     }
     return false;
@@ -46,7 +80,8 @@ struct DisplayResolutionState {
     if (response.request_id != requested.request_id ||
         response.display_id != requested.display_id ||
         response.display_key != requested.display_key ||
-        !(response.resolution == requested.resolution))
+        !(response.resolution == requested.resolution) ||
+        (response.pixel_size && response.pixel_size != requested.pixel_size))
       return std::nullopt;
     displays = std::move(actual);
     pending = false;
@@ -56,9 +91,10 @@ struct DisplayResolutionState {
           displays.begin(), displays.end(), [&](const auto &display) {
             return display.display_id == response.display_id &&
                    display.display_key == response.display_key &&
-                   display.current == response.resolution;
+                   IsCurrentDisplayResolution(display, requested);
           });
-      if (found != displays.end()) return found->CurrentPreference();
+      if (found != displays.end())
+        return remember ? std::optional(found->CurrentPreference()) : std::nullopt;
       failed = true;
     }
     return std::nullopt;
@@ -69,6 +105,25 @@ struct DisplayResolutionState {
       pending = false;
       failed = true;
     }
+  }
+};
+
+struct AutoFitLayout {
+  int display_id = -1;
+  int width = 0;
+  int height = 0;
+  bool fullscreen = false;
+  uint64_t host_info_generation = 0;
+
+  bool Update(int next_display, int next_width, int next_height, bool next_fullscreen,
+              uint64_t next_generation) {
+    if (next_width < 320 || next_height < 200) return false;
+    if (display_id == next_display && fullscreen == next_fullscreen &&
+        host_info_generation == next_generation &&
+        std::abs(next_width - width) < 48 && std::abs(next_height - height) < 48)
+      return false;
+    *this = {next_display, next_width, next_height, next_fullscreen, next_generation};
+    return true;
   }
 };
 

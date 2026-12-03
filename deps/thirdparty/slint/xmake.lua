@@ -10,6 +10,9 @@ package("slint")
     add_configs("mouse_button_grab", {description = "Keep pointer capture until the last button is released", default = true, type = "boolean", readonly = true})
     add_patches("1.17.1", path.join(os.scriptdir(), "patches/1.17.1-mouse-button-grab.patch"),
         "d40a48b5a8520c2368c6e1be12a2fd20a1dc545b414c8382f1c51b321020fa73")
+    add_configs("window_pointer_button_rev", {description = "Revision of the window pointer routing patch", default = "2", type = "string", readonly = true})
+    add_patches("1.17.1", path.join(os.scriptdir(), "patches/1.17.1-window-pointer-button.patch"),
+        "91953c10f14599b2388f806a7030179e92c24f1101191397e2031df6aa2ae379")
 
     if is_plat("windows", "linux") then
         add_configs("video_redraw", {description = "Queue externally paced stream frames directly", default = true, type = "boolean", readonly = true})

@@ -12,6 +12,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <condition_variable>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -44,9 +45,7 @@ class ScreenCapturerWin : public ScreenCapturer {
   int Stop() override;
   void SetCaptureFrameRate(int fps) override;
   // Applied on the capture-management thread, including secure-desktop capture.
-  void SetCursorCapture(bool enabled) {
-    show_cursor_.store(enabled, std::memory_order_relaxed);
-  }
+  void SetCursorCapture(bool enabled);
 
   int Pause(int monitor_index) override;
   int Resume(int monitor_index) override;
@@ -66,8 +65,9 @@ class ScreenCapturerWin : public ScreenCapturer {
   }
   void SetPrivacyController(PrivacyController* privacy) override { privacy_ = privacy; }
   void SetChroma444(bool enabled) override {
-    chroma_444_.store(enabled, std::memory_order_relaxed);
+    if (chroma_444_.load(std::memory_order_relaxed) == enabled) return;
     std::lock_guard<std::mutex> lock(impl_mutex_);
+    chroma_444_.store(enabled, std::memory_order_relaxed);
     if (impl_) impl_->SetChroma444(enabled);
   }
   // Set before Init(), while capture is stopped.
@@ -159,6 +159,9 @@ class ScreenCapturerWin : public ScreenCapturer {
   std::atomic<bool> post_secure_desktop_waiting_for_frame_{false};
   std::atomic<ULONGLONG> post_secure_desktop_started_tick_{0};
   std::thread secure_capture_thread_;
+  std::mutex capture_update_mutex_;
+  std::condition_variable capture_update_;
+  bool capture_update_pending_ = false;
   HANDLE secure_frame_mapping_ = nullptr;
   HANDLE secure_frame_ready_event_ = nullptr;
   uint8_t* secure_frame_view_ = nullptr;
@@ -183,6 +186,7 @@ class ScreenCapturerWin : public ScreenCapturer {
                          const MiniRtcNativeVideoFrame* native_frame = nullptr,
                          bool from_secure_desktop = false);
   void StopSecureCaptureThread();
+  void WakeCaptureManagement();
   bool RestartCaptureBackendAfterSecureDesktop();
   void CheckCaptureProgress(ULONGLONG now);
   void CheckDisplayPresence(ULONGLONG now);

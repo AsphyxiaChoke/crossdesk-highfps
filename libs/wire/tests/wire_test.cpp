@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <iostream>
 #include <limits>
+#include <nlohmann/json.hpp>
 #include <string>
 
 #include <display_stream_id.h>
@@ -123,6 +124,43 @@ int main() {
   for (const auto invalid : {"", "abc", "Display0", "Display01", "Display-1",
                              "Display1x", "Display33", "Display99999999999999"})
     ok &= Expect(!crossdesk::ParseDisplayStreamId(invalid), "invalid display stream ID accepted");
+
+  crossdesk::RemoteAction change{};
+  change.type = crossdesk::ControlType::display_resolution;
+  change.resolution_change = {4, "retina", {1920, 1080}, 1};
+  crossdesk::RemoteAction parsed_change{};
+  const auto legacy_change = change.to_json();
+  change.resolution_change.pixel_size = crossdesk::DisplayResolution{3840, 2160};
+  const auto pixel_change = change.to_json();
+  ok &= Expect(parsed_change.from_json(pixel_change) &&
+                   parsed_change.resolution_change.pixel_size == change.resolution_change.pixel_size,
+               "display resolution change must carry the physical mode");
+  ok &= Expect(parsed_change.from_json(legacy_change) && !parsed_change.resolution_change.pixel_size,
+               "legacy display resolution change has no physical mode");
+  for (const auto invalid : {"null", R"({"width":3840})", R"({"width":3840,"height":2160.0})",
+                            R"({"width":3840,"height":32769})", R"({"width":0,"height":2160})"}) {
+    auto message = nlohmann::json::parse(pixel_change);
+    message["display_resolution"]["pixel_size"] = nlohmann::json::parse(invalid);
+    ok &= Expect(!parsed_change.from_json(message.dump()), "invalid physical mode accepted");
+  }
+  change.resolution_change.pixel_size = crossdesk::DisplayResolution{32769, 2160};
+  ok &= Expect(change.to_json().empty(), "invalid physical mode was serialized");
+
+  auto remembered_modes = nlohmann::json::array();
+  for (int index = 0; index < crossdesk::kMaxResolutionDisplays; ++index) {
+    remembered_modes.push_back({{"display_key", "display-" + std::to_string(index)},
+                                {"width", 1920}, {"height", 1080}});
+  }
+  std::vector<crossdesk::DisplayResolutionPreference> parsed_modes;
+  ok &= Expect(crossdesk::ParseDisplayResolutionPreferences(remembered_modes.dump(), parsed_modes) &&
+                   parsed_modes.size() == crossdesk::kMaxResolutionDisplays, "32 wire display preferences must decode");
+  remembered_modes.push_back({{"display_key", "overflow"}, {"width", 1920}, {"height", 1080}});
+  ok &= Expect(!crossdesk::ParseDisplayResolutionPreferences(remembered_modes.dump(), parsed_modes),
+               "a longer local history must not loosen the wire limit");
+  remembered_modes.erase(remembered_modes.size() - 1);
+  remembered_modes.back()["pixel_size"] = {{"width", 3840}};
+  ok &= Expect(!crossdesk::ParseDisplayResolutionPreferences(remembered_modes.dump(), parsed_modes),
+               "a malformed entry must still reject the entire wire list");
 
   crossdesk::RemoteAction relative_mouse{};
   relative_mouse.type = crossdesk::ControlType::mouse;
@@ -481,5 +519,43 @@ int main() {
                    "\"frame_rate\":60,\"preference\":1,\"request_id\":1}}") &&
                    !legacy_video.vs.chroma_444,
                "legacy video settings should default to 4:2:0");
+  for (bool enabled : {false, true}) {
+    crossdesk::RemoteAction request{}, decoded{};
+    request.type = crossdesk::ControlType::cursor_capture;
+    request.a = enabled;
+    ok &= Expect(decoded.from_json(request.to_json()) && decoded.type == request.type &&
+                     decoded.a == enabled,
+                 "cursor capture request round trip failed");
+  }
+  crossdesk::RemoteAction pointer{}, decoded_pointer{};
+  pointer.type = crossdesk::ControlType::cursor_state;
+  pointer.cs = {};
+  pointer.cs.pointer_locked = true;
+  pointer.cs.position_valid = pointer.cs.position_update = true;
+  pointer.cs.display_id = 1;
+  ok &= Expect(decoded_pointer.from_json(pointer.to_json()) &&
+                   decoded_pointer.cs.pointer_locked && !decoded_pointer.cs.pointer_confined &&
+                   decoded_pointer.cs.display_id == 1 && decoded_pointer.cs.position_update,
+               "center lock or monitor transition did not survive wire encoding");
+  pointer.cs.pointer_locked = false;
+  pointer.cs.pointer_confined = true;
+  ok &= Expect(decoded_pointer.from_json(pointer.to_json()) &&
+                   !decoded_pointer.cs.pointer_locked && decoded_pointer.cs.pointer_confined,
+               "window confinement flag was lost");
+  ok &= Expect(decoded_pointer.from_json(
+                   R"({"type":8,"cursor_state":{"seq":20,"visible":true,"shape":0}})") &&
+                   !decoded_pointer.cs.pointer_locked && !decoded_pointer.cs.pointer_confined,
+               "legacy cursor message must clear extensions");
+  auto cursor_host = crossdesk::MakeHostInformation("Host", {}, false, "1.7.8");
+  for (bool enabled : {true, false}) {
+    cursor_host.i.supports_cursor_capture = enabled;
+    auto message = nlohmann::json::parse(cursor_host.to_json());
+    if (!enabled) message["host_info"].erase("supports_cursor_capture");
+    crossdesk::RemoteAction decoded{};
+    ok &= Expect(decoded.from_json(message.dump()) && decoded.i.supports_cursor_capture == enabled,
+                 "cursor capture capability or legacy fallback failed");
+    crossdesk::FreeRemoteAction(decoded);
+  }
+  crossdesk::FreeRemoteAction(cursor_host);
   return ok ? 0 : 1;
 }

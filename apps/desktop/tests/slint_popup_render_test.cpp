@@ -4,6 +4,7 @@
 #include "ui/ui_localization.h"
 
 #include <algorithm>
+#include <array>
 #include <iostream>
 #include <fstream>
 #include <cstdlib>
@@ -26,14 +27,128 @@ auto CreateMainWindow() {
   return main;
 }
 
+bool VerifyPinnedToolbarWithRemoteButton(RenderTestPlatform& platform) {
+  using Button = slint::PointerEventButton;
+  using Kind = slint::PointerEventKind;
+  auto stream = crossdesk::ui::StreamWindow::create();
+  stream->window().set_size(slint::LogicalSize({1280, 720}));
+  stream->set_custom_titlebar(true);
+  stream->set_video_settings_enabled(true);
+  stream->set_toolbar_pinned(true);
+  stream->show();
+  auto& screen = *platform.adapter;
+  auto& window = stream->window();
+  int audio = 0;
+  int cancels = 0;
+  std::vector<std::pair<Button, Kind>> remote_buttons;
+  std::vector<slint::LogicalPosition> remote_moves;
+  stream->on_toggle_audio([&] { ++audio; });
+  stream->on_pointer_input([&](Button button, Kind kind, float x, float y) {
+    if (kind == Kind::Down || kind == Kind::Up) remote_buttons.emplace_back(button, kind);
+    if (kind == Kind::Move) remote_moves.emplace_back(slint::LogicalPosition({x, y}));
+    if (kind == Kind::Cancel) ++cancels;
+  });
+  screen.Settle(4);
+  const float top = stream->get_video_area_top();
+  const slint::LogicalPosition video({900, top + 350});
+  const float audio_x = stream->get_toolbar_x() + 270;
+  const float audio_y = top + stream->get_toolbar_y() + stream->get_toolbar_height() / 2;
+  const slint::LogicalPosition audio_button({audio_x, audio_y});
+  screen.Click(audio_x, audio_y, 1);
+  if (!Check(audio == 1 && remote_buttons.empty(),
+             "普通声音按钮点击不能产生远端按键")) return false;
+
+  const std::vector<std::pair<Button, Kind>> expected{
+      {Button::Right, Kind::Down}, {Button::Right, Kind::Up}};
+  const auto drag_to = [&](slint::LogicalPosition point, const char* message) {
+    remote_moves.clear();
+    window.dispatch_pointer_move_event(point);
+    return Check(remote_moves.size() == 1 && remote_moves[0].x == point.x &&
+                 remote_moves[0].y == point.y - top, message);
+  };
+  const auto hold_remote_right = [&] {
+    remote_buttons.clear();
+    window.dispatch_pointer_move_event(video);
+    window.dispatch_pointer_press_event(video, Button::Right);
+    screen.Settle(2);
+  };
+  for (const bool release_right_first : {false, true}) {
+    audio = 0;
+    hold_remote_right();
+    if (!drag_to(slint::LogicalPosition({video.x + 20, video.y + 10}),
+                 "视频区拖动应只发送一次")) return false;
+    if (!drag_to(audio_button, "经过置顶声音按钮时，应发送一次视频坐标移动")) return false;
+    window.dispatch_pointer_press_event(audio_button, Button::Left);
+    screen.Settle(2);
+    if (release_right_first) window.dispatch_pointer_release_event(audio_button, Button::Right);
+    window.dispatch_pointer_release_event(audio_button, Button::Left);
+    if (!release_right_first) window.dispatch_pointer_release_event(audio_button, Button::Right);
+    screen.Settle(2);
+    if (audio == 1 && remote_buttons == expected) continue;
+    std::cerr << "audio=" << audio;
+    for (const auto& [button, kind] : remote_buttons)
+      std::cerr << " [" << static_cast<int>(button) << "," << static_cast<int>(kind) << "]";
+    std::cerr << '\n';
+    return Check(false, "两种释放顺序下，声音按钮只触发一次且仅右键发往远端");
+  }
+
+  int quality = -1;
+  stream->on_change_video_settings([&](int value, int, int) { quality = value; });
+  hold_remote_right();
+  screen.Click(stream->get_toolbar_x() + 68, audio_y, 2);
+  auto panel_x = stream->get_control_panel_x() + 0.10f * stream->get_control_panel_width();
+  auto panel_y = top + stream->get_control_panel_y_pos() + 39;
+  if (!drag_to(slint::LogicalPosition({panel_x, panel_y}),
+               "经过下拉项时，应发送一次视频坐标移动")) return false;
+  screen.Click(panel_x, panel_y, 2);
+  if (!Check(quality == 0 && remote_buttons.size() == 1,
+             "右键仍按住时，下拉面板必须独立处理新左键")) return false;
+  window.dispatch_pointer_release_event(slint::LogicalPosition({panel_x, panel_y}), Button::Right);
+  if (!Check(remote_buttons == expected, "下拉面板内抬起原右键应正常归还远端")) return false;
+
+  stream->set_toolbar_pinned(false);
+  stream->set_video_menu_open(false);
+  screen.Settle(2);
+  const slint::LogicalPosition handle({stream->get_control_pill_x() + stream->get_control_pill_width() / 2,
+      top + stream->get_control_pill_y() + stream->get_control_pill_height() / 2});
+  hold_remote_right();
+  if (!drag_to(handle, "经过拉手时，应发送一次视频坐标移动")) return false;
+  screen.Click(handle.x, handle.y, 2);
+  window.dispatch_pointer_release_event(handle, Button::Right);
+  if (!Check(stream->get_video_menu_open() && remote_buttons == expected,
+             "按住远端右键时，拉手也应完整接管自己的左键点击")) return false;
+
+  stream->set_video_menu_open(false);
+  screen.Settle(2);
+  hold_remote_right();
+  if (!drag_to(handle, "失焦前由远端持键时仍应发送移动")) return false;
+  stream->set_window_active(false);
+  screen.Settle(2);
+  remote_moves.clear();
+  window.dispatch_pointer_move_event(handle);
+  window.dispatch_pointer_release_event(handle, Button::Right);
+  return Check(cancels == 1 && remote_moves.empty() && remote_buttons.size() == 1 &&
+               remote_buttons[0] == std::pair{Button::Right, Kind::Down},
+               "失焦只取消一次，后续移动和原按键抬起不应透传");
+}
+
 bool VerifyStreamPopups(RenderTestPlatform& platform) {
+  using Group = crossdesk::ui::StreamControlGroup;
   auto stream = crossdesk::ui::StreamWindow::create();
   auto& screen = *platform.adapter;
   stream->window().set_size(slint::LogicalSize({1280, 720}));
   stream->set_video_settings_enabled(true);
-  // Exercise the Windows toolbar, including shortcuts and privacy controls.
   stream->set_secure_attention_supported(true);
   stream->set_privacy_visible(true);
+  stream->set_game_mouse_available(true);
+  stream->set_remote_resolution_visible(true);
+  stream->set_remote_resolution_enabled(true);
+  stream->set_remote_resolutions(std::make_shared<slint::VectorModel<slint::SharedString>>(
+      std::vector<slint::SharedString>{"1280×720", "1920×1080", "2560×1440"}));
+  stream->set_monitor_tabs(std::make_shared<slint::VectorModel<crossdesk::ui::MonitorTabEntry>>(
+      std::vector<crossdesk::ui::MonitorTabEntry>{
+          {0, "Display 1", "", true, true, false, true},
+          {3, "Display 4", "", false, false, false, true}}));
   stream->show();
   auto displays = std::make_shared<slint::VectorModel<slint::SharedString>>();
   auto transfers = std::make_shared<slint::VectorModel<crossdesk::ui::FileTransferEntry>>();
@@ -43,9 +158,9 @@ bool VerifyStreamPopups(RenderTestPlatform& platform) {
   unsigned ticks = 0;
   slint::Timer sync;
   sync.start(slint::TimerMode::Repeated, 16ms, [&] {
-    // Match the live session's model synchronization, including long clicks.
+    // 远控中的列表会随同步定时器刷新，按住选项也要保持点击有效。
     crossdesk::ui::UpdateModelRows(*displays,
-        std::vector<slint::SharedString>{"Display 1", "Display 2", "Display 3"});
+        std::vector<slint::SharedString>{"Display 1", "Display 4"});
     crossdesk::ui::FileTransferEntry entry{};
     entry.name = "test.txt"; entry.progress = (++ticks % 100) / 100.f;
     crossdesk::ui::UpdateModelRows(*transfers, std::vector(8, entry));
@@ -58,64 +173,133 @@ bool VerifyStreamPopups(RenderTestPlatform& platform) {
   });
   stream->on_scroll_input([&](float, float, float, float) { ++remote_scrolls; });
   int selected_display = -1;
-  stream->on_switch_display([&](int index) { selected_display = index; });
+  stream->on_switch_display([&](int id) { selected_display = id; });
+  int selected_resolution = -1;
+  stream->on_change_remote_resolution([&](int index) { selected_resolution = index; });
   std::string shortcut;
   stream->on_send_shortcut([&](slint::SharedString text) { shortcut = text; });
-  int video_changes = 0;
+  std::vector<std::array<int, 3>> video_changes;
   stream->on_change_video_settings([&](int quality, int rate, int policy) {
-    stream->set_video_quality_index(quality);
-    stream->set_frame_rate_index(rate);
-    stream->set_adaptation_policy_index(policy);
-    ++video_changes;
+    if (quality >= 0) stream->set_video_quality_index(quality);
+    if (rate >= 0) stream->set_frame_rate_index(rate);
+    if (policy >= 0) stream->set_adaptation_policy_index(policy);
+    video_changes.push_back({quality, rate, policy});
   });
+  int mode = -1;
+  stream->on_select_game_mouse_mode([&](int next) { mode = next; stream->set_game_mouse_mode(next); });
+  bool remote_focus = false;
+  stream->on_keyboard_focus_changed([&](bool focused) { remote_focus = focused; });
+  int sensitivity_changes = 0;
+  stream->on_save_input_sensitivity([&](int, int) { ++sensitivity_changes; });
+  int clipboard_toggles = 0, audio_toggles = 0, reconnects = 0, disconnects = 0;
+  stream->on_toggle_clipboard([&] { ++clipboard_toggles; });
+  stream->on_toggle_audio([&] { ++audio_toggles; });
+  stream->on_reconnect([&] { ++reconnects; });
+  stream->on_disconnect([&] { ++disconnects; });
+  stream->set_reconnect_supported(true);
   stream->on_select_file([&] { file_visible = true; });
   bool close_synchronously = false;
   stream->on_close_file_transfer([&] {
-    // The real application hides this on its next synchronization tick.
     file_visible = false;
     if (close_synchronously) stream->set_file_transfer_visible(false);
   });
   screen.Settle();
-  const int top = int(stream->get_video_area_top());
+  const float top = stream->get_video_area_top();
   const auto click_pill = [&] {
     screen.Click(stream->get_control_pill_x() + stream->get_control_pill_width() / 2,
                  top + stream->get_control_pill_y() + stream->get_control_pill_height() / 2);
   };
-  const int panel_x = int(stream->get_control_panel_x());
-  const int panel_y = int(stream->get_control_panel_y_pos());
-  const int probe_x = panel_x + 4;
-  const int probe_y = top + panel_y + 80;
-  for (int repeat = 0; repeat < 2; ++repeat) {
-    click_pill();
-    if (!Check(stream->get_video_menu_open() && screen.DarkSurface(probe_x, probe_y),
-               "UU Control Center must open as a dark surface without pointer movement")) return false;
-    // Click Display 2 pill inside UU Control Center.
-    screen.Click(panel_x + 180, top + panel_y + 80, 4);
-    if (!Check(selected_display == 1 && stream->get_video_menu_open(),
-               "Display selection must survive live refresh inside UU Control Center")) return false;
-    // Click Low video quality segment pill.
-    screen.Click(panel_x + 60, top + panel_y + 143, 4);
-    if (!Check(video_changes == repeat + 1,
-               "Video quality selection must dispatch immediately")) return false;
-    // Click Win+L tile (row 2, col 2) which sends shortcut and closes Control Center.
-    const int grid_y = int(stream->get_quick_grid_y());
-    screen.Click(panel_x + 223, top + grid_y + 81, 4);
-    if (!Check(shortcut == "Win+L" && !stream->get_video_menu_open() && screen.Black(probe_x, probe_y),
-               "Shortcut selection must close the Control Center immediately")) return false;
-  }
-  // Verify clicking outside Control Center closes it without forwarding clicks to the peer.
-  click_pill();
-  if (!Check(stream->get_video_menu_open() && screen.DarkSurface(probe_x, probe_y),
-             "UU Control Center must reopen on pill click")) return false;
-  screen.Click(900, top + 300);
-  if (!Check(!stream->get_video_menu_open() && screen.Black(probe_x, probe_y),
-             "Outside dismissal must close the Control Center immediately")) return false;
-  if (!Check(remote_presses == 0 && remote_releases == 0 && remote_scrolls == 0,
-             "Control Center gestures must not be forwarded to the peer")) return false;
+  const auto toolbar_click = [&](float offset) {
+    screen.Click(stream->get_toolbar_x() + offset,
+                 top + stream->get_toolbar_y() + stream->get_toolbar_height() / 2);
+  };
+  const auto panel_click = [&](float x, float y) {
+    screen.Click(stream->get_control_panel_x() + x * stream->get_control_panel_width(),
+                 top + stream->get_control_panel_y_pos() + y, 4);
+  };
+  const auto open_actions = [&] {
+    if (!stream->get_video_menu_open()) click_pill();
+    toolbar_click(510);
+  };
 
-  // Open Control Center again and click File Transfer tile (row 2, col 0).
   click_pill();
-  screen.Click(panel_x + 52, top + int(stream->get_quick_grid_y()) + 81, 4);
+  toolbar_click(68);
+  if (!Check(stream->get_control_group() == Group::Video &&
+             stream->get_game_mouse_local_blocked() && !remote_focus &&
+             screen.DarkSurface(int(stream->get_control_panel_x()) + 4,
+                                int(top + stream->get_control_panel_y_pos()) + 50),
+             "Video dropdown must render and take local input")) return false;
+  panel_click(0.76f, 130);
+  if (!Check(selected_display == 3, "Display menu must select the actual ID through a live refresh")) return false;
+  panel_click(0.76f, 178);
+  if (!Check(selected_resolution == 1, "Resolution grid must dispatch the selected mode")) return false;
+  panel_click(0.10f, 39);
+  panel_click(0.39f, 87);
+  if (!Check(video_changes == std::vector<std::array<int, 3>>{{0, -1, -1}, {-1, 1, -1}},
+             "Quality and explicit 60 FPS must apply independently")) return false;
+  toolbar_click(188);
+  if (!Check(stream->get_control_group() == Group::Input, "Only the selected input group may remain open")) return false;
+  panel_click(0.42f, 39);
+  if (!Check(mode == 2, "Game mouse mode must apply directly")) return false;
+  panel_click(0.76f, 35);
+  if (!Check(sensitivity_changes == 1 && !remote_focus,
+             "The slider must commit while keeping keyboard input local")) return false;
+  screen.Key(slint::platform::key_codes::Escape);
+  if (!Check(!stream->get_video_menu_open() && !stream->get_local_input_active() && remote_focus,
+             "Escape must close the toolbar and restore focus after a slider click")) {
+    std::cerr << "Toolbar open: " << stream->get_video_menu_open()
+              << ", local input: " << stream->get_local_input_active()
+              << ", video focus: " << remote_focus << '\\n';
+    return false;
+  }
+  open_actions();
+  panel_click(1.0f / 6, 90);
+  if (!Check(shortcut == "Win+L" && !stream->get_video_menu_open(),
+             "Lock shortcut must dismiss the unpinned toolbar")) return false;
+  open_actions();
+  panel_click(0.5f, 90);
+  if (!Check(!reconnects, "The privacy tile must not trigger reconnect")) return false;
+  panel_click(5.0f / 6, 90);
+  if (!Check(reconnects == 1 && !stream->get_video_menu_open(),
+             "Reconnect must dispatch without changing toolbar preferences")) return false;
+
+  click_pill();
+  toolbar_click(270);
+  toolbar_click(333);
+  toolbar_click(557);
+  if (!Check(audio_toggles == 1 && clipboard_toggles == 1 &&
+             stream->get_toolbar_pinned() && !stream->get_local_input_active(),
+             "Pinned toolbar must keep independent one-click toggles and allow video input")) return false;
+  toolbar_click(68);
+  screen.Click(900, top + 300);
+  if (!Check(stream->get_video_menu_open() && stream->get_control_group() == Group::Closed &&
+             !stream->get_local_input_active() && remote_presses == 0 && remote_releases == 0,
+             "Pinned outside dismissal must consume the entire closing click")) return false;
+  toolbar_click(188);
+  stream->set_game_mouse_locked(true);
+  screen.Settle();
+  if (!Check(stream->get_video_menu_open() && stream->get_control_group() == Group::Closed,
+             "Game capture must dismiss dropdowns without hiding the pinned bar")) return false;
+  toolbar_click(270);
+  if (!Check(audio_toggles == 2 && remote_presses == 0 && remote_releases == 0,
+             "The pinned toolbar must consume its own clicks during game capture")) return false;
+  stream->set_game_mouse_locked(false);
+  toolbar_click(590);
+  panel_click(0.25f, 61);
+  if (!Check(disconnects == 0 && stream->get_control_group() == Group::Closed,
+             "Cancelling disconnect must not end the session")) return false;
+  toolbar_click(590);
+  panel_click(0.75f, 61);
+  if (!Check(disconnects == 1, "Disconnect must require confirmation")) return false;
+  toolbar_click(557);
+  screen.Click(900, top + 300);
+  if (!Check(!stream->get_video_menu_open() && remote_presses == 0 &&
+             remote_releases == 0 && remote_scrolls == 0,
+             "Toolbar and all dismissal gestures must stay local")) return false;
+
+  // 浮窗仍使用已有的文件进度，并覆盖两种关闭通知时序。
+  open_actions();
+  panel_click(1.0f / 6, 34);
   const int panel_top = top + int(stream->get_video_area_height()) - 210;
   if (!Check(file_visible && !stream->get_video_menu_open() && screen.DarkSurface(22, panel_top + 25),
              "File progress must appear in dark UU theme without pointer movement")) return false;
@@ -141,14 +325,37 @@ bool VerifyStreamPopups(RenderTestPlatform& platform) {
   if (!Check(remote_presses == 0 && remote_releases == 0,
              "Closing file progress must not send an orphan pointer release")) return false;
   close_synchronously = true;
-  click_pill();
-  screen.Click(panel_x + 52, top + int(stream->get_quick_grid_y()) + 81, 4);
+  open_actions();
+  panel_click(1.0f / 6, 34);
   screen.Click(430, panel_top + 16, 4);
   if (!Check(!file_visible && screen.Black(22, panel_top + 25) && remote_releases == 0,
              "Synchronous file panel dismissal must consume its closing release")) return false;
-  screen.Click(900, top + 300);
-  return Check(remote_presses == 1 && remote_releases == 1,
-               "Closing local menus must restore remote input");
+  const slint::LogicalPosition video_point({900, top + 300});
+  const slint::LogicalPosition handle_point({
+      stream->get_control_pill_x() + stream->get_control_pill_width() / 2,
+      top + stream->get_control_pill_y() + stream->get_control_pill_height() / 2});
+  stream->window().dispatch_pointer_move_event(video_point);
+  stream->window().dispatch_pointer_press_event(video_point, slint::PointerEventButton::Left);
+  stream->window().dispatch_pointer_move_event(handle_point);
+  stream->window().dispatch_pointer_release_event(handle_point, slint::PointerEventButton::Left);
+  screen.Settle();
+  if (!Check(remote_presses == 1 && remote_releases == 1 && !stream->get_video_menu_open(),
+             "Dragging a remote button across the handle must still release it on the peer")) return false;
+
+  stream->window().set_size(slint::LogicalSize({640, 360}));
+  stream->set_remote_resolutions(std::make_shared<slint::VectorModel<slint::SharedString>>(
+      std::vector<slint::SharedString>{"1280×720", "1920×1080", "2560×1440", "3840×2160"}));
+  screen.Settle();
+  click_pill();
+  toolbar_click(68);
+  stream->window().dispatch_pointer_scroll_event(slint::LogicalPosition({
+      stream->get_control_panel_x() + stream->get_control_panel_width() * 0.76f,
+      top + stream->get_control_panel_y_pos() + 178}), 0, -80);
+  screen.Settle();
+  panel_click(0.58f, 178);
+  return Check(selected_resolution == 3 && remote_scrolls == 0 &&
+                   remote_presses == 1 && remote_releases == 1,
+               "The resolution grid must scroll and apply offscreen modes locally at 640 px");
 }
 
 bool VerifyWorkbenchPopups(RenderTestPlatform& platform) {
@@ -441,6 +648,7 @@ int main() {
   auto platform = std::make_unique<RenderTestPlatform>();
   auto* backend = platform.get();
   slint::platform::set_platform(std::move(platform));
+  if (!VerifyPinnedToolbarWithRemoteButton(*backend)) return 7;
   if (!VerifyStreamPopups(*backend)) return 1;
   if (!VerifyWorkbenchPopups(*backend)) return 2;
   if (!VerifyGalleryPopups(*backend)) return 3;

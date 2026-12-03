@@ -1,5 +1,7 @@
 #include "screen_capturer_dxgi.h"
 
+#include "../input/windows_cursor_visibility.h"
+
 #include <display_stream_id.h>
 #ifdef _WIN32
 #include <dxgi1_2.h>
@@ -123,7 +125,8 @@ struct ScreenCapturerDxgi::FrameCursor {
   FrameCursor(const DisplayInfo& display, bool show_cursor,
               std::optional<bool> embedded_in_texture = std::nullopt)
       : already_embedded(embedded_in_texture.value_or(false)) {
-    if (!GetCursorInfo(&info) || !(info.flags & CURSOR_SHOWING)) return;
+    if (!GetCursorInfo(&info) || !(info.flags & CURSOR_SHOWING) ||
+        (show_cursor && IsBlankWindowsCursor(info.hCursor))) return;
     const bool separate = embedded_in_texture ? !*embedded_in_texture :
         SharedDxgiCursorState().ShouldDrawCursor(true, display.handle);
     const RECT bounds{display.left, display.top, display.right, display.bottom};
@@ -571,9 +574,8 @@ HRESULT ScreenCapturerDxgi::ConvertFrame(ID3D11Texture2D* staging, int frame_mon
           pixels, stride, raw_i444->YPlane(), even_width, raw_i444->UPlane(),
           even_width, raw_i444->VPlane(), even_width, even_width, even_height);
       if (converted == 0) {
+        // I444 的尺寸来自自身描述符，保留已有 NV12 缓冲区的尺寸。
         i444_frame_.reset(raw_i444, [](CapturedI444Frame* f) { f->Release(); });
-        nv12_width_ = even_width;
-        nv12_height_ = even_height;
       } else {
         raw_i444->Release();
       }

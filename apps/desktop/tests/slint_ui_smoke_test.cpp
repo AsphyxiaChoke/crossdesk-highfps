@@ -528,6 +528,16 @@ int RunCaptureMode(
     }
     window->hide();
     stream->show();
+    if (options.page == "stream-video-settings") {
+      slint::Timer::single_shot(std::chrono::milliseconds(50), [stream] {
+        const slint::LogicalPosition point({
+            stream->get_toolbar_x() + 68.0f,
+            stream->get_video_area_top() + stream->get_toolbar_y() + stream->get_toolbar_height() / 2});
+        stream->window().dispatch_pointer_move_event(point);
+        stream->window().dispatch_pointer_press_event(point, slint::PointerEventButton::Left);
+        stream->window().dispatch_pointer_release_event(point, slint::PointerEventButton::Left);
+      });
+    }
     capture_window = &stream->window();
   } else if (options.page == "server") {
     ConfigureServerCapturePage(server, options.language);
@@ -883,30 +893,34 @@ bool VerifySystemShortcutMenu() {
           stream->get_control_pill_y() + stream->get_control_pill_height() / 2);
     settle();
   };
-  // Open the UU Control Center via the floating capsule before targeting tiles.
-  click_pill();
-  stream->set_secure_attention_supported(true);
-  settle();
-  const float panel_x = stream->get_control_panel_x();
-  const float grid_y = stream->get_quick_grid_y();
-  if (!stream->invoke_is_local_control_area(panel_x + 137, grid_y + 81)) return false;
-  click(panel_x + 137, grid_y + 81);
-  settle();
+  using Group = crossdesk::ui::StreamControlGroup;
+  const auto open_actions = [&] {
+    if (!stream->get_video_menu_open()) click_pill();
+    click(stream->get_toolbar_x() + 510, stream->get_toolbar_y() + stream->get_toolbar_height() / 2);
+    settle();
+  };
+  const auto action = [&](float fraction, float y) {
+    const float x = stream->get_control_panel_x() + stream->get_control_panel_width() * fraction;
+    const float pointer_y = stream->get_control_panel_y_pos() + y;
+    if (!stream->invoke_is_local_control_area(x, pointer_y)) return false;
+    click(x, pointer_y);
+    settle();
+    return true;
+  };
 
-  // Reopen Control Center, switch to a non-Windows host, and verify disabled
-  // shortcut tiles keep local hit testing without dispatching shortcuts.
-  click_pill();
-  if (!stream->invoke_is_local_control_area(panel_x + 223, grid_y + 81)) return false;
+  stream->set_secure_attention_supported(true);
+  open_actions();
+  if (stream->get_control_group() != Group::Actions || !action(0.5f, 34)) return false;
+  open_actions();
   stream->set_secure_attention_supported(false);
-  settle();
-  if (!stream->invoke_is_local_control_area(panel_x + 223, grid_y + 81)) return false;
-  click(panel_x + 223, grid_y + 81);
-  if (commands != std::vector<std::string>{"Ctrl+Alt+Del"}) return false;
-
+  if (!action(1.0f / 6, 90) || commands != std::vector<std::string>{"Ctrl+Alt+Del"}) return false;
   stream->set_secure_attention_supported(true);
-  settle();
-  click(panel_x + 223, grid_y + 81);
-  return commands == std::vector<std::string>{"Ctrl+Alt+Del", "Win+L"};
+  if (!action(5.0f / 6, 34)) return false;
+  open_actions();
+  if (!action(1.0f / 6, 90)) return false;
+  return commands == std::vector<std::string>{"Ctrl+Alt+Del", "Ctrl+Shift+Esc", "Win+L"} &&
+      !stream->get_video_menu_open();
+
 }
 
 bool VerifyRemoteIdEditing() {

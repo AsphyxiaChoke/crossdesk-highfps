@@ -59,6 +59,27 @@ class ConfigCenter {
     }
   };
 
+  struct StreamPreferences {
+    int quality = 2;
+    int frame_rate = 60;
+    int video_preference = 1;
+    bool chroma_444 = false;
+    int bitrate_mbps = 0;
+    int game_mouse_mode = 0;
+    bool control_mouse = true;
+    bool audio = true;
+    bool clipboard = true;
+    bool stats = false;
+    bool gamepad = true;
+    bool fullscreen = false;
+    int display = -1;
+    bool toolbar_pinned = false;
+    int toolbar_position = 500;
+  };
+
+  StreamPreferences GetStreamPreferences(const std::string& device) const;
+  int SetStreamPreferences(const std::string& device, const StreamPreferences& preferences);
+
   // write config
   int SetLanguage(LANGUAGE language);
   int SetConnectionMode(CONNECTION_MODE mode);

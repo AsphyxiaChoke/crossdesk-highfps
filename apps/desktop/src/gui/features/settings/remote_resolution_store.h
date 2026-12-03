@@ -8,10 +8,10 @@
 #define _REMOTE_RESOLUTION_STORE_H_
 
 #include <filesystem>
-#include <map>
 #include <mutex>
 
 #include <display_resolution.h>
+#include <nlohmann/json.hpp>
 
 namespace crossdesk {
 
@@ -25,7 +25,7 @@ public:
 private:
   mutable std::mutex mutex_;
   std::filesystem::path path_;
-  std::map<std::string, std::vector<DisplayResolutionPreference>> devices_;
+  nlohmann::json document_;
 };
 
 } // namespace crossdesk

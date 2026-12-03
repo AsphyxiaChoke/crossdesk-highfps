@@ -86,8 +86,10 @@ void GuiRuntime::InitializeLan() {
       auto props = FindRemoteSession(session->key);
       if (!props || props->lan_session_ != session)
         throw std::runtime_error("LAN session cancelled");
-      props->device_preference_key_ =
-          nlohmann::json::array({"lan", session->target.device_id}).dump();
+      if (props->device_preference_key_.empty())
+        props->device_preference_key_ =
+            nlohmann::json::array({"lan", session->target.device_id}).dump();
+      LoadStreamPreferences(*props);
       props->peer_events_ = events;
       props->local_id_ = session->local_id;
     }
@@ -112,8 +114,6 @@ void GuiRuntime::InitializeLan() {
     const auto current = remote_sessions_.find(session->key);
     if (current == remote_sessions_.end() || current->second->lan_session_ != session) return;
     const auto& viewer = current->second;
-    viewer->device_preference_key_ =
-        nlohmann::json::array({"lan", session->target.device_id}).dump();
     viewer->local_id_ = session->local_id;
     viewer->peer_events_ = events;
     viewer->peer_ = session->peer;
@@ -137,7 +137,8 @@ void GuiRuntime::InitializeLan() {
     const auto viewer = session->incoming ? nullptr : FindRemoteSession(session->key);
     const bool current = viewer && viewer->lan_session_ == session;
     const bool retry = current && viewer->CanAutoReconnect() && LanAvailable() &&
-                       RetryableLanLoss(session->error);
+        (RetryableLanLoss(session->error) ||
+         (session->error.empty() && viewer->auto_reconnect_.Active()));
     bool attached = current;
     if (session->incoming) {
       std::shared_lock lock(remote_sessions_mutex_);
@@ -203,6 +204,10 @@ void GuiRuntime::RetryLanViewer(const std::shared_ptr<RemoteSession>& props) {
     auto session = lan_->Connect(target.address, target.port, props->remote_password_);
     // 连接采用新通道和常规身份验证，稳定的键只用于保留本地窗口。
     session->key = props->remote_id_;
+    {
+      std::lock_guard lock(props->display_resolution_mutex_);
+      props->display_resolution_.ResetConnection();
+    }
     std::unique_lock lock(remote_sessions_mutex_);
     props->lan_session_ = std::move(session);
     props->connection_status_ = MiniRtcConnectionStatus::MiniRtcConnectionConnecting;
@@ -216,8 +221,16 @@ void GuiRuntime::RetryLanViewer(const std::shared_ptr<RemoteSession>& props) {
 void GuiRuntime::ConnectLan(const std::string& address, unsigned port,
                             std::string password, bool remember_password,
                             bool background, bool file_only) {
-  if (!LanAvailable() || (lan_connecting_ && !lan_connecting_->closing))
-    return;
+  if (!LanAvailable()) return;
+  if (!background && !file_only) {
+    auto existing = FindRemoteSession(Thumbnail::LanRecordId(address, port));
+    if (existing && !existing->closing_ && existing->connection_established_ &&
+        existing->file_only_) {
+      OpenDesktopSession(existing);
+      return;
+    }
+  }
+  if (lan_connecting_ && !lan_connecting_->closing) return;
   try {
     auto props = std::make_shared<RemoteSession>();
     props->wall_managed_ = background;

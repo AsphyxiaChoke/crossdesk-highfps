@@ -87,16 +87,14 @@ bool GuiRuntime::DisplayResolutionsReadyForCapture(const std::string &id) {
       });
 }
 
-bool GuiRuntime::ApplyHostDisplayResolution(const DisplayResolutionChange &change,
-                                            std::optional<DisplayResolution> pixel_size) {
+bool GuiRuntime::ApplyHostDisplayResolution(const DisplayResolutionChange &change) {
   const auto available = QueryHostDisplayResolutions();
   const auto selected = std::find_if(available.begin(), available.end(),
       [&](const auto &info) { return SupportsDisplayResolution(info, change); });
   // Unsupported or stale requests must never create a restoration record.
   if (selected == available.end()) return false;
-  if (pixel_size && !selected->pixel_size) return false;
-  if (selected->current == change.resolution &&
-      (!pixel_size || selected->pixel_size == pixel_size)) return true;
+  if (change.pixel_size && !selected->pixel_size) return false;
+  if (IsCurrentDisplayResolution(*selected, change)) return true;
   const auto displays = devices_.display_info_list();
   std::lock_guard lock(native_display_resolution_mutex);
 #ifdef _WIN32
@@ -107,7 +105,7 @@ bool GuiRuntime::ApplyHostDisplayResolution(const DisplayResolutionChange &chang
 #elif defined(__APPLE__)
   return display_resolution_restoration_.Apply(change.display_key,
       [&] { return CaptureMacDisplayResolution(displays, change); },
-      [&] { return ApplyMacDisplayResolution(displays, change, pixel_size); });
+      [&] { return ApplyMacDisplayResolution(displays, change, change.pixel_size); });
 #elif defined(__linux__) && !defined(__OHOS__)
   return display_resolution_restoration_.Apply(change.display_key,
       [&] { return CaptureLinuxDisplayResolution(displays, change); },
@@ -141,6 +139,39 @@ void GuiRuntime::RestoreHostDisplayResolutions(bool force) {
   else if (disconnected || force)
     LOG_WARN("Could not restore every display mode; will retry while idle");
   next_display_resolution_poll_ = 0;
+}
+
+void GuiRuntime::SendViewerDisplayResolution(RemoteSession& session,
+                                            const DisplayResolutionChange& request) {
+  RemoteAction action{};
+  action.type = ControlType::display_resolution;
+  action.resolution_change = request;
+  const auto message = action.to_json();
+  if (MiniRtcSendReliableDataFrame(session.peer_, message.data(), message.size(),
+                                  session.control_data_label_.c_str()) == 0) return;
+  std::lock_guard lock(session.display_resolution_mutex_);
+  auto& state = session.display_resolution_;
+  if (state.requested.request_id == request.request_id) {
+    state.pending = false;
+    state.failed = true;
+  }
+}
+
+void GuiRuntime::RestoreViewerDisplayResolutions(RemoteSession& session) {
+  if (!session.peer_ || !session.connection_established_ ||
+      session.connection_status_ != MiniRtcConnectionStatus::MiniRtcConnectionConnected) return;
+  std::optional<DisplayResolutionChange> request;
+  {
+    std::lock_guard lock(session.display_resolution_mutex_);
+    auto& state = session.display_resolution_;
+    if (config_center_->IsAutoMatchResolution()) {
+      state.remembered_to_restore.clear();
+      return;
+    }
+    state.Expire(SDL_GetTicks());
+    request = state.BeginRemembered(SDL_GetTicks());
+  }
+  if (request) SendViewerDisplayResolution(session, *request);
 }
 
 void GuiRuntime::HandleDisplayResolutionChanges() {
@@ -179,9 +210,10 @@ void GuiRuntime::HandleDisplayResolutionChanges() {
       if (display == available.end()) continue;
       // Resolve a fresh slot from the native identity: hotplug can reorder the
       // list, and another display must never inherit the remembered mode.
-      const DisplayResolutionChange change{display->display_id,
+      DisplayResolutionChange change{display->display_id,
           display->display_key, preference.resolution};
-      if (!ApplyHostDisplayResolution(change, preference.pixel_size))
+      change.pixel_size = preference.pixel_size;
+      if (!ApplyHostDisplayResolution(change))
         LOG_INFO("Remembered display resolution is unavailable; keeping current mode");
     }
     RestoreHostDisplayResolutions();

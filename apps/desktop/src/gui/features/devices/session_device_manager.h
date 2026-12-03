@@ -14,6 +14,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -62,7 +63,6 @@ public:
   int EnsureCaptureReady();
   int StartScreenCapturer();
   int StopScreenCapturer();
-  void SetChroma444(bool enabled);
   bool ReleaseRemoteMouseButtons();
   bool ReleaseRemoteMouseButtons(const std::string& remote_id,
                                  unsigned mask = 7);
@@ -110,6 +110,9 @@ public:
   bool SupportsMultiDisplayCapture() const;
   bool SetControllerDisplays(const std::string& id,
                              const std::vector<int>& displays);
+#ifdef _WIN32
+  void SetControllerCursorCapture(const std::string& id, bool enabled);
+#endif
   void RemoveControllerDisplays(const std::string& id);
   int ControllerInputDisplay(const std::string& id) const;
   InputOutcome ResetToInitialDisplay();
@@ -144,6 +147,10 @@ private:
   MacHeadlessDisplay headless_display_;
 #endif
   std::atomic<bool> cursor_capture_dirty_{true};
+#ifdef _WIN32
+  mutable std::mutex cursor_capture_mutex_;
+  std::unordered_set<std::string> cursor_capture_controllers_;
+#endif
   SpeakerCaptureController speaker_capture_;
   DeviceControllerFactory *device_controller_factory_ = nullptr;
   MouseController *mouse_controller_ = nullptr;

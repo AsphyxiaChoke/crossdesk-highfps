@@ -15,6 +15,8 @@
 #include "platform/autostart_backend.h"
 #include "rd_log.h"
 #include <minirtc.h>
+#include <display_resolution.h>
+#include <video_frame_rates.h>
 
 #ifdef _WIN32
 #include "platform/windows/runtime_daemon.h"
@@ -34,6 +36,7 @@ namespace crossdesk {
 struct ConfigCenter::IniStorage : CSimpleIniA {
   std::vector<StartingBitrateCorrection> invalid_start_bitrates;
   nlohmann::json stream_window_sizes = nlohmann::json::object();
+  nlohmann::json stream_preferences = nlohmann::json::object();
 };
 
 namespace {
@@ -306,6 +309,10 @@ int ConfigCenter::Load(LoadMode mode) {
   auto sizes = nlohmann::json::parse(
       ini_->GetValue(section_, "device_stream_window_sizes", "{}"), nullptr, false);
   ini_->stream_window_sizes = sizes.is_object() ? std::move(sizes) : nlohmann::json::object();
+  auto stream_preferences = nlohmann::json::parse(
+      ini_->GetValue(section_, "device_stream_preferences", "{}"), nullptr, false);
+  ini_->stream_preferences = stream_preferences.is_object() ? std::move(stream_preferences)
+                                                            : nlohmann::json::object();
   portable_service_prompt_suppressed_ =
       ini_->GetBoolValue(section_, "portable_service_prompt_suppressed",
                         portable_service_prompt_suppressed_);
@@ -845,6 +852,68 @@ int ConfigCenter::SetAutoMatchResolution(bool enabled) {
     return -1;
   }
   auto_match_resolution_.store(enabled);
+  return 0;
+}
+
+ConfigCenter::StreamPreferences ConfigCenter::GetStreamPreferences(const std::string& device) const {
+  StreamPreferences result;
+  const auto& all = ini_->stream_preferences;
+  const auto found = all.find(device);
+  if (found == all.end() || !found->is_object()) return result;
+  const auto integer = [&](const char* key, int fallback, int low, int high) {
+    const auto field = found->find(key);
+    if (field == found->end() || !field->is_number_integer()) return fallback;
+    if (field->is_number_unsigned() && field->get<uint64_t>() > uint64_t(high)) return fallback;
+    const auto value = field->get<int64_t>();
+    return value >= low && value <= high ? static_cast<int>(value) : fallback;
+  };
+  const auto flag = [&](const char* key, bool fallback) {
+    const auto field = found->find(key);
+    return field != found->end() && field->is_boolean() ? field->get<bool>() : fallback;
+  };
+  result.quality = integer("quality", result.quality, 0, 2);
+  const int rate = integer("frame_rate", result.frame_rate, kVideoFrameRates.front(), kVideoFrameRates.back());
+  if (IsVideoFrameRate(rate)) result.frame_rate = rate;
+  result.video_preference = integer("video_preference", result.video_preference, 0, 2);
+  result.chroma_444 = flag("chroma_444", result.chroma_444);
+  result.bitrate_mbps = integer("bitrate_mbps", result.bitrate_mbps, 0, 100);
+  result.game_mouse_mode = integer("game_mouse_mode", result.game_mouse_mode, 0, 2);
+  result.control_mouse = flag("control_mouse", result.control_mouse);
+  result.audio = flag("audio", result.audio);
+  result.clipboard = flag("clipboard", result.clipboard);
+  result.stats = flag("stats", result.stats);
+  result.gamepad = flag("gamepad", result.gamepad);
+  result.fullscreen = flag("fullscreen", result.fullscreen);
+  result.display = integer("display", result.display, -1, kMaxResolutionDisplays - 1);
+  result.toolbar_pinned = flag("toolbar_pinned", result.toolbar_pinned);
+  result.toolbar_position = integer("toolbar_position", result.toolbar_position, 0, 1000);
+  return result;
+}
+
+int ConfigCenter::SetStreamPreferences(const std::string& device,
+                                       const StreamPreferences& preferences) {
+  if (device.empty() || preferences.quality < 0 || preferences.quality > 2 ||
+      !IsVideoFrameRate(preferences.frame_rate) || preferences.video_preference < 0 ||
+      preferences.video_preference > 2 || preferences.bitrate_mbps < 0 ||
+      preferences.bitrate_mbps > 100 || preferences.game_mouse_mode < 0 ||
+      preferences.game_mouse_mode > 2 || preferences.display < -1 ||
+      preferences.display >= kMaxResolutionDisplays ||
+      preferences.toolbar_position < 0 || preferences.toolbar_position > 1000) return -1;
+  auto all = ini_->stream_preferences;
+  auto& entry = all[device];
+  if (!entry.is_object()) entry = nlohmann::json::object();
+  entry.update({
+      {"quality", preferences.quality}, {"frame_rate", preferences.frame_rate},
+      {"video_preference", preferences.video_preference}, {"chroma_444", preferences.chroma_444},
+      {"bitrate_mbps", preferences.bitrate_mbps}, {"game_mouse_mode", preferences.game_mouse_mode},
+      {"control_mouse", preferences.control_mouse}, {"audio", preferences.audio},
+      {"clipboard", preferences.clipboard}, {"stats", preferences.stats},
+      {"gamepad", preferences.gamepad}, {"fullscreen", preferences.fullscreen},
+      {"display", preferences.display}, {"toolbar_pinned", preferences.toolbar_pinned},
+      {"toolbar_position", preferences.toolbar_position}});
+  if (all == ini_->stream_preferences) return 0;
+  if (StoreValues({{"device_stream_preferences", all.dump()}}) != 0) return -1;
+  ini_->stream_preferences = std::move(all);
   return 0;
 }
 

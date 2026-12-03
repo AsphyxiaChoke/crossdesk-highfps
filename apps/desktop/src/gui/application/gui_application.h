@@ -76,6 +76,9 @@ private:
   void BindMainCallbacks(bool gallery_window = false);
   void BindTrustedDeviceCallbacks(bool gallery_window = false);
   void BindStreamCallbacks(StreamView& view);
+  bool SaveStreamPreferences(const RemoteSession& session,
+      const std::function<void(ConfigCenter::StreamPreferences&)>& update);
+  void RequestStreamResolution(StreamView& view, int index, bool remember);
   void Tick();
   void UpdateTickInterval();
 #ifdef _WIN32
@@ -125,7 +128,10 @@ private:
   void SyncStreamWindow(StreamView& view);
 #ifdef _WIN32
   void SyncGameMouseCapture(StreamView& view);
+  void SyncSessionCursorCapture(RemoteSession& session);
+  void RequestGameMouseSync();
   void FlushGameMouseMovement(StreamView& view);
+  std::atomic<bool> game_mouse_sync_queued_{false};
 #endif
   void ShowStreamWindow(const std::shared_ptr<RemoteSession>& session);
 #if defined(__APPLE__)

@@ -425,8 +425,11 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
           props->cursor_presentation_ = {};
         }
         {
-          const auto msg = runtime->BuildHostInformation(true,
-              runtime->remote_resolutions_.Get(props->device_preference_key_));
+          std::vector<DisplayResolutionPreference> resolutions;
+          if (props->stream_window_open_ && !props->file_only_ &&
+              !runtime->config_center_->IsAutoMatchResolution())
+            resolutions = runtime->remote_resolutions_.Get(props->device_preference_key_);
+          const auto msg = runtime->BuildHostInformation(true, resolutions);
           const int ret =
               MiniRtcSendReliableDataFrame(viewer_peer, msg.data(), msg.size(),
                                     runtime->control_data_label_.c_str());
@@ -435,6 +438,14 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
           }
         }
 
+        if (!props->file_only_ && props->audio_capture_button_pressed_) {
+          RemoteAction audio{};
+          audio.type = ControlType::audio_capture;
+          audio.a = true;
+          const auto message = audio.to_json();
+          MiniRtcSendReliableDataFrame(viewer_peer, message.data(), message.size(),
+                                       props->control_data_label_.c_str());
+        }
         props->connection_established_ = true;
         props->was_connected_ = true;
         props->recent_connection_dirty_ = true;
@@ -450,6 +461,10 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
           std::lock_guard lock(props->remote_version_mutex_);
           props->remote_host_info_received_ = false;
           props->remote_relative_mouse_supported_ = false;
+#ifdef _WIN32
+          props->remote_cursor_capture_supported_ = false;
+          props->remote_cursor_capture_requested_ = false;
+#endif
           props->remote_gamepad_supported_ = false;
           props->remote_yuv444_supported_ = false;
           props->remote_multi_display_stream_supported_ = false;
@@ -480,14 +495,16 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
         {
           std::lock_guard lock(props->video_settings_mutex_);
           props->confirmed_frame_rate_ = {};
-          props->applied_video_settings_.accepted = false;
+          props->applied_video_settings_ = {2, 60, 1, 0, false, false};
+          props->stream_video_settings_need_sync_ = props->stream_window_open_ && !props->file_only_;
+          props->stream_video_safe_fallback_ = false;
           props->video_settings_supported_ = false;
           props->video_settings_pending_ = false;
           props->video_settings_failed_ = false;
         }
         {
           std::lock_guard lock(props->display_resolution_mutex_);
-          props->display_resolution_ = {};
+          props->display_resolution_.ResetConnection();
         }
         {
           std::lock_guard lock(props->remote_cursor_state_mutex_);
@@ -683,6 +700,9 @@ std::string GuiRuntime::BuildHostInformation(bool advertise_trust,
   action.i.supports_yuv444 = MiniRtcSupportsYuv444Encode();
   action.i.supports_native_touch = devices_.SupportsNativeTouch();
   action.i.supports_relative_mouse = HostSupportsRelativeMouse();
+#ifdef _WIN32
+  action.i.supports_cursor_capture = true;
+#endif
   action.i.supports_deskhub_preview = true;
   action.i.supports_multi_display_stream = devices_.SupportsMultiDisplayCapture();
   action.i.supports_deskhub_resolution = true;

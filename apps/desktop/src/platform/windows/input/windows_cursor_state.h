@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "windows_cursor_shape.h"
+#include "windows_cursor_visibility.h"
 
 namespace crossdesk {
 
@@ -23,7 +24,11 @@ namespace crossdesk {
 class WindowsCursorState {
  public:
   void Sample(const CURSORINFO& info, bool embedded, CursorState* state) {
-    const bool showing = (info.flags & CURSOR_SHOWING) != 0;
+    const bool showing = (info.flags & CURSOR_SHOWING) && !IsBlankWindowsCursor(info.hCursor);
+    const auto clip = QueryHostClipCursorState();
+    state->pointer_locked = clip.locked;
+    state->pointer_confined = clip.confined;
+    embedded = embedded && showing;
     state->render_mode = embedded ? CursorRenderMode::embedded
                          : showing ? CursorRenderMode::separate
                                    : CursorRenderMode::hidden;

@@ -168,6 +168,7 @@ void ResetHostInfo(HostInfo& info) {
   info.supports_gamepad = false;
   info.supports_yuv444 = false;
   info.supports_multi_display_stream = false;
+  info.supports_cursor_capture = false;
 }
 
 void CopyHostName(HostInfo& info, const std::string& host_name) {
@@ -355,7 +356,9 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
            {"display_id", action.cs.display_id},
            {"position_update", action.cs.position_update},
            {"render_mode", static_cast<int>(action.cs.render_mode)},
-           {"hidden_reason", static_cast<int>(action.cs.hidden_reason)}};
+           {"hidden_reason", static_cast<int>(action.cs.hidden_reason)},
+           {"pointer_locked", action.cs.pointer_locked},
+           {"pointer_confined", action.cs.pointer_confined}};
       break;
     case ControlType::video_codec_status:
       object["video_codec"] = {{"encoder", action.vcs.encoder}};
@@ -366,11 +369,15 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
       if (!ValidDisplayResolution(change.resolution) || change.request_id == 0 ||
           change.display_id < 0 || change.display_id >= kMaxResolutionDisplays ||
           change.display_key.empty() || change.display_key.size() > 1024 ||
-          change.display_key.find('\0') != std::string::npos) return {};
+          change.display_key.find('\0') != std::string::npos ||
+          (change.pixel_size && !ValidDisplayResolution(*change.pixel_size))) return {};
       object["display_resolution"] = {
           {"display_id", change.display_id}, {"display_key", change.display_key},
           {"width", change.resolution.width}, {"height", change.resolution.height},
           {"request_id", change.request_id}, {"accepted", change.accepted}};
+      if (change.pixel_size)
+        object["display_resolution"]["pixel_size"] = {
+            {"width", change.pixel_size->width}, {"height", change.pixel_size->height}};
       if (action.type == ControlType::display_resolution_status)
         object["display_resolutions"] = DisplayResolutionsJson(action.display_resolutions);
       break;
@@ -397,6 +404,9 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
           {"left_y", action.gp.left_y},
           {"right_x", action.gp.right_x},
           {"right_y", action.gp.right_y}};
+      break;
+    case ControlType::cursor_capture:
+      object["cursor_capture"] = {{"enabled", action.a}};
       break;
     case ControlType::audio_capture:
       object["audio_capture"] = action.a;
@@ -469,7 +479,8 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
           {"mac_address", action.i.mac_address},
           {"supports_gamepad", action.i.supports_gamepad},
           {"supports_yuv444", action.i.supports_yuv444},
-          {"supports_multi_display_stream", action.i.supports_multi_display_stream}};
+          {"supports_multi_display_stream", action.i.supports_multi_display_stream},
+          {"supports_cursor_capture", action.i.supports_cursor_capture}};
       if (!action.display_resolutions.empty())
         object["host_info"]["display_resolutions"] =
             DisplayResolutionsJson(action.display_resolutions);
@@ -501,6 +512,7 @@ bool RemoteAction::FromJson(const std::string& json_string,
         int64_t request_id = 0;
         if (!ReadDisplayKey(value, change.display_id, change.display_key) ||
             !ReadResolution(value, change.resolution) ||
+            !ReadDisplayPixelSize(value, change.pixel_size) ||
             !ReadInteger(value, "request_id", 1, UINT32_MAX, request_id)) return false;
         change.request_id = uint32_t(request_id);
         change.accepted = false;
@@ -609,6 +621,8 @@ bool RemoteAction::FromJson(const std::string& json_string,
         output.cs.seq = cursor_state_object.at("seq").get<uint32_t>();
         output.cs.visible = cursor_state_object.at("visible").get<bool>();
         output.cs.shape = static_cast<RemoteCursorShape>(shape);
+        output.cs.pointer_locked = cursor_state_object.value("pointer_locked", false);
+        output.cs.pointer_confined = cursor_state_object.value("pointer_confined", false);
         const int mode = cursor_state_object.value("render_mode", 0);
         const int reason = cursor_state_object.value("hidden_reason", 0);
         // Unknown extensions from a newer peer fall back to visible/shape.
@@ -707,6 +721,9 @@ bool RemoteAction::FromJson(const std::string& json_string,
         output.gp.right_y = static_cast<int16_t>(right_y);
         break;
       }
+      case ControlType::cursor_capture:
+        output.a = object.at("cursor_capture").at("enabled").get<bool>();
+        break;
       case ControlType::audio_capture:
         output.a = object.at("audio_capture").get<bool>();
         break;
@@ -856,6 +873,7 @@ bool RemoteAction::FromJson(const std::string& json_string,
         output.i.supports_yuv444 = read_optional_bool("supports_yuv444");
         output.i.supports_multi_display_stream =
             read_optional_bool("supports_multi_display_stream");
+        output.i.supports_cursor_capture = read_optional_bool("supports_cursor_capture");
         const auto mac = host_info_object.find("mac_address");
         if (mac != host_info_object.end()) {
           if (!mac->is_string()) return false;

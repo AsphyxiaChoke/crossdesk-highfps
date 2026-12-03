@@ -44,7 +44,7 @@ bool RegisteredRawMouse(std::optional<RAWINPUTDEVICE>& mouse) {
   return false;
 }
 
-bool VideoClipRect(HWND window, const RECT& video, RECT& clip) {
+bool VideoClipRect(HWND window, const RECT& video, bool relative, RECT& clip) {
   RECT client{};
   RECT bounds{};
   if (!GetClientRect(window, &client) || !IntersectRect(&bounds, &video, &client))
@@ -54,6 +54,10 @@ bool VideoClipRect(HWND window, const RECT& video, RECT& clip) {
   if (!ClientToScreen(window, &top_left) || !ClientToScreen(window, &bottom_right))
     return false;
   const RECT screen{top_left.x, top_left.y, bottom_right.x, bottom_right.y};
+  if (!relative) {
+    clip = screen;
+    return true;
+  }
   MONITORINFO monitor{};
   monitor.cbSize = sizeof(monitor);
   const HMONITOR handle = MonitorFromRect(&screen, MONITOR_DEFAULTTONULL);
@@ -100,17 +104,39 @@ bool WindowsGameMouseCapture::SetHotkeyEnabled(bool enabled) {
   return true;
 }
 
-bool WindowsGameMouseCapture::Capture(const RECT& video_client_rect) {
+std::optional<POINT> WindowsGameMouseCapture::ClientCursor() const {
+  ScopedWindowsPhysicalCoordinates physical_coordinates;
+  POINT point{};
+  if (!window_ || !GetCursorPos(&point) ||
+      GetAncestor(WindowFromPoint(point), GA_ROOT) != window_ ||
+      !ScreenToClient(window_, &point)) return std::nullopt;
+  return point;
+}
+
+void WindowsGameMouseCapture::WarpToClientPoint(POINT target) const {
+  ScopedWindowsPhysicalCoordinates physical_coordinates;
+  if (window_ && GetForegroundWindow() == window_ && ClientToScreen(window_, &target) &&
+      GetAncestor(WindowFromPoint(target), GA_ROOT) == window_) {
+    SetCursorPos(target.x, target.y);
+  }
+}
+
+bool WindowsGameMouseCapture::SetMode(GameMouseCaptureMode mode, const RECT& video_client_rect) {
+  if (mode == GameMouseCaptureMode::Free) {
+    Release();
+    return true;
+  }
+  const bool was_relative = IsRelativeLocked();
+  const bool relative = mode == GameMouseCaptureMode::RelativeLock;
   ScopedWindowsPhysicalCoordinates physical_coordinates;
   RECT desired{};
-  if (!window_ || GetForegroundWindow() != window_ || IsIconic(window_) ||
-      !IsWindowVisible(window_) || !VideoClipRect(window_, video_client_rect, desired)) {
+  if (!window_ || sizing_ || GetForegroundWindow() != window_ || IsIconic(window_) ||
+      !IsWindowVisible(window_) || !VideoClipRect(window_, video_client_rect, relative, desired)) {
     Release();
     return false;
   }
-
-  if (active_ && EqualRect(&clip_, &desired)) return true;
-  if (!active_) {
+  if (mode_ == mode && EqualRect(&clip_, &desired)) return true;
+  if (relative && !was_relative) {
     if (!RegisteredRawMouse(previous_mouse_)) return false;
     const RAWINPUTDEVICE mouse{kGenericDesktop, kMouseUsage, 0, window_};
     if (!RegisterRawInputDevices(&mouse, 1, sizeof(mouse))) {
@@ -118,14 +144,22 @@ bool WindowsGameMouseCapture::Capture(const RECT& video_client_rect) {
       return false;
     }
   }
+  // 替换裁剪区域时不解除裁剪，避免快速转视角期间指针逃出窗口。
   if (!ClipCursor(&desired)) {
-    if (active_) Release();
-    else RestoreRawMouse();
+    if (relative && !was_relative) RestoreRawMouse();
+    Release();
     return false;
   }
   clip_ = desired;
-  active_ = true;
-  SetCursor(nullptr);
+  mode_ = mode;
+  if (relative) {
+    SetCursor(nullptr);
+  } else if (was_relative) {
+    dx_ = dy_ = remainder_x_ = remainder_y_ = 0.0;
+    RestoreRawMouse();
+    SetCursor(LoadCursor(nullptr, IDC_ARROW));
+    if (released_) released_();
+  }
   return true;
 }
 
@@ -143,13 +177,17 @@ void WindowsGameMouseCapture::RestoreRawMouse() {
 
 void WindowsGameMouseCapture::Release() {
   dx_ = dy_ = remainder_x_ = remainder_y_ = 0.0;
-  if (!std::exchange(active_, false)) return;
+  const auto previous = std::exchange(mode_, GameMouseCaptureMode::Free);
+  if (previous == GameMouseCaptureMode::Free) return;
   ScopedWindowsPhysicalCoordinates physical_coordinates;
   RECT current{};
   // 切换窗口后，其他应用可能已接管裁剪，只释放自己设置的范围。
   if (!GetClipCursor(&current) || EqualRect(&current, &clip_)) ClipCursor(nullptr);
-  RestoreRawMouse();
-  if (released_) released_();
+  if (previous == GameMouseCaptureMode::RelativeLock) {
+    RestoreRawMouse();
+    if (GetForegroundWindow() == window_) SetCursor(LoadCursor(nullptr, IDC_ARROW));
+    if (released_) released_();
+  }
 }
 
 void WindowsGameMouseCapture::Detach() {
@@ -158,6 +196,7 @@ void WindowsGameMouseCapture::Detach() {
   SetHotkeyEnabled(false);
   RemoveWindowSubclass(window_, WindowProc, kSubclassId);
   window_ = nullptr;
+  sizing_ = false;
   window_hotkey_down_ = false;
 }
 
@@ -193,13 +232,21 @@ LRESULT CALLBACK WindowsGameMouseCapture::WindowProc(
       (message == WM_SHOWWINDOW && wparam == FALSE) ||
       message == WM_CANCELMODE || message == WM_CLOSE) {
     capture.Release();
+  } else if (message == WM_ENTERSIZEMOVE) {
+    capture.sizing_ = true;
+    capture.Release();
+  } else if (message == WM_EXITSIZEMOVE) {
+    capture.sizing_ = false;
+  } else if (message == WM_SYSCOMMAND && (wparam & 0xFFF0) == SC_KEYMENU &&
+             capture.IsRelativeLocked()) {
+    return 0;
   } else if (message == WM_NCDESTROY) {
     capture.Detach();
-  } else if (message == WM_INPUT && capture.active_ &&
+  } else if (message == WM_INPUT && capture.IsRelativeLocked() &&
              GET_RAWINPUT_CODE_WPARAM(wparam) == RIM_INPUT &&
              GetForegroundWindow() == window) {
     capture.ReadMotion(reinterpret_cast<HRAWINPUT>(lparam));
-  } else if (message == WM_SETCURSOR && capture.active_ && LOWORD(lparam) == HTCLIENT) {
+  } else if (message == WM_SETCURSOR && capture.IsRelativeLocked() && LOWORD(lparam) == HTCLIENT) {
     SetCursor(nullptr);
     return TRUE;
   } else if (message == kGameMouseHotkeyMessage) {

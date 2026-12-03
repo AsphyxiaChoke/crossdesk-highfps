@@ -30,6 +30,7 @@
 #include "platform.h"
 #include "rd_log.h"
 #include "runtime/gui_runtime.h"
+#include "runtime/stream_video_preferences.h"
 #include "screen_capturer.h"
 #include "web_clipboard_protocol.h"
 #include "tools/host_capabilities.h"
@@ -228,13 +229,14 @@ void PeerEventHandler::OnReceiveDataBuffer(
     // Apply encoder quality to this controller only; other controllers retain
     // their own demand. MiniRTC owns per-peer video/audio pause state.
     if (accepted && (!previous || subscription->IsNewerThan(*previous))) {
-      if (subscription->fps > 0)
-        accepted = MiniRtcUpdateVideoSettings(
-                       bound_peer, wire_id.data(), wire_id.size(),
-                       static_cast<MiniRtcVideoQuality>(subscription->quality),
-                       subscription->frame_rate,
-                       static_cast<MiniRtcVideoDegradationPreference>(
-                           subscription->EncoderPreference())) == 0;
+      accepted = runtime->preview_subscriptions_.ApplyPreviewEncoder(
+          remote_id, *subscription, [&](const VideoSettings& settings) {
+            return MiniRtcUpdateVideoSettingsEx(
+                bound_peer, wire_id.data(), wire_id.size(),
+                static_cast<MiniRtcVideoQuality>(settings.quality), settings.frame_rate,
+                static_cast<MiniRtcVideoDegradationPreference>(settings.preference),
+                settings.chroma_444) == 0;
+          });
       if (accepted && (!previous || previous->max_bitrate_bps.value_or(0) !=
                                        subscription->max_bitrate_bps.value_or(0)))
         accepted = MiniRtcUpdateVideoBitrateLimit(
@@ -345,7 +347,14 @@ void PeerEventHandler::OnReceiveDataBuffer(
       if (remote_action.vs.accepted) {
         props->video_settings_ = remote_action.vs;
         props->applied_video_settings_ = remote_action.vs;
+        if (props->UsesWallPreview() && SameEncoderSettings(remote_action.vs, kWallPreviewVideoSettings))
+          props->stream_video_settings_need_sync_ = false;
       } else {
+        if (props->stream_window_open_ && !props->stream_video_safe_fallback_ &&
+            (props->video_settings_.frame_rate > 60 || props->video_settings_.chroma_444)) {
+          props->stream_video_safe_fallback_ = true;
+          props->stream_video_settings_need_sync_ = true;
+        }
         const auto request_id = props->video_settings_.request_id;
         props->video_settings_ = props->applied_video_settings_;
         props->video_settings_.request_id = request_id;
@@ -363,15 +372,13 @@ void PeerEventHandler::OnReceiveDataBuffer(
     const auto& settings = remote_action.vs;
     remote_action.vs.accepted =
         (settings.frame_rate <= 60 || ScreenCapturer::kSupportsHighFrameRate) &&
-        MiniRtcUpdateVideoSettingsEx(
-            bound_peer, wire_id.data(), wire_id.size(),
-            static_cast<MiniRtcVideoQuality>(settings.quality), settings.frame_rate,
-            static_cast<MiniRtcVideoDegradationPreference>(settings.preference),
-            settings.chroma_444) == 0;
-    if (remote_action.vs.accepted) {
-      runtime->preview_subscriptions_.SetVideoFrameRate(remote_id, settings.frame_rate);
-      runtime->devices_.SetChroma444(settings.chroma_444);
-    }
+        runtime->preview_subscriptions_.ApplyVideoSettings(remote_id, settings,
+            [&](const VideoSettings& requested) {
+              return MiniRtcUpdateVideoSettingsEx(bound_peer, wire_id.data(), wire_id.size(),
+                  static_cast<MiniRtcVideoQuality>(requested.quality), requested.frame_rate,
+                  static_cast<MiniRtcVideoDegradationPreference>(requested.preference),
+                  requested.chroma_444) == 0;
+            });
     LOG_INFO(
         "Video settings: source={} request={} quality={} fps={} preference={} "
         "chroma_444={} accepted={}",
@@ -443,6 +450,16 @@ void PeerEventHandler::OnReceiveDataBuffer(
     return;
   }
 
+  if (remote_action.type == ControlType::cursor_capture) {
+#ifdef _WIN32
+    if (!viewer && source_id == runtime->control_data_label_ &&
+        runtime->IsAuthorizedController(remote_id)) {
+      runtime->devices_.SetControllerCursorCapture(remote_id, remote_action.a);
+    }
+#endif
+    return;
+  }
+
   if (remote_action.type == ControlType::cursor_state) {
     std::shared_ptr<GuiRuntime::RemoteSession> props;
     {
@@ -456,7 +473,7 @@ void PeerEventHandler::OnReceiveDataBuffer(
       return;
     }
 
-    std::lock_guard lock(props->remote_cursor_state_mutex_);
+    std::unique_lock lock(props->remote_cursor_state_mutex_);
     const uint32_t previous_seq = props->remote_cursor_state_.seq;
     const bool is_newer =
         !props->remote_cursor_state_received_ ||
@@ -469,7 +486,11 @@ void PeerEventHandler::OnReceiveDataBuffer(
           props->remote_cursor_state_.render_mode !=
               remote_action.cs.render_mode ||
           props->remote_cursor_state_.hidden_reason !=
-              remote_action.cs.hidden_reason;
+              remote_action.cs.hidden_reason ||
+          props->remote_cursor_state_.pointer_locked != remote_action.cs.pointer_locked ||
+          props->remote_cursor_state_.pointer_confined != remote_action.cs.pointer_confined ||
+          (remote_action.cs.position_update &&
+           props->remote_cursor_state_.display_id != remote_action.cs.display_id);
       CursorState merged = remote_action.cs;
       if (!remote_action.cs.position_update &&
           props->remote_cursor_state_received_) {
@@ -481,7 +502,13 @@ void PeerEventHandler::OnReceiveDataBuffer(
       props->remote_cursor_state_ = merged;
       props->remote_cursor_state_received_ = true;
       props->cursor_presentation_.Observe(merged, SDL_GetTicks());
+      lock.unlock();
       if (changed) {
+#ifdef _WIN32
+        if (auto wake = std::atomic_load_explicit(&runtime->remote_cursor_wakeup_,
+                                                  std::memory_order_acquire))
+          (*wake)();
+#endif
         LOG_DEBUG("Received cursor state: seq={}, visible={}, shape={}, "
                  "mode={}, reason={}",
                  remote_action.cs.seq, remote_action.cs.visible,
@@ -514,12 +541,15 @@ void PeerEventHandler::OnReceiveDataBuffer(
     if (is_client_mode) {
       if (props && source_id == props->control_data_label_) {
         std::lock_guard lock(props->display_resolution_mutex_);
-        props->display_resolution_.displays = std::move(remote_action.display_resolutions);
+        props->display_resolution_.ReceiveHostInfo(std::move(remote_action.display_resolutions));
       }
       if (props && source_id == props->control_data_label_) {
         std::lock_guard lock(props->remote_version_mutex_);
         props->remote_host_info_received_ = true;
         props->remote_relative_mouse_supported_ = remote_action.i.supports_relative_mouse;
+#ifdef _WIN32
+        props->remote_cursor_capture_supported_ = remote_action.i.supports_cursor_capture;
+#endif
         props->remote_gamepad_supported_ = remote_action.i.supports_gamepad;
         props->remote_yuv444_supported_ = remote_action.i.supports_yuv444;
         props->remote_multi_display_stream_supported_ = remote_action.i.supports_multi_display_stream;
@@ -541,27 +571,13 @@ void PeerEventHandler::OnReceiveDataBuffer(
         props->preview_resolution_supported_ =
             remote_action.i.supports_deskhub_resolution;
         props->high_frame_rate_supported_ = remote_action.i.supports_high_frame_rate;
-        if (!props->high_frame_rate_supported_) {
-          props->video_settings_.frame_rate = std::min(60, props->video_settings_.frame_rate);
-          props->applied_video_settings_.frame_rate = std::min(60, props->applied_video_settings_.frame_rate);
-        }
         props->preview_fps15_supported_ = remote_action.i.supports_deskhub_fps15;
         props->preview_bandwidth_supported_ = remote_action.i.supports_deskhub_bandwidth;
         props->video_settings_supported_ =
             remote_action.i.supports_video_settings;
-        if (first_advertisement && props->video_settings_supported_) {
-          RemoteAction settings{};
-          settings.type = ControlType::video_settings;
-          ++props->video_settings_.request_id;
-          props->video_settings_pending_ = true;
-          props->video_settings_request_tick_ = SDL_GetTicks();
-          settings.vs = props->video_settings_;
-          const auto message = settings.to_json();
-          MiniRtcSendReliableDataFrame(
-              handler->IsDirect() ? handler->DirectPeer() : props->peer_,
-              message.data(), message.size(),
-              props->control_data_label_.c_str());
-        }
+        if (first_advertisement && props->video_settings_supported_ &&
+            props->stream_window_open_ && !props->file_only_)
+          props->stream_video_settings_need_sync_ = true;
       }
       // client mode
       if (props) {
@@ -710,10 +726,15 @@ InputOutcome GuiRuntime::ApplyRemoteInput(const std::string& remote_id,
     return devices_.ApplyTouch(remote_id, remote_action, display);
   if (is_server_mode_ && remote_action.type == ControlType::mouse) {
     std::lock_guard lock(remote_pointer_input_mutex_);
-    const auto now = std::chrono::steady_clock::now();
-    auto [position, first] = last_remote_pointer_input_time_.try_emplace(remote_id, now);
-    position->second = now;
-    if (first) LOG_INFO("Remote pointer input received");
+    if (remote_action.m.relative) {
+      // 相对移动不会产生绝对输入回声，可以立刻报告被控端的实际位置。
+      last_remote_pointer_input_time_.erase(remote_id);
+    } else {
+      const auto now = std::chrono::steady_clock::now();
+      auto [position, first] = last_remote_pointer_input_time_.try_emplace(remote_id, now);
+      position->second = now;
+      if (first) LOG_INFO("Remote pointer input received");
+    }
   }
 
   if (remote_action.type == ControlType::mouse) {

@@ -59,6 +59,8 @@ public:
   void SetFileSupport(const std::string& remote_id, PeerEventHandler* source, bool supported);
   void ReceiveFiles(const char* data, size_t size, const std::string& remote_id,
                     PeerEventHandler* source);
+  void SetViewerFileSyncEnabled(const std::shared_ptr<gui_detail::RemoteSession>& viewer,
+                                bool enabled);
   struct FileReceiveProgress {
     uint64_t id = 0;
     ClipboardFileTransfer::ReceiveProgress transfer;

@@ -1,0 +1,81 @@
+--- a/internal/compiler/builtins.slint
++++ b/internal/compiler/builtins.slint
+@@ -1508,6 +1508,10 @@
+ }
+ 
+ component WindowItem {
++    // 远控画面可以独立领取按键，把本地控件的捕获留给本地按键。
++    out property <length> capture-pointer-x;
++    out property <length> capture-pointer-y;
++    callback capture-pointer-button(event: PointerEvent) -> bool;
+     in-out property <length> width;
+     in-out property <length> height;
+     /// Whether the window should be placed above all other windows on window managers supporting it.
+--- a/internal/core/items.rs
++++ b/internal/core/items.rs
+@@ -1252,6 +1252,9 @@
+ #[derive(FieldOffsets, Default, SlintElement)]
+ #[pin]
+ pub struct WindowItem {
++    pub capture_pointer_x: Property<LogicalLength>,
++    pub capture_pointer_y: Property<LogicalLength>,
++    pub capture_pointer_button: Callback<PointerEventArg, bool>,
+     pub width: Property<LogicalLength>,
+     pub height: Property<LogicalLength>,
+     pub safe_area_insets: Property<crate::lengths::LogicalEdges>,
+--- a/internal/core/window.rs
++++ b/internal/core/window.rs
+@@ -18,8 +18,12 @@
+     ItemRc, ItemTreeRc, ItemTreeRef, ItemTreeRefPin, ItemTreeVTable, ItemTreeWeak, ItemWeak,
+     ParentItemTraversalMode,
+ };
+-use crate::items::{InputType, ItemRef, MenuEntry, MouseCursor, PopupClosePolicy};
+-use crate::lengths::{LogicalLength, LogicalPoint, LogicalRect, LogicalVector, SizeLengths};
++use crate::items::{
++    InputType, ItemRef, MenuEntry, MouseCursor, PointerEvent, PointerEventKind, PopupClosePolicy,
++};
++use crate::lengths::{
++    LogicalLength, LogicalPoint, LogicalRect, LogicalVector, PointLengths, SizeLengths,
++};
+ use crate::menus::MenuVTable;
+ use crate::properties::{Property, PropertyTracker};
+ use crate::renderer::Renderer;
+@@ -687,6 +691,38 @@
+ 
+         let item_tree = self.try_component()?;
+         self.ensure_tree_instantiated();
++
++        // 独立分派按键归属；仅旁听移动，让本地控件仍能悬停和拖动。
++        let button_event = match &event {
++            MouseEvent::Pressed { position, button, touch_finger_id, .. } =>
++                Some((*position, *button, PointerEventKind::Down, *touch_finger_id)),
++            MouseEvent::Released { position, button, touch_finger_id, .. } =>
++                Some((*position, *button, PointerEventKind::Up, *touch_finger_id)),
++            MouseEvent::Moved { position, touch_finger_id } =>
++                Some((*position, PointerEventButton::Other, PointerEventKind::Move, *touch_finger_id)),
++            MouseEvent::Exit =>
++                Some((LogicalPoint::default(), PointerEventButton::Other, PointerEventKind::Cancel, 0)),
++            _ => None,
++        };
++        if let Some((position, button, kind, touch_finger_id)) = button_event
++            && let Some(window_item) = self.window_item()
++        {
++            let item = window_item.as_pin_ref();
++            use crate::items::WindowItem;
++            let capture = WindowItem::FIELD_OFFSETS.capture_pointer_button().apply_pin(item);
++            if capture.has_handler() {
++                WindowItem::FIELD_OFFSETS.capture_pointer_x().apply_pin(item).set(position.x_length());
++                WindowItem::FIELD_OFFSETS.capture_pointer_y().apply_pin(item).set(position.y_length());
++                if capture.call(&(PointerEvent {
++                    button,
++                    kind,
++                    modifiers: self.context().0.modifiers.get().into(),
++                    touch_finger_id,
++                },)) && kind != PointerEventKind::Move {
++                    return Some(MouseDispatchResult { drag_action: None, accepted: true });
++                }
++            }
++        }
+ 
+         // handle multiple press release
+         event = self.click_state.check_repeat(event, self.context().platform().click_interval());

@@ -761,6 +761,7 @@ bool ScreenCapturerWin::PrepareBackend(std::unique_ptr<ScreenCapturer> candidate
       ret = -1;
   }
   if (ret == 0 && start_capture) {
+    candidate->SetChroma444(chroma_444_.load(std::memory_order_relaxed));
     UpdateNativeCursor(candidate.get());
     backend_frame_received_.store(false, std::memory_order_relaxed);
     backend_reset_pending_.store(false, std::memory_order_relaxed);
@@ -776,6 +777,7 @@ bool ScreenCapturerWin::PrepareBackend(std::unique_ptr<ScreenCapturer> candidate
   // A failed replacement must leave the previous display mapping intact.
   {
     std::lock_guard<std::mutex> lock(impl_mutex_);
+    candidate->SetChroma444(chroma_444_.load(std::memory_order_relaxed));
     impl_ = std::move(candidate);
   }
   if (start_capture)
@@ -1035,10 +1037,19 @@ int ScreenCapturerWin::SwitchTo(int monitor_index) {
   return ret;
 }
 
+void ScreenCapturerWin::SetCursorCapture(bool enabled) {
+  if (show_cursor_.exchange(enabled, std::memory_order_relaxed) != enabled)
+    WakeCaptureManagement();
+}
+
 int ScreenCapturerWin::SetActiveDisplays(const std::vector<int>& displays) {
   if (displays.empty()) return -1;
-  std::lock_guard lock(requested_displays_mutex_);
-  requested_displays_ = displays;
+  {
+    std::lock_guard lock(requested_displays_mutex_);
+    if (requested_displays_ == displays) return 0;
+    requested_displays_ = displays;
+  }
+  WakeCaptureManagement();
   return 0;
 }
 
@@ -1214,6 +1225,7 @@ bool ScreenCapturerWin::RefreshIdleDisplays(const std::function<bool(size_t)>& a
     return false;
 
   std::lock_guard lock(impl_mutex_);
+  desktop->SetChroma444(chroma_444_.load(std::memory_order_relaxed));
   impl_ = std::move(desktop);
   {
     std::lock_guard alias_lock(alias_mutex_);
@@ -1369,8 +1381,17 @@ void ScreenCapturerWin::RebuildAliasesFromImpl(bool preserve_backend_slots) {
     monitor_index_.store(backend_to_canonical_[active]);
 }
 
+void ScreenCapturerWin::WakeCaptureManagement() {
+  {
+    std::lock_guard lock(capture_update_mutex_);
+    capture_update_pending_ = true;
+  }
+  capture_update_.notify_one();
+}
+
 void ScreenCapturerWin::StopSecureCaptureThread() {
   if (secure_capture_thread_.joinable()) {
+    WakeCaptureManagement();
     secure_capture_thread_.join();
   }
 }
@@ -2097,8 +2118,11 @@ void ScreenCapturerWin::SecureDesktopCaptureLoop(bool normal_backend_suspended) 
       } else if (!desktop_available || status.capture_active) {
         SyncActiveDisplays(false);
       }
-      std::this_thread::sleep_for(
-          std::chrono::milliseconds(status.service_available ? 50 : 200));
+      std::unique_lock lock(capture_update_mutex_);
+      capture_update_.wait_for(
+          lock, std::chrono::milliseconds(status.service_available ? 50 : 200),
+          [this] { return capture_update_pending_ || !running_.load(std::memory_order_relaxed); });
+      capture_update_pending_ = false;
       continue;
     }
 

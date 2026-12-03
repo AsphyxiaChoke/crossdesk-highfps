@@ -62,6 +62,7 @@ struct DisplayResolutionChange {
   DisplayResolution resolution;
   uint32_t request_id = 0;
   bool accepted = false;
+  std::optional<DisplayResolution> pixel_size = std::nullopt;
 };
 
 // JSON-free boundary for native bridges that do not expose the JSON library.
@@ -83,6 +84,12 @@ inline bool SupportsDisplayResolution(const DisplayResolutionInfo &display,
          display.display_key == change.display_key &&
          std::find(display.modes.begin(), display.modes.end(),
                    change.resolution) != display.modes.end();
+}
+
+inline bool IsCurrentDisplayResolution(const DisplayResolutionInfo &display,
+                                       const DisplayResolutionChange &change) {
+  return display.current == change.resolution &&
+         (!change.pixel_size || display.pixel_size == change.pixel_size);
 }
 
 } // namespace crossdesk

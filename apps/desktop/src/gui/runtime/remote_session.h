@@ -160,7 +160,7 @@ struct RemoteSession {
   } auto_reconnect_;
 
   bool CanAutoReconnect() const {
-    return was_connected_ && stream_window_open_ && !wall_managed_ &&
+    return was_connected_ && stream_window_open_ &&
            !file_only_ && !closing_ && !remote_close_pending_;
   }
 
@@ -168,6 +168,9 @@ struct RemoteSession {
   uint64_t history_generation_ = 0;
   // Wall membership, stream-window visibility and input ownership are separate.
   std::atomic<bool> wall_managed_{false};
+  bool UsesWallPreview() const { return wall_managed_ && !stream_window_open_; }
+  bool wall_preview_audio_ = false;
+  int wall_preview_display_ = 0;
   std::atomic<bool> preview_subscription_supported_{false};
   std::atomic<bool> preview_resolution_supported_{false};
   std::atomic<bool> high_frame_rate_supported_{false};
@@ -233,8 +236,13 @@ struct RemoteSession {
   bool net_traffic_stats_button_pressed_ = false;
   bool enable_mouse_control_ = true;
   bool mouse_controller_is_started_ = false;
-  bool audio_capture_button_pressed_ = true;
+  std::atomic<bool> audio_capture_button_pressed_{true};
   bool control_mouse_ = true;
+  bool stream_preferences_loaded_ = false;
+  std::atomic<bool> clipboard_sync_enabled_{true};
+  bool stream_gamepad_enabled_ = true;
+  int stream_bitrate_mbps_ = 0;
+  int preferred_stream_display_ = -1;
   bool p2p_mode_ = true;
   bool remember_password_ = false;
   char remote_password_[7] = "";
@@ -266,6 +274,10 @@ struct RemoteSession {
   MacosModifierSwap modifier_swap_;  // Protected by remote_version_mutex_.
   bool remote_host_info_received_ = false;
   std::atomic<bool> remote_relative_mouse_supported_{false};
+#ifdef _WIN32
+  std::atomic<bool> remote_cursor_capture_supported_{false};
+  std::atomic<bool> remote_cursor_capture_requested_{false};
+#endif
   std::string remote_app_version_;
   std::string remote_mac_address_;
   std::string remote_wol_broadcast_ip_;
@@ -278,6 +290,9 @@ struct RemoteSession {
   ConfirmedVideoFrameRate confirmed_frame_rate_;
   // Requested and confirmed settings for this remote session only.
   VideoSettings video_settings_{2, 60, 1, 0, false, false};
+  VideoSettings preferred_video_settings_{2, 60, 1, 0, false, false};
+  bool stream_video_settings_need_sync_ = false;
+  bool stream_video_safe_fallback_ = false;
   bool video_settings_supported_ = false;
   VideoSettings applied_video_settings_{2, 60, 1, 0, false, false};
   bool video_settings_pending_ = false;
