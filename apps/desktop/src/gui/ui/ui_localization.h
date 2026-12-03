@@ -280,6 +280,24 @@ inline int ApplyStreamWindowStrings(
   const int language =
       localization::detail::ClampLanguageIndex(language_index);
   auto& strings = window->template global<ui::StreamStrings>();
+  strings.set_monitor_primary(Text(language == 0 ? "主屏" :
+      language == 3 ? "主螢幕" : "Main"));
+  strings.set_monitor_detached(Text(language == 0 ? "独立窗口" :
+      language == 3 ? "獨立視窗" : "Separate window"));
+  strings.set_monitor_detach(Text(language == 0 ? "拆出为独立窗口" :
+      language == 3 ? "拆出為獨立視窗" : "Open in separate window"));
+  strings.set_monitor_dock(Text(language == 0 ? "合回主窗口" :
+      language == 3 ? "合回主視窗" : "Return to main window"));
+  strings.set_monitor_focus(Text(language == 0 ? "聚焦独立窗口" :
+      language == 3 ? "聚焦獨立視窗" : "Focus separate window"));
+  strings.set_monitor_tear_hint(Text(language == 0 ? "松开以拆分为独立窗口" :
+      language == 3 ? "放開以拆分為獨立視窗" : "Release to open in a separate window"));
+  strings.set_monitor_dock_hint(Text(language == 0 ? "松开以合并回便签栏" :
+      language == 3 ? "放開以合併回分頁列" : "Release to return this screen"));
+  strings.set_monitor_legacy_live(Text(language == 0 ? "实时中" :
+      language == 3 ? "即時中" : "Live"));
+  strings.set_monitor_legacy_paused(Text(language == 0 ? "画面已暂停 · 点击窗口刷新 · 升级被控端可多屏同显" :
+      language == 3 ? "畫面已暫停 · 點擊視窗更新 · 升級遠端可多螢幕同顯" : "Paused · Focus to resume · Update the host to show screens together"));
   strings.set_window_minimize(Text(localization::window_minimize[language]));
   strings.set_window_maximize(Text(localization::window_maximize[language]));
   strings.set_window_restore(Text(localization::window_restore[language]));

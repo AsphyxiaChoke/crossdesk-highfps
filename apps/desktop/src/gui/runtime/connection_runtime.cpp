@@ -233,6 +233,7 @@ void GuiRuntime::HandleServerControllerDisconnected(
         config_center_->IsLockOnDisconnect() &&
         !(managed_host_frontend_ && remote_id.rfind("lan/", 0) != 0));
     remote_input_.Disconnect(remote_id);
+    devices_.RemoveControllerDisplays(remote_id);
     devices_.OnControllerConnectionsChanged();
     connection_host_names_.erase(remote_id);
     controller_history_.erase(remote_id);
@@ -388,39 +389,19 @@ void GuiRuntime::CloseRemoteSession(std::shared_ptr<RemoteSession> props) {
     transfers_.Cancel(props->peer_events_.get());
   }
   props->connection_established_ = false;
-  props->streaming_ = false;
   props->connection_status_.store(MiniRtcConnectionStatus::MiniRtcConnectionClosed);
   std::shared_ptr<std::vector<unsigned char>> frame_snapshot;
   int video_width = 0;
   int video_height = 0;
-  const bool save_preview = config_center_->IsSaveRemotePreviews();
-  if (save_preview) {
-    std::lock_guard<std::mutex> lock(props->video_frame_mutex_);
-    frame_snapshot = props->front_frame_;
-    video_width = props->video_width_;
-    video_height = props->video_height_;
-    if ((!frame_snapshot || frame_snapshot->empty()) &&
-        props->thumbnail_frame_ && !props->thumbnail_frame_->empty()) {
-      frame_snapshot = props->thumbnail_frame_;
-      video_width = props->thumbnail_width_;
-      video_height = props->thumbnail_height_;
-    }
+  if (config_center_->IsSaveRemotePreviews()) {
+    props->SnapshotMainDisplay();
+    std::lock_guard lock(props->thumbnail_mutex_);
+    frame_snapshot = props->thumbnail_frame_;
+    video_width = props->thumbnail_width_;
+    video_height = props->thumbnail_height_;
   }
-  auto native_renderer = props->GetVideoRenderer();
-  if (save_preview && (!frame_snapshot || frame_snapshot->empty()) &&
-      native_renderer) {
-    auto native_snapshot = std::make_shared<std::vector<unsigned char>>();
-    if (native_renderer->CopyLatestNv12(props->remote_id_,
-                                        native_snapshot.get(), &video_width,
-                                        &video_height)) {
-      frame_snapshot = std::move(native_snapshot);
-    }
-  }
-
-  if (native_renderer) {
-    native_renderer->DiscardStream(props->remote_id_);
-    NotifyVideoFrameReady(*props);
-  }
+  props->ResetDisplayFrames();
+  NotifyVideoFrameReady();
 
   MiniRtcPeerPtr* peer = nullptr;
   {
@@ -634,30 +615,56 @@ void GuiRuntime::WaitForSessionCleanup() {
   session_cleanup_tasks_.clear();
 }
 
+void gui_detail::RemoteSession::SnapshotMainDisplay() {
+  const auto slot = FindDisplaySlot(selected_display_.load());
+  if (!slot) return;
+  std::lock_guard lock(slot->video_frame_mutex_);
+  auto snapshot = slot->front_frame_;
+  int width = slot->video_width_;
+  int height = slot->video_height_;
+  if (!snapshot && slot->renderer) {
+    auto native = std::make_shared<std::vector<unsigned char>>();
+    if (slot->renderer->CopyLatestNv12(remote_id_, native.get(), &width, &height))
+      snapshot = std::move(native);
+  }
+  if (snapshot) {
+    std::lock_guard thumbnail_lock(thumbnail_mutex_);
+    thumbnail_frame_ = std::move(snapshot);
+    thumbnail_width_ = width;
+    thumbnail_height_ = height;
+  }
+}
+
+void gui_detail::RemoteSession::ResetDisplayFrames() {
+  for (const auto& slot : DisplaySlots()) {
+    std::lock_guard lock(slot->video_frame_mutex_);
+    LogVideoFrameDiagnostics(remote_id_, slot->video_latency_->Reset());
+    slot->received_video_stats_.Reset();
+    slot->front_frame_.reset();
+    slot->back_frame_.reset();
+    slot->native_cpu_fallback_.clear();
+    slot->video_width_ = slot->video_height_ = 0;
+    slot->video_frame_timing_ = {};
+    ++slot->video_frame_sequence_;
+    slot->frame_dirty_ = true;
+    if (slot->renderer) slot->renderer->DiscardStream(remote_id_);
+  }
+}
+
 void GuiRuntime::ResetRemoteSessionResources(
     std::shared_ptr<RemoteSession> props) {
   props->net_traffic_stats_.Reset();
-  props->received_video_stats_.Reset();
   {
     std::lock_guard lock(props->gallery_frame_mutex_);
     props->gallery_video_latency_->Reset();
     props->gallery_frame_timing_ = {};
   }
+  props->ResetDisplayFrames();
   {
-    std::lock_guard<std::mutex> lock(props->video_frame_mutex_);
-    LogVideoFrameDiagnostics(props->remote_id_, props->video_latency_->Reset());
-    props->video_frame_timing_ = {};
-    props->front_frame_.reset();
-    props->back_frame_.reset();
+    std::lock_guard lock(props->thumbnail_mutex_);
     props->thumbnail_frame_.reset();
     props->thumbnail_width_ = 0;
     props->thumbnail_height_ = 0;
-    props->background_snapshot_time_ = {};
-    props->video_width_ = 0;
-    props->video_height_ = 0;
-    props->video_size_ = 0;
-    props->render_rect_dirty_ = true;
-    props->stream_cleanup_pending_ = false;
   }
   {
     std::lock_guard<std::mutex> lock(props->remote_cursor_state_mutex_);

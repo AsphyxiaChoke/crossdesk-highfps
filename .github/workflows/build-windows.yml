@@ -122,6 +122,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           xmake r keyboard_state_wire_test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          xmake b -vy monitor_tabs_state_test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          xmake r monitor_tabs_state_test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          xmake b -vy cursor_position_test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          xmake r cursor_position_test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           xmake b -vy slint_stream_render_test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           xmake r slint_stream_render_test

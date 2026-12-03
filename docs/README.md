@@ -15,6 +15,7 @@
 | --- | --- |
 | 找到桌面上的操作入口 | [桌面使用指南](USER_GUIDE.md) |
 | 调整画面、声音，收发文件 | [会话操作](USER_GUIDE.md#session) |
+| 切换远端显示器、拆出独立窗口 | [远控多显示器便签与独立窗口](远控多显示器便签与独立窗口.md) |
 | 集中管理多台电脑 | [桌面墙](deskhub.md) |
 | 限制哪些设备可以连接 | [可信设备与配对](CONNECTIONS.md#trusted-devices) |
 | 重装或迁移本机身份 | [备份与迁移](CONNECTIONS.md#backup) |

@@ -122,6 +122,7 @@ class ScreenCapturerDxgi : public ScreenCapturer {
   const std::atomic<int>* const live_frame_rate_;
   cb_desktop_data callback_ = nullptr;
   std::mutex switch_mutex_;
+  void* cursor_output_monitor_ = nullptr;
 
   unsigned char* nv12_frame_ = nullptr;
   int nv12_width_ = 0;

@@ -452,6 +452,7 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
           props->remote_relative_mouse_supported_ = false;
           props->remote_gamepad_supported_ = false;
           props->remote_yuv444_supported_ = false;
+          props->remote_multi_display_stream_supported_ = false;
           props->remote_power_actions_supported_ = false;
           props->remote_app_version_.clear();
           props->remote_mac_address_.clear();
@@ -460,7 +461,6 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
           props->remote_update_dismissed_ = false;
         }
         props->net_traffic_stats_.Reset();
-        props->received_video_stats_.Reset();
         {
           std::lock_guard lock(props->gallery_frame_mutex_);
           props->gallery_video_latency_->Reset();
@@ -500,49 +500,10 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
         if (status != MiniRtcConnectionStatus::MiniRtcConnectionClosed &&
             props->CanAutoReconnect()) break;
 
-        std::shared_ptr<std::vector<unsigned char>> native_snapshot;
-        int native_snapshot_width = 0;
-        int native_snapshot_height = 0;
-        bool needs_native_snapshot = false;
-        {
-          std::lock_guard<std::mutex> lock(props->video_frame_mutex_);
-          needs_native_snapshot =
-              !props->thumbnail_frame_ || props->thumbnail_frame_->empty();
-        }
-        if (needs_native_snapshot &&
-            runtime->config_center_->IsSaveRemotePreviews()) {
-          auto native_renderer = props->GetVideoRenderer();
-          auto snapshot = std::make_shared<std::vector<unsigned char>>();
-          if (native_renderer &&
-              native_renderer->CopyLatestNv12(remote_id, snapshot.get(),
-                                              &native_snapshot_width,
-                                              &native_snapshot_height)) {
-            native_snapshot = std::move(snapshot);
-          }
-        }
-        {
-          std::lock_guard<std::mutex> lock(props->video_frame_mutex_);
-          LogVideoFrameDiagnostics(props->remote_id_, props->video_latency_->Reset());
-          props->video_frame_timing_ = {};
-          props->front_frame_.reset();
-          props->back_frame_.reset();
-          if (native_snapshot &&
-              (!props->thumbnail_frame_ || props->thumbnail_frame_->empty())) {
-            props->thumbnail_frame_ = std::move(native_snapshot);
-            props->thumbnail_width_ = native_snapshot_width;
-            props->thumbnail_height_ = native_snapshot_height;
-          }
-          props->video_width_ = 0;
-          props->video_height_ = 0;
-          props->video_size_ = 0;
-          props->render_rect_dirty_ = true;
-          props->stream_cleanup_pending_ = true;
-        }
-        auto native_renderer = props->GetVideoRenderer();
-        if (native_renderer) {
-          native_renderer->DiscardStream(remote_id);
-        }
-        runtime->NotifyVideoFrameReady(*props);
+        if (runtime->config_center_->IsSaveRemotePreviews())
+          props->SnapshotMainDisplay();
+        props->ResetDisplayFrames();
+        runtime->NotifyVideoFrameReady();
 
         if (status == MiniRtcConnectionStatus::MiniRtcConnectionClosed) {
           props->remote_close_pending_.store(true, std::memory_order_release);
@@ -723,6 +684,7 @@ std::string GuiRuntime::BuildHostInformation(bool advertise_trust,
   action.i.supports_native_touch = devices_.SupportsNativeTouch();
   action.i.supports_relative_mouse = HostSupportsRelativeMouse();
   action.i.supports_deskhub_preview = true;
+  action.i.supports_multi_display_stream = devices_.SupportsMultiDisplayCapture();
   action.i.supports_deskhub_resolution = true;
   action.i.supports_deskhub_fps15 = true;
   action.i.supports_deskhub_bandwidth = true;

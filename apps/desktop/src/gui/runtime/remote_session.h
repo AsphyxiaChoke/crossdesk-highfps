@@ -19,6 +19,8 @@
 #include <queue>
 #include <string>
 #include <vector>
+#include <set>
+#include <unordered_map>
 
 #include <remote_action.h>
 #include <preview_subscription.h>
@@ -85,6 +87,51 @@ struct FileTransferState {
   // 任务记录只追加；索引在列表锁下使用，避免每次泵送扫描历史和排队记录。
   std::vector<size_t> active_send_rows_;
   std::mutex file_transfer_list_mutex_;
+};
+
+struct DisplayStreamSlot {
+  // 同一把锁保护帧和渲染器绑定，切屏后旧解码回调不能再向已解绑的窗口提交。
+  std::mutex video_frame_mutex_;
+  std::shared_ptr<VideoRenderer> renderer;
+  std::shared_ptr<std::vector<unsigned char>> front_frame_;
+  std::shared_ptr<std::vector<unsigned char>> back_frame_;
+  std::vector<unsigned char> native_cpu_fallback_;
+  int video_width_ = 0;
+  int video_height_ = 0;
+  uint64_t video_frame_sequence_ = 0;
+  VideoLatencyFrame video_frame_timing_;
+  std::shared_ptr<VideoLatencyStats> video_latency_ =
+      std::make_shared<VideoLatencyStats>();
+  std::atomic<bool> frame_dirty_{true};
+  int fps_ = 0;
+  int frame_count_ = 0;
+  std::chrono::steady_clock::time_point fps_sample_start_{};
+  // 仅在网络统计面板打开时由界面线程刷新快照。
+  std::chrono::steady_clock::time_point last_latency_refresh_{};
+  std::optional<VideoLatencyStats::Snapshot> video_latency_snapshot_;
+  ReceivedVideoStats received_video_stats_;
+
+  void UpdatePresentationFps(bool connected,
+                             std::chrono::steady_clock::time_point now) {
+    if (!connected) {
+      fps_ = 0;
+      frame_count_ = 0;
+      fps_sample_start_ = {};
+      return;
+    }
+    if (fps_sample_start_ == std::chrono::steady_clock::time_point{}) {
+      fps_sample_start_ = now;
+      frame_count_ = 0;
+      return;
+    }
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+        now - fps_sample_start_).count();
+    if (elapsed >= 1000) {
+      fps_ = static_cast<int>(std::lround(frame_count_ * 1000.0 / elapsed));
+      frame_count_ = 0;
+      fps_sample_start_ = now;
+    }
+  }
 };
 
 // Runtime state for one connected or connecting remote endpoint. It groups the
@@ -188,36 +235,23 @@ struct RemoteSession {
   bool mouse_controller_is_started_ = false;
   bool audio_capture_button_pressed_ = true;
   bool control_mouse_ = true;
-  bool streaming_ = false;
   bool p2p_mode_ = true;
   bool remember_password_ = false;
   char remote_password_[7] = "";
   ConnectionAuthState connection_auth_;
-  // Reused across frames by the decode callback thread when a CPU NV12
-  // native frame has to be materialized for a renderer that rejects it.
-  std::vector<unsigned char> native_cpu_fallback_;
-
-  // Written by the decode callback thread and consumed by the UI thread.
-  std::mutex video_frame_mutex_;
-  std::shared_ptr<std::vector<unsigned char>> front_frame_;
-  std::shared_ptr<std::vector<unsigned char>> back_frame_;
-  // Retains the most recent background CPU frame across disconnect cleanup
-  // so closing a background window can still update its recent-item thumbnail.
+  std::mutex thumbnail_mutex_;
   std::shared_ptr<std::vector<unsigned char>> thumbnail_frame_;
   int thumbnail_width_ = 0;
   int thumbnail_height_ = 0;
-  std::chrono::steady_clock::time_point background_snapshot_time_;
-  bool render_rect_dirty_ = false;
-  bool stream_cleanup_pending_ = false;
-  int video_width_ = 0;
-  int video_height_ = 0;
-  int selected_display_ = 0;
-  size_t video_size_ = 0;
-  uint64_t video_frame_sequence_ = 0;
-  VideoLatencyFrame video_frame_timing_;
-  std::shared_ptr<VideoLatencyStats> video_latency_ =
-      std::make_shared<VideoLatencyStats>();
-  std::atomic<bool> frame_dirty_{true};
+  std::atomic<int> selected_display_{0};
+  std::atomic<int> legacy_stream_display_{0};
+  std::atomic<int> legacy_received_display_{-1};
+  std::atomic<bool> legacy_stream_paused_{false};
+  std::atomic<bool> remote_multi_display_stream_supported_{false};
+  // 窗口和订阅请求只在界面线程维护。
+  std::set<int> detached_displays_;
+  std::vector<int> last_requested_display_streams_;
+  int last_legacy_display_request_ = -1;
   std::atomic<bool> last_focused_stream_{false};
   std::atomic<bool> stream_window_open_{true};
   std::atomic<bool> file_only_{false};
@@ -273,55 +307,41 @@ struct RemoteSession {
   // Shared by minirtc callbacks, Slint rendering and SDL audio callbacks.
   std::atomic<MiniRtcConnectionStatus> connection_status_ = MiniRtcConnectionStatus::MiniRtcConnectionClosed;
   std::atomic<MiniRtcTraversalMode> traversal_mode_{MiniRtcTraversalMode::MiniRtcTraversalUnknown};
-  int fps_ = 0;
-  int frame_count_ = 0;
-  std::chrono::steady_clock::time_point fps_sample_start_{};
-  // UI-thread snapshot refreshed while the network stats panel is open.
-  std::chrono::steady_clock::time_point last_latency_refresh_{};
-  std::optional<VideoLatencyStats::Snapshot> video_latency_snapshot_;
   NetTrafficStatsCache net_traffic_stats_;
-  ReceivedVideoStats received_video_stats_;
 
   using QueuedFile = FileTransferState::QueuedFile;
   using FileTransferStatus = FileTransferState::FileTransferStatus;
   using FileTransferInfo = FileTransferState::FileTransferInfo;
   FileTransferState file_transfer_;
 
-  void UpdatePresentationFps(bool connected,
-                             std::chrono::steady_clock::time_point now) {
-    if (!connected) {
-      fps_ = 0;
-      frame_count_ = 0;
-      fps_sample_start_ = {};
-      return;
-    }
-    if (fps_sample_start_ == std::chrono::steady_clock::time_point{}) {
-      fps_sample_start_ = now;
-      frame_count_ = 0;
-      return;
-    }
-    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-        now - fps_sample_start_).count();
-    if (elapsed >= 1000) {
-      fps_ = static_cast<int>(std::lround(frame_count_ * 1000.0 / elapsed));
-      frame_count_ = 0;
-      fps_sample_start_ = now;
-    }
+  std::shared_ptr<DisplayStreamSlot> GetOrCreateDisplaySlot(int display) {
+    std::lock_guard lock(display_slots_mutex_);
+    auto& slot = display_slots_[display];
+    if (!slot) slot = std::make_shared<DisplayStreamSlot>();
+    return slot;
   }
 
-  std::shared_ptr<VideoRenderer> GetVideoRenderer() const {
-    std::lock_guard lock(video_renderer_mutex_);
-    return video_renderer_;
+  std::shared_ptr<DisplayStreamSlot> FindDisplaySlot(int display) const {
+    std::lock_guard lock(display_slots_mutex_);
+    const auto it = display_slots_.find(display);
+    return it == display_slots_.end() ? nullptr : it->second;
   }
 
-  void SetVideoRenderer(std::shared_ptr<VideoRenderer> renderer) {
-    std::lock_guard lock(video_renderer_mutex_);
-    video_renderer_.swap(renderer);
+  std::vector<std::shared_ptr<DisplayStreamSlot>> DisplaySlots() const {
+    std::lock_guard lock(display_slots_mutex_);
+    std::vector<std::shared_ptr<DisplayStreamSlot>> result;
+    result.reserve(display_slots_.size());
+    for (const auto& [id, slot] : display_slots_) result.push_back(slot);
+    return result;
   }
+
+  void SnapshotMainDisplay();
+  void ResetDisplayFrames();
 
  private:
-  mutable std::mutex video_renderer_mutex_;
-  std::shared_ptr<VideoRenderer> video_renderer_;
+  mutable std::mutex display_slots_mutex_;
+  std::unordered_map<int, std::shared_ptr<DisplayStreamSlot>> display_slots_;
+
 };
 
 using RemoteSessionPtr = std::shared_ptr<RemoteSession>;

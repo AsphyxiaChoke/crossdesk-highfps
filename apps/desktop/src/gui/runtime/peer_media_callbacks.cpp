@@ -1,4 +1,5 @@
 #include <libyuv.h>
+#include <display_stream_id.h>
 
 #include <algorithm>
 #include <chrono>
@@ -15,8 +16,6 @@
 
 namespace crossdesk {
 namespace {
-
-constexpr auto kBackgroundSnapshotInterval = std::chrono::seconds(1);
 
 const MiniRtcNativeVideoFrame* GetNativeVideoFrame(const MiniRtcVideoFrame* frame) {
   if (!frame || !frame->native_frame) {
@@ -49,12 +48,21 @@ void PeerEventHandler::OnReceiveVideoBuffer(
   if (!props) return;
 
   if (props->connection_established_) {
+    const int main_display = props->selected_display_.load();
+    const bool multi = props->remote_multi_display_stream_supported_.load();
+    const int fallback = multi ? main_display : props->legacy_stream_display_.load();
+    const auto target = ResolveIncomingDisplay(
+        src_id ? std::string_view(src_id, src_id_size) : std::string_view{},
+        fallback, multi);
+    if (!target) return;
+    const int display = *target;
+    auto slot = props->GetOrCreateDisplaySlot(display);
     const auto timing_now = VideoLatencyFrame::Clock::now();
     // Pair the clocks before preview conversion so its cost is included.
     const auto local_now_us = MiniRtcGetSystemTimeMicros(
         handler->IsDirect() ? handler->DirectPeer() : props->peer_);
     const auto* received_native = GetNativeVideoFrame(video_frame);
-    props->received_video_stats_.Record(
+    slot->received_video_stats_.Record(
         received_native ? received_native->width : video_frame->width,
         received_native ? received_native->height : video_frame->height,
         timing_now);
@@ -66,7 +74,7 @@ void PeerEventHandler::OnReceiveVideoBuffer(
     // consume incoming frames at the negotiated interactive cadence.
     std::unique_lock conversion_lock(props->gallery_conversion_mutex_,
                                      std::defer_lock);
-    if (preview_width > 0) conversion_lock.lock();
+    if (preview_width > 0 && display == main_display) conversion_lock.lock();
     if (conversion_lock.owns_lock()) {
       const auto gallery_timing = props->gallery_video_latency_->Frame(
           video_frame->captured_timestamp, local_now_us, timing_now);
@@ -113,161 +121,81 @@ void PeerEventHandler::OnReceiveVideoBuffer(
       }
     }
     if (conversion_lock.owns_lock()) conversion_lock.unlock();
-    // A wall-only session does not need a second full-resolution CPU buffer.
-    if (props->wall_managed_ && !props->stream_window_open_) {
-      {
-        std::lock_guard lock(props->video_frame_mutex_);
-        props->video_width_ = video_frame->width;
-        props->video_height_ = video_frame->height;
-      }
-      props->streaming_ = true;
-      return;
-    }
-    const auto timing = props->video_latency_->Frame(
+    // DeskHub 单独展示时不用再保存全尺寸画面。
+    if ((props->wall_managed_ && !props->stream_window_open_) ||
+        (!multi && props->legacy_stream_paused_)) return;
+    const auto timing = slot->video_latency_->Frame(
         video_frame->captured_timestamp, local_now_us, timing_now);
-    bool background_snapshot_only = false;
-    auto native_renderer = props->GetVideoRenderer();
-    if (native_renderer && native_renderer->IsActive()) {
-      VideoRenderer::SubmitResult submit_result =
-          VideoRenderer::SubmitResult::failed;
-      if (const auto* native = GetNativeVideoFrame(video_frame)) {
-        submit_result =
-            native_renderer->SubmitNativeFrame(remote_id, *native, timing);
-        // A CPU NV12 native frame is valid MiniRTC input, but the macOS Metal
-        // fast path only accepts CVPixelBuffer. Materialize it when that path
-        // rejects a software decoder's descriptor. This also supports peers
-        // using CPU decoding when their platform hardware decoder is unavailable.
-        if (submit_result == VideoRenderer::SubmitResult::failed &&
-            native->type == MiniRtcNativeVideoFrameCpuNv12) {
-          const size_t frame_size =
-              static_cast<size_t>(native->width) * native->height * 3U / 2U;
-          // One decode callback thread per session; keep the buffer across
-          // frames instead of a full-frame allocation per rejected frame.
-          auto& fallback = props->native_cpu_fallback_;
-          if (fallback.size() != frame_size) fallback.resize(frame_size);
-          if (native->copy_to_nv12(native->owner, fallback.data(),
-                                   fallback.size()) == 0) {
-            submit_result = native_renderer->SubmitNv12(
-                remote_id, fallback.data(), fallback.size(),
-                static_cast<int>(native->width),
-                static_cast<int>(native->height), timing);
-          }
-        }
-      } else
-      {
-        submit_result = native_renderer->SubmitNv12(
-            remote_id, reinterpret_cast<const uint8_t*>(video_frame->data),
-            video_frame->size, video_frame->width, video_frame->height, timing);
-      }
-      if (submit_result == VideoRenderer::SubmitResult::submitted) {
-        std::lock_guard<std::mutex> lock(props->video_frame_mutex_);
-        const bool size_changed = (props->video_width_ != video_frame->width) ||
-                                  (props->video_height_ != video_frame->height);
-        if (size_changed) {
-          props->render_rect_dirty_ = true;
-        }
-        props->video_width_ = video_frame->width;
-        props->video_height_ = video_frame->height;
-        props->video_size_ = video_frame->size;
-        // Once the native renderer owns the current stream, do not leave an
-        // older CPU frame ahead of the renderer's close snapshot.
-        props->front_frame_.reset();
-        props->back_frame_.reset();
-        props->thumbnail_frame_.reset();
-        props->thumbnail_width_ = 0;
-        props->thumbnail_height_ = 0;
-        props->background_snapshot_time_ = {};
-        ++props->video_frame_sequence_;
-        props->streaming_ = true;
-        runtime->NotifyVideoFrameReady(*props);
-        return;
-      }
-      if (submit_result == VideoRenderer::SubmitResult::dropped ||
-          (submit_result == VideoRenderer::SubmitResult::failed &&
-           native_renderer->IsActive())) {
-        // Keep presenting the last native frame. A later decoded frame can
-        // reuse an active renderer. If rendering disabled it concurrently,
-        // continue below to materialize this frame for the CPU fallback.
-        props->streaming_ = true;
-        return;
-      }
-      if (submit_result == VideoRenderer::SubmitResult::not_selected) {
-        background_snapshot_only = true;
-      }
-    }
+    const int width = received_native ? received_native->width : video_frame->width;
+    const int height = received_native ? received_native->height : video_frame->height;
+    if (width <= 0 || height <= 0 || width > 16384 || height > 16384) return;
     {
-      std::lock_guard<std::mutex> lock(props->video_frame_mutex_);
-      const auto now = std::chrono::steady_clock::now();
-      if (background_snapshot_only && props->thumbnail_frame_ &&
-          !props->thumbnail_frame_->empty() &&
-          props->background_snapshot_time_ !=
-              std::chrono::steady_clock::time_point{} &&
-          now - props->background_snapshot_time_ <
-              kBackgroundSnapshotInterval) {
-        props->streaming_ = true;
-        return;
-      }
-
-      size_t frame_size = video_frame->size;
-      const MiniRtcNativeVideoFrame* native_frame =
-          GetNativeVideoFrame(video_frame);
-      if (native_frame) {
-        frame_size = static_cast<size_t>(native_frame->width) *
-                     native_frame->height * 3U / 2U;
-      }
-      if (frame_size == 0) {
-        return;
-      }
-
-      // Allocate a third buffer only while the UI still owns the old snapshot.
-      if (!props->back_frame_ || props->back_frame_.use_count() != 1) {
-        props->back_frame_ =
-            std::make_shared<std::vector<unsigned char>>(frame_size);
-      }
-      if (props->back_frame_->size() != frame_size) {
-        props->back_frame_->resize(frame_size);
-      }
-
-      if (native_frame) {
-        if (native_frame->copy_to_nv12(
-                native_frame->owner, props->back_frame_->data(),
-                props->back_frame_->size()) != 0) {
-          return;
+      std::lock_guard lock(slot->video_frame_mutex_);
+      if (!props->connection_established_ ||
+          (!multi && (props->legacy_stream_paused_ ||
+                     display != props->legacy_stream_display_))) return;
+      const auto& renderer = slot->renderer;
+      bool native_submitted = false;
+      if (renderer && renderer->IsActive()) {
+        auto result = VideoRenderer::SubmitResult::failed;
+        if (received_native) {
+          result = renderer->SubmitNativeFrame(remote_id, *received_native, timing);
+          if (result == VideoRenderer::SubmitResult::failed &&
+              received_native->type == MiniRtcNativeVideoFrameCpuNv12) {
+            auto& fallback_frame = slot->native_cpu_fallback_;
+            fallback_frame.resize(static_cast<size_t>(width) * height * 3 / 2);
+            if (received_native->copy_to_nv12(received_native->owner,
+                                              fallback_frame.data(), fallback_frame.size()) == 0)
+              result = renderer->SubmitNv12(remote_id, fallback_frame.data(),
+                                            fallback_frame.size(), width, height, timing);
+          }
+        } else {
+          result = renderer->SubmitNv12(remote_id,
+              reinterpret_cast<const uint8_t*>(video_frame->data),
+              video_frame->size, width, height, timing);
         }
-      } else
-      {
-        if (!video_frame->data || video_frame->size < frame_size) {
+        if (result == VideoRenderer::SubmitResult::dropped ||
+            (result == VideoRenderer::SubmitResult::failed && renderer->IsActive()))
           return;
+        native_submitted = result == VideoRenderer::SubmitResult::submitted;
+      }
+
+      if (native_submitted) {
+        slot->front_frame_.reset();
+        slot->back_frame_.reset();
+      } else {
+        const size_t frame_size = received_native
+            ? static_cast<size_t>(width) * height * 3 / 2 : video_frame->size;
+        if (!frame_size) return;
+        auto& back = slot->back_frame_;
+        if (!back || back.use_count() != 1)
+          back = std::make_shared<std::vector<unsigned char>>();
+        back->resize(frame_size);
+        if (received_native) {
+          if (received_native->copy_to_nv12(received_native->owner, back->data(),
+                                            back->size()) != 0)
+            return;
+        } else {
+          if (!video_frame->data) return;
+          std::memcpy(back->data(), video_frame->data, frame_size);
         }
-        std::memcpy(props->back_frame_->data(), video_frame->data, frame_size);
+        slot->front_frame_.swap(back);
+        if (display == props->selected_display_.load()) {
+          std::lock_guard thumbnail_lock(props->thumbnail_mutex_);
+          props->thumbnail_frame_ = slot->front_frame_;
+          props->thumbnail_width_ = width;
+          props->thumbnail_height_ = height;
+        }
       }
-
-      const bool size_changed = (props->video_width_ != video_frame->width) ||
-                                (props->video_height_ != video_frame->height);
-      if (size_changed) {
-        props->render_rect_dirty_ = true;
-      }
-
-      props->video_width_ = video_frame->width;
-      props->video_height_ = video_frame->height;
-      props->video_size_ = frame_size;
-
-      props->front_frame_.swap(props->back_frame_);
-      props->video_frame_timing_ = timing;
-      props->thumbnail_frame_ = props->front_frame_;
-      props->thumbnail_width_ = video_frame->width;
-      props->thumbnail_height_ = video_frame->height;
-      if (background_snapshot_only) {
-        props->background_snapshot_time_ = now;
-      }
-      ++props->video_frame_sequence_;
+      slot->video_width_ = width;
+      slot->video_height_ = height;
+      slot->video_frame_timing_ = timing;
+      ++slot->video_frame_sequence_;
+      slot->frame_dirty_ = true;
+      if (!multi && display == props->legacy_stream_display_)
+        props->legacy_received_display_ = display;
     }
-
-    props->streaming_ = true;
-    if (background_snapshot_only) {
-      return;
-    }
-    runtime->NotifyVideoFrameReady(*props);
+    runtime->NotifyVideoFrameReady();
   }
 }
 

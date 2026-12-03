@@ -39,6 +39,7 @@ enum ControlType {
   display_resolution_status = 16,
   touch_frame = 17,
   gamepad_state = 18,
+  display_streams = 19,
 };
 
 enum MouseFlag {
@@ -83,6 +84,7 @@ struct Mouse {
   // Displacement in host display pixels, read when relative && flag == move.
   float dx = 0.0f;
   float dy = 0.0f;
+  int display_id = -1;
 };
 
 struct Key {
@@ -185,6 +187,7 @@ struct HostInfo {
   char mac_address[18];
   bool supports_gamepad;
   bool supports_yuv444;
+  bool supports_multi_display_stream;
 };
 
 struct ServiceStatus {
@@ -277,6 +280,7 @@ inline bool ValidVideoSettings(const VideoSettings& settings) {
 }
 
 inline constexpr std::size_t kMaxTextInputBytes = 16 * 1024;
+inline constexpr std::size_t kMaxConcurrentDisplayStreams = 4;
 
 struct RemoteAction {
   ControlType type = ControlType::invalid;
@@ -310,6 +314,8 @@ struct RemoteAction {
   DisplayResolutionChange resolution_change;
   // Controller preferences sent with its initial host information.
   std::vector<DisplayResolutionPreference> preferred_display_resolutions;
+  // 首项优先，重复或越界的索引不合法。
+  std::vector<int> display_streams;
 
   std::string to_json() const;
   bool from_json(const std::string& json_string);

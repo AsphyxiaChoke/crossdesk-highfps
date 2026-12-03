@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <functional>
+#include <vector>
 
 #include "display_info.h"
 #include "minirtc.h"
@@ -64,6 +65,10 @@ class ScreenCapturer {
   virtual bool RefreshIdleDisplays(const std::function<bool(size_t)>&) { return false; }
   virtual void SetChroma444(bool) {}
   virtual void SetCaptureFrameRate(int fps) {}
+  virtual int SetActiveDisplays(const std::vector<int>& displays) {
+    return displays.empty() ? -1 : SwitchTo(displays.front());
+  }
+  virtual bool SupportsMultiDisplayCapture() const { return false; }
 };
 }  // namespace crossdesk
 #endif

@@ -35,7 +35,6 @@ bool VerifyStreamPopups(RenderTestPlatform& platform) {
   stream->set_secure_attention_supported(true);
   stream->set_privacy_visible(true);
   stream->show();
-  const int top = int(stream->get_video_area_top());
   auto displays = std::make_shared<slint::VectorModel<slint::SharedString>>();
   auto transfers = std::make_shared<slint::VectorModel<crossdesk::ui::FileTransferEntry>>();
   stream->set_displays(displays);
@@ -77,6 +76,7 @@ bool VerifyStreamPopups(RenderTestPlatform& platform) {
     if (close_synchronously) stream->set_file_transfer_visible(false);
   });
   screen.Settle();
+  const int top = int(stream->get_video_area_top());
   const auto click_pill = [&] {
     screen.Click(stream->get_control_pill_x() + stream->get_control_pill_width() / 2,
                  top + stream->get_control_pill_y() + stream->get_control_pill_height() / 2);

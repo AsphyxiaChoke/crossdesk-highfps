@@ -25,6 +25,7 @@ bool RemoteInputDispatcher::Accepts(const RemoteAction& action) {
          action.type == ControlType::keyboard_state ||
          action.type == ControlType::text_input ||
          action.type == ControlType::display_id ||
+         action.type == ControlType::display_streams ||
          action.type == ControlType::service_command ||
          action.type == ControlType::gamepad_state;
 }
@@ -57,7 +58,8 @@ RemoteInputDispatcher::Result RemoteInputDispatcher::Push(
   if (!completion && IsMove(action) && !action.m.relative && !pending_.empty()) {
     auto& last = pending_.back();
     if (!last.completion && last.id == id && last.IsInput() &&
-        IsMove(*last.action) && !last.action->m.relative) {
+        IsMove(*last.action) && !last.action->m.relative &&
+        last.action->m.display_id == action.m.display_id) {
       last.action = action;
       last.queued_at = Clock::now();
       return Result::coalesced;

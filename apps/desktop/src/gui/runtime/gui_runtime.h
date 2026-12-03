@@ -333,8 +333,7 @@ class GuiRuntime : protected gui_detail::GuiState {
   // (macOS uses its display scheduler, other platforms post to the Slint event
   // loop) and cleared during shutdown.
   std::shared_ptr<const std::function<void()>> video_frame_wakeup_;
-  void NotifyVideoFrameReady(RemoteSession& session) {
-    session.frame_dirty_ = true;
+  void NotifyVideoFrameReady() {
     if (auto wake = std::atomic_load_explicit(&video_frame_wakeup_,
                                               std::memory_order_acquire))
       (*wake)();

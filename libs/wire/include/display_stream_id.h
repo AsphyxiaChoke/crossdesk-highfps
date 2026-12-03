@@ -8,7 +8,12 @@
 #define _DISPLAY_STREAM_ID_H_
 
 #include <cstddef>
+#include <charconv>
+#include <optional>
 #include <string>
+#include <string_view>
+
+#include <display_resolution.h>
 
 namespace crossdesk {
 
@@ -17,6 +22,30 @@ namespace crossdesk {
 // of which may change or contain duplicate/Unicode text.
 inline std::string MakeDisplayStreamId(size_t display_index) {
   return "Display" + std::to_string(display_index + 1);
+}
+
+inline std::optional<int> ParseDisplayStreamId(std::string_view stream_id) {
+  constexpr std::string_view prefix = "Display";
+  if (stream_id.substr(0, prefix.size()) != prefix) return std::nullopt;
+  stream_id.remove_prefix(prefix.size());
+  if (stream_id.empty() || stream_id.front() < '1' || stream_id.front() > '9')
+    return std::nullopt;
+  int number = 0;
+  const auto end = stream_id.data() + stream_id.size();
+  const auto parsed = std::from_chars(stream_id.data(), end, number);
+  if (parsed.ec != std::errc{} || parsed.ptr != end ||
+      number > kMaxResolutionDisplays)
+    return std::nullopt;
+  return number - 1;
+}
+
+inline std::optional<int> ResolveIncomingDisplay(std::string_view stream_id,
+                                                 int fallback_display,
+                                                 bool concurrent) {
+  const int display = ParseDisplayStreamId(stream_id).value_or(fallback_display);
+  // 旧版被控端切屏后仍可能收到正在解码的上一屏画面。
+  if (!concurrent && display != fallback_display) return std::nullopt;
+  return display;
 }
 
 inline bool IsRegisteredDisplayStreamId(const std::string& stream_id,

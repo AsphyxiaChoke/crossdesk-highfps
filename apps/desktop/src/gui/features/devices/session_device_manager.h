@@ -21,6 +21,7 @@
 
 #include "device_controller.h"
 #include "display_info.h"
+#include "features/devices/display_capture_cadence.h"
 #include "features/input/captured_keyboard_queue.h"
 #include "features/input/remote_mouse_buttons.h"
 #include "native_touch_session.h"
@@ -106,6 +107,11 @@ public:
   bool ReleaseTouch(const std::string& id);
   bool SendMouseCommand(const RemoteAction &action, int selected_display);
   int SwitchDisplay(int display_id);
+  bool SupportsMultiDisplayCapture() const;
+  bool SetControllerDisplays(const std::string& id,
+                             const std::vector<int>& displays);
+  void RemoveControllerDisplays(const std::string& id);
+  int ControllerInputDisplay(const std::string& id) const;
   InputOutcome ResetToInitialDisplay();
 
   // Snapshot of the capture displays. The UI thread refreshes the list every
@@ -118,8 +124,7 @@ public:
 private:
   int InitializeAudioOutput();
   unsigned ReleaseMouseButtonMask(unsigned mask);
-  bool ShouldSendCapturedFrame(std::chrono::steady_clock::time_point now,
-                               int fps);
+  void ReconcileActiveCaptureDisplays(const std::vector<std::string>& controllers);
   bool ShouldCaptureCursor() const;
   bool SyncDisplayInfo();
   void RefreshIdleDisplays();
@@ -165,10 +170,12 @@ private:
   int service_mouse_x_ = 0, service_mouse_y_ = 0;
 #endif
   std::mutex capture_delivery_mutex_;
-  std::atomic<bool> capture_restart_pending_{true};
-  bool last_frame_from_secure_desktop_ = false;
+  std::unordered_map<std::string, PerStreamDeliveryState> capture_delivery_;
+  mutable std::mutex display_subscriptions_mutex_;
+  std::unordered_map<std::string, std::vector<int>> controller_display_subscriptions_;
+  // 仅设备线程修改，订阅表的锁内不调用采集器。
+  std::vector<int> active_capture_displays_;
   std::atomic<int> capture_frame_rate_{60};
-  std::chrono::steady_clock::time_point next_frame_deadline_{};
   std::chrono::steady_clock::time_point next_capture_start_retry_{};
   std::mutex capture_metrics_mutex_;
   uint64_t capture_metrics_generation_ = 0;
@@ -179,7 +186,6 @@ private:
   uint64_t capture_forwarded_ = 0, capture_send_errors_ = 0;
   int64_t capture_max_gap_us_ = 0;
   int64_t capture_send_us_ = 0, capture_max_send_us_ = 0;
-  std::string last_video_frame_stream_id_;
   bool invalid_video_stream_id_logged_ = false;
 };
 

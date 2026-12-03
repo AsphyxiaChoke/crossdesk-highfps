@@ -42,6 +42,18 @@ bool ValidGamepadState(const GamepadState& state) {
   return state.index <= 3;
 }
 
+bool ValidDisplayStreams(const std::vector<int>& displays) {
+  if (displays.empty() || displays.size() > kMaxConcurrentDisplayStreams)
+    return false;
+  bool seen[kMaxResolutionDisplays]{};
+  for (int display : displays) {
+    if (display < 0 || display >= kMaxResolutionDisplays || seen[display])
+      return false;
+    seen[display] = true;
+  }
+  return true;
+}
+
 bool ValidRelativeMouse(const Mouse& mouse) {
   return mouse.flag >= MouseFlag::move && mouse.flag <= MouseFlag::wheel_horizontal &&
          std::isfinite(mouse.x) && std::abs(mouse.x) <= kMaxRelativeMouseDelta &&
@@ -155,6 +167,7 @@ void ResetHostInfo(HostInfo& info) {
   info.mac_address[0] = '\0';
   info.supports_gamepad = false;
   info.supports_yuv444 = false;
+  info.supports_multi_display_stream = false;
 }
 
 void CopyHostName(HostInfo& info, const std::string& host_name) {
@@ -288,10 +301,13 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
     }
     case ControlType::mouse:
       if (action.m.relative && !ValidRelativeMouse(action.m)) return {};
+      if (action.m.display_id >= kMaxResolutionDisplays) return {};
       object["mouse"] = {{"x", action.m.x},
                          {"y", action.m.y},
                          {"s", action.m.s},
                          {"flag", action.m.flag}};
+      if (action.m.display_id >= 0)
+        object["mouse"]["display_id"] = action.m.display_id;
       if (action.m.relative) {
         object["mouse"]["relative"] = true;
         if (action.m.flag == MouseFlag::move) {
@@ -388,6 +404,10 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
     case ControlType::display_id:
       object["display_id"] = action.d;
       break;
+    case ControlType::display_streams:
+      if (!ValidDisplayStreams(action.display_streams)) return {};
+      object["display_streams"] = action.display_streams;
+      break;
     case ControlType::service_status:
       object["service_status"] =
           {{"available", action.ss.available},
@@ -448,7 +468,8 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
           {"supports_power_actions", action.i.supports_power_actions},
           {"mac_address", action.i.mac_address},
           {"supports_gamepad", action.i.supports_gamepad},
-          {"supports_yuv444", action.i.supports_yuv444}};
+          {"supports_yuv444", action.i.supports_yuv444},
+          {"supports_multi_display_stream", action.i.supports_multi_display_stream}};
       if (!action.display_resolutions.empty())
         object["host_info"]["display_resolutions"] =
             DisplayResolutionsJson(action.display_resolutions);
@@ -515,6 +536,12 @@ bool RemoteAction::FromJson(const std::string& json_string,
         const auto& mouse = object.at("mouse");
         output.pointer_sequence = mouse.value("seq", uint64_t{0});
         Mouse parsed{};
+        int64_t display = -1;
+        if (mouse.contains("display_id") &&
+            !ReadInteger(mouse, "display_id", -1, kMaxResolutionDisplays - 1,
+                         display))
+          return false;
+        parsed.display_id = static_cast<int>(display);
         parsed.x = mouse.at("x").get<float>();
         parsed.y = mouse.at("y").get<float>();
         parsed.s = mouse.at("s").get<int>();
@@ -686,6 +713,31 @@ bool RemoteAction::FromJson(const std::string& json_string,
       case ControlType::display_id:
         output.d = object.at("display_id").get<int>();
         break;
+      case ControlType::display_streams: {
+        const auto& value = object.at("display_streams");
+        if (!value.is_array() || value.empty() ||
+            value.size() > kMaxConcurrentDisplayStreams)
+          return false;
+        std::vector<int> displays;
+        for (std::size_t index = 0; index < value.size(); ++index) {
+          int64_t display = 0;
+          // 直接检查整数范围，避免 JSON 数值转换时窄化后误接受。
+          const auto& entry = value[index];
+          if (entry.is_number_unsigned()) {
+            if (entry.get<uint64_t>() >= kMaxResolutionDisplays) return false;
+            display = entry.get<int64_t>();
+          } else if (entry.is_number_integer()) {
+            display = entry.get<int64_t>();
+            if (display < 0 || display >= kMaxResolutionDisplays) return false;
+          } else {
+            return false;
+          }
+          displays.push_back(static_cast<int>(display));
+        }
+        if (!ValidDisplayStreams(displays)) return false;
+        output.display_streams = std::move(displays);
+        break;
+      }
       case ControlType::service_status: {
         const auto& service_status_object = object.at("service_status");
         output.ss.available = service_status_object.value("available", false);
@@ -802,6 +854,8 @@ bool RemoteAction::FromJson(const std::string& json_string,
             read_optional_bool("supports_power_actions");
         output.i.supports_gamepad = read_optional_bool("supports_gamepad");
         output.i.supports_yuv444 = read_optional_bool("supports_yuv444");
+        output.i.supports_multi_display_stream =
+            read_optional_bool("supports_multi_display_stream");
         const auto mac = host_info_object.find("mac_address");
         if (mac != host_info_object.end()) {
           if (!mac->is_string()) return false;

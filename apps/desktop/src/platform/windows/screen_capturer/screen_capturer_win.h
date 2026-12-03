@@ -53,6 +53,8 @@ class ScreenCapturerWin : public ScreenCapturer {
 
   int SwitchTo(int monitor_index) override;
   int ResetToInitialMonitor() override;
+  int SetActiveDisplays(const std::vector<int>& displays) override;
+  bool SupportsMultiDisplayCapture() const override { return true; }
 
   std::vector<DisplayInfo> GetDisplayInfoList() override;
   int GetCurrentMonitorIndex() const override;
@@ -82,6 +84,22 @@ class ScreenCapturerWin : public ScreenCapturer {
   // management thread) against the public entry points that dereference it.
   // Lock order: impl_mutex_ before alias_mutex_; never the reverse.
   std::mutex impl_mutex_;
+  std::mutex requested_displays_mutex_;
+  std::vector<int> requested_displays_;
+  // 辅路由采集管理线程独占；Stop 在 join 后才能回收。
+  struct AuxiliaryCapturer {
+    DisplayInfo display;
+    std::unique_ptr<ScreenCapturer> backend;
+    std::shared_ptr<std::atomic<bool>> reset;
+    bool chroma_444 = false;
+    bool show_cursor = false;
+  };
+  std::unordered_map<int, AuxiliaryCapturer> auxiliary_capturers_;
+  void SyncActiveDisplays(bool normal_desktop);
+  void StopAuxiliaryCapturers();
+  void StopAuxiliaryCapturer(AuxiliaryCapturer& aux);
+  void StartAuxiliaryCapturer(int id, const DisplayInfo& display, bool gdi_only);
+  void SetAuxiliaryPaused(bool paused);
   bool unattended_host_ = false;
   bool PrepareUnattendedDisplay();
   void UpdateNativeCursor(ScreenCapturer* backend);

@@ -31,7 +31,6 @@
 namespace crossdesk {
 namespace {
 
-constexpr auto kFrameDeadlineTolerance = std::chrono::milliseconds(1);
 #if defined(_WIN32) || defined(__OHOS__)
 constexpr auto kKeyboardCaptureRetryDelay = std::chrono::seconds(1);
 #endif
@@ -73,23 +72,6 @@ void SessionDeviceManager::SetNativeCursorPolicy(bool default_enabled, bool curr
     windows->SetNativeCursorPolicy(default_enabled, current_enabled);
 }
 #endif
-
-bool SessionDeviceManager::ShouldSendCapturedFrame(
-    std::chrono::steady_clock::time_point now, int fps) {
-  const auto interval =
-      std::chrono::nanoseconds(std::chrono::seconds(1)) / (fps > 0 ? fps : 1);
-  if (next_frame_deadline_ == std::chrono::steady_clock::time_point{}) {
-    next_frame_deadline_ = now;
-  }
-  if (now + kFrameDeadlineTolerance < next_frame_deadline_) {
-    return false;
-  }
-  next_frame_deadline_ += interval;
-  if (next_frame_deadline_ <= now) {
-    next_frame_deadline_ = now + interval;
-  }
-  return true;
-}
 
 void SessionDeviceManager::ResetCaptureMetrics() {
   std::lock_guard<std::mutex> lock(capture_metrics_mutex_);
@@ -181,13 +163,13 @@ int SessionDeviceManager::InitializeScreenCapturer() {
   }
 #endif
 
-  next_frame_deadline_ = {};
   ResetCaptureMetrics();
   const int initial_rate = capture_frame_rate_.load(std::memory_order_relaxed);
   LOG_INFO("Init screen capturer with {} fps", initial_rate);
   SetDisplayInfoList({});
   registered_display_stream_count_ = 0;
-  last_video_frame_stream_id_.clear();
+  capture_delivery_.clear();
+  active_capture_displays_.clear();
   invalid_video_stream_id_logged_ = false;
 
   const int init_ret = screen_capturer_->Init(
@@ -195,11 +177,11 @@ int SessionDeviceManager::InitializeScreenCapturer() {
                        const char *display_name,
                        const MiniRtcNativeVideoFrame *native_frame) {
         if (size == ScreenCapturer::kBackendReset) {
-          capture_restart_pending_ = true;
+          std::lock_guard lock(capture_delivery_mutex_);
+          if (display_name && *display_name) capture_delivery_.erase(display_name);
+          else capture_delivery_.clear();
           return;
         }
-        // Normal and secure desktop callbacks can overlap during handoff.
-        std::lock_guard delivery_lock(capture_delivery_mutex_);
         const int fps = capture_frame_rate_.load(std::memory_order_relaxed);
         const auto now_time = std::chrono::steady_clock::now();
         bool from_secure_desktop = false;
@@ -211,40 +193,48 @@ int SessionDeviceManager::InitializeScreenCapturer() {
         const uint64_t capture_generation =
             RecordCaptureCadence(now_time, fps, from_secure_desktop);
         const auto stream_count = registered_display_stream_count_.load();
+        const int primary = owner_.selected_display_.load();
         const std::string stream_id = ResolveDisplayStreamId(
-            display_name, stream_count, -1, last_video_frame_stream_id_);
-        const bool source_changed = from_secure_desktop != last_frame_from_secure_desktop_ ||
-                                    stream_id != last_video_frame_stream_id_;
-        if (!ShouldSendCapturedFrame(now_time, fps) &&
-            !capture_restart_pending_ && !source_changed) {
-          std::lock_guard<std::mutex> lock(capture_metrics_mutex_);
-          if (capture_generation == capture_metrics_generation_)
-            ++capture_rate_drops_;
-          return;
-        }
-
-        const auto connected_remote_ids = owner_.ConnectedControllers();
-
-        // Capture can still deliver frames while ICE is gathering or after
-        // the final controller disconnects. Do not broadcast those frames to
-        // MiniRTC: a broadcast also reaches newly joining peers whose ICE
-        // transport is not ready yet.
-        if (connected_remote_ids.empty()) return;
-
-        if (stream_id.empty()) {
+            display_name, stream_count, primary);
+        const auto display = ParseDisplayStreamId(stream_id);
+        if (!display) {
+          std::lock_guard lock(capture_delivery_mutex_);
           if (!invalid_video_stream_id_logged_) {
-            LOG_ERROR(
-                "Drop captured frames with an empty or unregistered video "
-                "stream id, reported='{}', registered_streams={}",
-                display_name ? display_name : "",
-                stream_count);
+            LOG_ERROR("Drop captured frames with an unregistered stream: '{}', count={}",
+                      display_name ? display_name : "", stream_count);
             invalid_video_stream_id_logged_ = true;
           }
           return;
         }
-        invalid_video_stream_id_logged_ = false;
-        const bool request_keyframe = capture_restart_pending_.exchange(false) || source_changed;
-        last_frame_from_secure_desktop_ = from_secure_desktop;
+
+        auto connected_remote_ids = owner_.ConnectedControllers();
+        if (owner_.managed_host_frontend_)
+          std::erase_if(connected_remote_ids,
+                        [](const auto& id) { return id.rfind("lan/", 0) != 0; });
+        {
+          std::lock_guard lock(display_subscriptions_mutex_);
+          std::erase_if(connected_remote_ids, [&](const auto& id) {
+            const auto sub = controller_display_subscriptions_.find(id);
+            if (sub == controller_display_subscriptions_.end())
+              return *display != primary;
+            const auto& wanted = sub->second;
+            return std::find(wanted.begin(), wanted.end(), *display) == wanted.end();
+          });
+        }
+        if (connected_remote_ids.empty()) return;
+
+        PerStreamDeliveryState::Delivery delivery;
+        {
+          std::lock_guard lock(capture_delivery_mutex_);
+          invalid_video_stream_id_logged_ = false;
+          delivery = capture_delivery_[stream_id].Admit(now_time, fps, from_secure_desktop);
+        }
+        if (delivery == PerStreamDeliveryState::Delivery::skip) {
+          std::lock_guard lock(capture_metrics_mutex_);
+          if (capture_generation == capture_metrics_generation_) ++capture_rate_drops_;
+          return;
+        }
+        const bool request_keyframe = delivery == PerStreamDeliveryState::Delivery::keyframe;
 
         MiniRtcVideoFrame frame{};
         frame.data = reinterpret_cast<const char *>(data);
@@ -256,7 +246,6 @@ int SessionDeviceManager::InitializeScreenCapturer() {
         const auto send_started = std::chrono::steady_clock::now();
         uint64_t send_errors = 0;
         for (const std::string &remote_id : connected_remote_ids) {
-          if (owner_.managed_host_frontend_ && remote_id.rfind("lan/", 0) != 0) continue;
           // Warm/shared capture may already be running for another controller.
           const bool send_frame = owner_.DisplayResolutionsReadyForCapture(remote_id) &&
               owner_.preview_subscriptions_.ShouldSend(remote_id, now_time, stream_id);
@@ -290,7 +279,6 @@ int SessionDeviceManager::InitializeScreenCapturer() {
                 std::max<int64_t>(capture_max_send_us_, send_us);
           }
         }
-        last_video_frame_stream_id_ = stream_id;
       });
 
   if (init_ret == 0) {
@@ -344,7 +332,11 @@ int SessionDeviceManager::StartScreenCapturer() {
   // Start may reuse the initialized backend after a disconnected interval.
   // Begin a new measurement window before it can deliver its first callback.
   ResetCaptureMetrics();
-  capture_restart_pending_ = true;
+  {
+    std::lock_guard lock(capture_delivery_mutex_);
+    capture_delivery_.clear();
+  }
+  active_capture_displays_.clear();
   const int ret = screen_capturer_->Start(show_cursor);
   if (ret != 0) {
     LOG_ERROR("Start screen capturer failed: {}", ret);
@@ -779,6 +771,97 @@ void SessionDeviceManager::RefreshIdleDisplays() {
   if (recreate_peer) owner_.CloseConnectionPeer();
 }
 
+bool SessionDeviceManager::SupportsMultiDisplayCapture() const {
+#ifdef _WIN32
+  // Windows 的会话采集器始终是外层 ScreenCapturerWin，兼容旧 WGC 插件。
+  return true;
+#else
+  return false;
+#endif
+}
+
+bool SessionDeviceManager::SetControllerDisplays(const std::string& id,
+                                                 const std::vector<int>& displays) {
+  if (!SupportsMultiDisplayCapture() || displays.empty()) return false;
+  const auto available = display_info_list();
+  if (std::any_of(displays.begin(), displays.end(), [&](int display) {
+        return display < 0 || display >= static_cast<int>(available.size()) ||
+               available[display].width <= 0 || available[display].height <= 0;
+      }))
+    return false;
+  {
+    std::lock_guard lock(mouse_controller_mutex_);
+    if (!touch_.Cancel(mouse_controller_)) return false;
+  }
+  // 连接关闭与订阅写入共用连接锁，避免进行中的请求在断线后重建订阅。
+  std::shared_lock connections(owner_.connection_status_mutex_);
+  const auto connection = owner_.connection_status_.find(id);
+  if (connection == owner_.connection_status_.end() ||
+      connection->second != MiniRtcConnectionStatus::MiniRtcConnectionConnected)
+    return false;
+  std::lock_guard lock(display_subscriptions_mutex_);
+  controller_display_subscriptions_[id] = displays;
+  owner_.selected_display_ = displays.front();
+  return true;
+}
+
+void SessionDeviceManager::RemoveControllerDisplays(const std::string& id) {
+  std::lock_guard lock(display_subscriptions_mutex_);
+  controller_display_subscriptions_.erase(id);
+}
+
+int SessionDeviceManager::ControllerInputDisplay(const std::string& id) const {
+  std::lock_guard lock(display_subscriptions_mutex_);
+  const auto it = controller_display_subscriptions_.find(id);
+  return it == controller_display_subscriptions_.end()
+             ? owner_.selected_display_.load()
+             : it->second.front();
+}
+
+void SessionDeviceManager::ReconcileActiveCaptureDisplays(
+    const std::vector<std::string>& controllers) {
+  if (!screen_capturer_ || !screen_capturer_->SupportsMultiDisplayCapture()) return;
+  const auto available = display_info_list();
+  const auto valid = [&](int id) {
+    return id >= 0 && id < static_cast<int>(available.size()) &&
+           available[id].width > 0 && available[id].height > 0;
+  };
+  const int primary = owner_.selected_display_.load();
+  std::vector<int> wanted;
+  const auto add = [&](int id) {
+    if (wanted.size() < kMaxConcurrentDisplayStreams && valid(id) &&
+        std::find(wanted.begin(), wanted.end(), id) == wanted.end())
+      wanted.push_back(id);
+  };
+  {
+    std::lock_guard lock(display_subscriptions_mutex_);
+    // 先留出各控制器的首选屏，再分配剩余并发名额。
+    for (const auto& id : controllers) {
+      const auto it = controller_display_subscriptions_.find(id);
+      add(it == controller_display_subscriptions_.end() ? primary : it->second.front());
+    }
+    for (const auto& id : controllers) {
+      const auto it = controller_display_subscriptions_.find(id);
+      if (it == controller_display_subscriptions_.end()) continue;
+      for (int display : it->second) add(display);
+    }
+  }
+  if (wanted.empty()) {
+    for (int i = 0; i < static_cast<int>(available.size()) && wanted.empty(); ++i)
+      add(i);
+  }
+  if (wanted == active_capture_displays_ || wanted.empty()) return;
+  if (screen_capturer_->SetActiveDisplays(wanted) != 0) return;
+  {
+    std::lock_guard lock(capture_delivery_mutex_);
+    for (int old : active_capture_displays_) {
+      if (std::find(wanted.begin(), wanted.end(), old) == wanted.end())
+        capture_delivery_.erase(MakeDisplayStreamId(old));
+    }
+  }
+  active_capture_displays_ = std::move(wanted);
+}
+
 void SessionDeviceManager::UpdateInteractions(bool window_shortcut_in_progress) {
   auto controllers = owner_.ConnectedControllers();
   if (owner_.managed_host_frontend_) {
@@ -836,6 +919,9 @@ void SessionDeviceManager::UpdateInteractions(bool window_shortcut_in_progress) 
   if (!capture_needed && !owner_.screen_capturer_is_started_ && screen_capturer_)
     RefreshIdleDisplays();
   if (!capture_needed) next_capture_start_retry_ = {};
+  if (capture_needed && owner_.screen_capturer_is_started_) {
+    ReconcileActiveCaptureDisplays(controllers);
+  }
 
 #if defined(__linux__) && !defined(__OHOS__)
   if (owner_.screen_capturer_is_started_) {

@@ -67,6 +67,7 @@ public:
   bool NeedsRedraw() const;
 
   PresentResult Present(const Frame& frame);
+  void ResetFrame();
   void Detach();
 
 private:

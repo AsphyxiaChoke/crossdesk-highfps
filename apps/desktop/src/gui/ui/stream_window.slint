@@ -19,7 +19,26 @@ export struct NetworkStatsRow {
     loss-rate: string,
 }
 
+export struct MonitorTabEntry {
+    display-id: int,
+    label: string,
+    detail: string,
+    is-primary: bool,
+    is-active: bool,
+    is-detached: bool,
+    can-detach: bool,
+}
+
 export global StreamStrings {
+    in-out property <string> monitor-primary: "Main";
+    in-out property <string> monitor-detached: "Separate window";
+    in-out property <string> monitor-detach: "Open in separate window";
+    in-out property <string> monitor-dock: "Return to main window";
+    in-out property <string> monitor-focus: "Focus separate window";
+    in-out property <string> monitor-tear-hint: "Release to open in a separate window";
+    in-out property <string> monitor-dock-hint: "Release to return this screen";
+    in-out property <string> monitor-legacy-live: "Live";
+    in-out property <string> monitor-legacy-paused: "Paused · Focus to resume · Update the host to show screens together";
     in-out property <string> window-minimize: "Minimize";
     in-out property <string> window-maximize: "Maximize";
     in-out property <string> window-restore: "Restore window";
@@ -488,6 +507,49 @@ export component StreamWindow inherits Window {
     callback confirm-remote-power(int);
     callback cancel-remote-power;
     in property <[string]> displays;
+    in property <[MonitorTabEntry]> monitor-tabs;
+    in property <bool> is-detached-window;
+    in property <string> detached-display-title;
+    in property <bool> legacy-multi-window;
+    in property <bool> detached-legacy-paused;
+    in property <bool> dock-drop-highlight;
+    out property <length> monitor-bar-height: root.fullscreen-enabled ? 0px
+        : root.is-detached-window ? 30px : root.displays.length > 1 ? 34px : 0px;
+    private property <int> tab-pressed: -1;
+    private property <length> tab-press-x;
+    private property <length> tab-press-y;
+    private property <length> tab-pointer-x;
+    private property <length> tab-pointer-y;
+    private property <bool> tab-tear-active;
+    private property <int> tab-context-display: -1;
+    private property <length> tab-context-x;
+    private property <bool> tab-context-detached;
+    private property <bool> tab-context-can-detach;
+    private property <bool> tab-context-menu-open: root.tab-context-display >= 0;
+    private property <length> tab-offset;
+    private property <length> tab-width: max(110px,
+        min(204px, (root.width - 12px) / max(1, root.monitor-tabs.length) - 4px));
+    private property <length> tab-total-width: (root.tab-width + 4px) * root.monitor-tabs.length + 10px;
+    private property <bool> tabs-overflowing: root.tab-total-width > root.width;
+    private property <length> tab-max-offset: root.tabs-overflowing
+        ? root.tab-total-width - root.width + 54px : 0px;
+    callback detach-display(int);
+    callback dock-display(int);
+    callback focus-display(int);
+    callback dock-back-display;
+    callback tab-tear-drag(int, int, length, length);
+    callback dock-window-drag(int, length, length);
+    function cancel-monitor-gesture() {
+        if root.tab-tear-active {
+            root.tab-tear-drag(root.tab-pressed, -1, 0px, 0px);
+        }
+        root.tab-pressed = -1;
+        root.tab-tear-active = false;
+        root.tab-context-display = -1;
+    }
+    changed fullscreen-enabled => {
+        if root.fullscreen-enabled { root.cancel-monitor-gesture(); }
+    }
     in-out property <int> selected-display: 0;
     in property <bool> mouse-control-enabled: true;
     in property <bool> privacy-visible: true;
@@ -727,7 +789,7 @@ export component StreamWindow inherits Window {
     out property <length> stats-card-height: root.stats-panel-height;
 
     private property <bool> control-menu-open: root.control-expanded;
-    out property <bool> local-input-active: root.modal-visible || root.control-menu-open;
+    out property <bool> local-input-active: root.modal-visible || root.control-menu-open || root.tab-context-menu-open || root.tab-pressed >= 0;
     out property <bool> game-mouse-local-blocked: root.local-input-active || root.control-drag-pending;
 
     changed game-mouse-locked => {
@@ -756,6 +818,7 @@ export component StreamWindow inherits Window {
     }
     changed window-active => {
         if !root.window-active {
+            root.cancel-monitor-gesture();
             root.close-control-menus();
             root.cancel-remote-pointer();
             root.control-drag-pending = false;
@@ -991,7 +1054,7 @@ export component StreamWindow inherits Window {
     }
 
     is-local-control-area(pointer-x, pointer-y) => {
-        if root.modal-visible { return true; }
+        if root.modal-visible || root.tab-tear-active || root.tab-context-menu-open { return true; }
         let over-control = !root.fullscreen-transitioning
             && pointer-x >= control.x && pointer-x <= control.x + control.width
             && pointer-y >= control.y && pointer-y <= control.y + control.height;
@@ -1192,8 +1255,229 @@ export component StreamWindow inherits Window {
             background: root.native-video-enabled ? transparent : black;
             clip: true;
 
-        video := Rectangle {
+        if root.monitor-bar-height > 0px: Rectangle {
+            x: 0px;
             y: 0px;
+            width: parent.width;
+            height: root.monitor-bar-height;
+            background: #111520;
+            SurfaceSeparator {
+                y: parent.height - 1px;
+                height: 1px;
+                outline-color: #242d3f;
+            }
+
+            if !root.is-detached-window: Rectangle {
+                width: parent.width;
+                height: parent.height;
+                tab-strip := Rectangle {
+                    width: parent.width - (root.tabs-overflowing ? 54px : 0px);
+                    height: parent.height;
+                    clip: true;
+                    TouchArea {
+                        scroll-event(event) => {
+                            root.tab-offset = clamp(root.tab-offset - event.delta-y - event.delta-x, 0px, root.tab-max-offset);
+                            accept
+                        }
+                    }
+                    for entry[index] in root.monitor-tabs: Rectangle {
+                        x: 6px + index * (root.tab-width + 4px) - min(root.tab-offset, root.tab-max-offset);
+                        y: 3px;
+                        width: root.tab-width;
+                        height: 28px;
+                        border-radius: 5px;
+                        border-width: entry.is-detached ? 1px : 0px;
+                        border-color: #2c364d;
+                        background: entry.is-active ? #12304d : tab-touch.has-hover || tab-action.has-hover ? #222b3e : #181e2c;
+                        opacity: root.tab-tear-active && root.tab-pressed == entry.display-id ? 0.45 : 1;
+                        if entry.is-active: Rectangle {
+                            x: 4px;
+                            y: parent.height - 2px;
+                            width: parent.width - 8px;
+                            height: 2px;
+                            background: #38bdf8;
+                        }
+                        Text {
+                            x: 8px;
+                            width: 16px;
+                            height: parent.height;
+                            vertical-alignment: center;
+                            text: FontAwesomeIcons.display;
+                            font-family: "Font Awesome 6 Free";
+                            font-weight: 900;
+                            font-size: 11px;
+                            color: entry.is-detached ? #38bdf8 : #94a3b8;
+                        }
+                        Text {
+                            x: 28px;
+                            y: 1px;
+                            width: parent.width - 54px;
+                            height: 14px;
+                            text: entry.label;
+                            color: #f8fafc;
+                            font-size: 11px;
+                            font-weight: entry.is-active ? 700 : 500;
+                            overflow: elide;
+                        }
+                        Text {
+                            x: 28px;
+                            y: 15px;
+                            width: parent.width - 54px;
+                            height: 12px;
+                            text: entry.is-detached ? StreamStrings.monitor-detached : entry.detail;
+                            color: #94a3b8;
+                            font-size: 9px;
+                            overflow: elide;
+                        }
+                        tab-touch := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            pointer-event(event) => {
+                                if event.kind == PointerEventKind.cancel {
+                                    root.cancel-monitor-gesture();
+                                } else if event.button == PointerEventButton.right && event.kind == PointerEventKind.down {
+                                    root.tab-context-display = entry.display-id;
+                                    root.tab-context-detached = entry.is-detached;
+                                    root.tab-context-can-detach = entry.can-detach;
+                                    root.tab-context-x = parent.x + self.mouse-x;
+                                    tab-keys.focus();
+                                } else if event.button == PointerEventButton.left {
+                                    if event.kind == PointerEventKind.down {
+                                        root.tab-pressed = entry.display-id;
+                                        root.tab-press-x = self.mouse-x;
+                                        root.tab-press-y = self.mouse-y;
+                                        root.tab-tear-active = false;
+                                        tab-keys.focus();
+                                    } else if event.kind == PointerEventKind.up && root.tab-pressed == entry.display-id {
+                                        let px = parent.x + self.mouse-x;
+                                        let py = parent.y + self.mouse-y;
+                                        let outside = abs(self.mouse-y - root.tab-press-y) >= 28px
+                                            || px < -16px || px > root.width + 16px;
+                                        let tear = entry.can-detach && outside;
+                                        let click = abs(self.mouse-y - root.tab-press-y) < 8px
+                                            && abs(self.mouse-x - root.tab-press-x) < 8px;
+                                        root.tab-tear-active = false;
+                                        root.tab-pressed = -1;
+                                        input-focus.focus();
+                                        if tear { root.tab-tear-drag(entry.display-id, 0, px, py); }
+                                        else if click {
+                                            if entry.is-detached { root.focus-display(entry.display-id); }
+                                            else { root.switch-display(entry.display-id); }
+                                        }
+                                    }
+                                }
+                            }
+                            moved => {
+                                if self.pressed && entry.can-detach && root.tab-pressed == entry.display-id {
+                                    root.tab-pointer-x = parent.x + self.mouse-x;
+                                    root.tab-pointer-y = parent.y + self.mouse-y;
+                                    let tear = abs(self.mouse-y - root.tab-press-y) >= 28px
+                                        || root.tab-pointer-x < -16px || root.tab-pointer-x > root.width + 16px;
+                                    if tear {
+                                        root.tab-tear-drag(entry.display-id, root.tab-tear-active ? 2 : 1, root.tab-pointer-x, root.tab-pointer-y);
+                                    }
+                                    root.tab-tear-active = tear;
+                                }
+                            }
+                        }
+                        tab-action := TouchArea {
+                            x: parent.width - 24px;
+                            y: 3px;
+                            width: 22px;
+                            height: 22px;
+                            enabled: (entry.can-detach || entry.is-detached)
+                                && (entry.is-active || entry.is-detached || tab-touch.has-hover || self.has-hover);
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => {
+                                if entry.is-detached { root.dock-display(entry.display-id); }
+                                else { root.detach-display(entry.display-id); }
+                            }
+                            Text {
+                                text: entry.is-detached ? FontAwesomeIcons.compress : FontAwesomeIcons.arrow-up-right-from-square;
+                                font-family: "Font Awesome 6 Free";
+                                font-weight: 900;
+                                font-size: 10px;
+                                color: #7dd3fc;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                visible: parent.enabled;
+                            }
+                        }
+                    }
+                }
+                if root.tabs-overflowing: HorizontalLayout {
+                    x: parent.width - 52px;
+                    width: 50px;
+                    height: parent.height;
+                    spacing: 2px;
+                    for direction in [-1, 1]: TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => {
+                            root.tab-offset = clamp(root.tab-offset + direction * root.tab-width, 0px, root.tab-max-offset);
+                        }
+                        Text {
+                            text: direction < 0 ? "‹" : "›";
+                            color: #94a3b8;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+            if root.is-detached-window: Rectangle {
+                width: parent.width;
+                height: parent.height;
+                Text {
+                    x: 12px;
+                    width: parent.width - 190px;
+                    height: parent.height;
+                    text: root.detached-display-title + (root.legacy-multi-window && !root.detached-legacy-paused
+                        ? "  ·  " + StreamStrings.monitor-legacy-live : "");
+                    color: #cbd5e1;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                TouchArea {
+                    width: parent.width - 174px;
+                    height: parent.height;
+                    mouse-cursor: MouseCursor.move;
+                    pointer-event(event) => {
+                        if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
+                            root.dock-window-drag(1, self.mouse-x, self.mouse-y);
+                        } else if event.kind == PointerEventKind.cancel {
+                            root.dock-window-drag(-1, self.mouse-x, self.mouse-y);
+                        } else if event.button == PointerEventButton.left && event.kind == PointerEventKind.up {
+                            root.dock-window-drag(0, self.mouse-x, self.mouse-y);
+                        }
+                    }
+                    moved => { if self.pressed { root.dock-window-drag(2, self.mouse-x, self.mouse-y); } }
+                }
+                SecondaryButton {
+                    x: parent.width - 166px;
+                    y: 3px;
+                    width: 160px;
+                    height: 24px;
+                    text: StreamStrings.monitor-dock;
+                    clicked => { root.dock-back-display(); }
+                }
+            }
+        }
+
+        tab-keys := FocusScope {
+            width: 0px;
+            height: 0px;
+            key-pressed(event) => {
+                if event.text == Key.Escape {
+                    root.cancel-monitor-gesture();
+                    input-focus.focus();
+                    return accept;
+                }
+                reject
+            }
+        }
+
+        video := Rectangle {
+            y: root.monitor-bar-height;
             height: parent.height - self.y;
             background: root.native-video-enabled ? transparent : black;
             clip: true;
@@ -1523,20 +1807,20 @@ export component StreamWindow inherits Window {
                                 spacing: 6px;
                                 for display[index] in root.displays: FlatSurface {
                                     height: 28px;
-                                    background: index == root.selected-display
+                                    background: (root.monitor-tabs.length > index ? root.monitor-tabs[index].display-id : index) == root.selected-display
                                         ? (disp-touch.pressed ? UuStyle.accent-pressed : disp-touch.has-hover ? UuStyle.accent-hover : UuStyle.accent-fill)
                                         : disp-touch.pressed ? UuStyle.item-pressed
                                         : disp-touch.has-hover ? UuStyle.item-hover : UuStyle.item-bg;
                                     border-radius: 7px;
-                                    outline-color: index == root.selected-display ? UuStyle.accent-border
+                                    outline-color: (root.monitor-tabs.length > index ? root.monitor-tabs[index].display-id : index) == root.selected-display ? UuStyle.accent-border
                                         : disp-touch.has-hover ? #3b4966 : UuStyle.item-border;
                                     Text {
                                         x: 6px;
                                         width: parent.width - 12px;
                                         height: parent.height;
-                                        text: display;
-                                        color: index == root.selected-display ? white : UuStyle.text-secondary;
-                                        font-weight: index == root.selected-display ? 600 : 400;
+                                        text: root.monitor-tabs.length > index && root.monitor-tabs[index].is-detached ? display + " ↗" : display;
+                                        color: (root.monitor-tabs.length > index ? root.monitor-tabs[index].display-id : index) == root.selected-display ? white : UuStyle.text-secondary;
+                                        font-weight: (root.monitor-tabs.length > index ? root.monitor-tabs[index].display-id : index) == root.selected-display ? 600 : 400;
                                         font-size: root.displays.length > 3 ? 10.5px : 11px;
                                         horizontal-alignment: center;
                                         vertical-alignment: center;
@@ -1546,8 +1830,12 @@ export component StreamWindow inherits Window {
                                         mouse-cursor: MouseCursor.pointer;
                                         scroll-event(event) => { accept }
                                         clicked => {
-                                            root.selected-display = index;
-                                            root.switch-display(index);
+                                            if root.monitor-tabs.length > index {
+                                                root.switch-display(root.monitor-tabs[index].display-id);
+                                            } else {
+                                                root.selected-display = index;
+                                                root.switch-display(index);
+                                            }
                                         }
                                     }
                                 }
@@ -2709,6 +2997,85 @@ export component StreamWindow inherits Window {
                         }
                     }
                 }
+            }
+        }
+
+        if root.detached-legacy-paused: Rectangle {
+            x: max(8px, parent.width - self.width - 8px);
+            y: root.monitor-bar-height + 7px;
+            width: min(parent.width - 16px, 480px);
+            height: 25px;
+            border-radius: 5px;
+            background: #262018;
+            z: 21;
+            Text {
+                x: 8px;
+                width: parent.width - 16px;
+                height: parent.height;
+                text: StreamStrings.monitor-legacy-paused;
+                color: #fcd39a;
+                font-size: 11px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        if root.tab-context-menu-open: Rectangle {
+            width: parent.width;
+            height: parent.height;
+            z: 28;
+            TouchArea {
+                clicked => { root.cancel-monitor-gesture(); input-focus.focus(); }
+                scroll-event(event) => { accept }
+            }
+            UuPanelSurface {
+                x: clamp(root.tab-context-x, 4px, max(4px, parent.width - self.width - 4px));
+                y: root.monitor-bar-height;
+                width: 218px;
+                height: root.tab-context-detached ? 66px : 35px;
+                VerticalLayout {
+                    padding: 3px;
+                    spacing: 3px;
+                    if root.tab-context-detached: SecondaryButton {
+                        text: StreamStrings.monitor-focus;
+                        clicked => {
+                            let id = root.tab-context-display;
+                            root.cancel-monitor-gesture();
+                            input-focus.focus();
+                            root.focus-display(id);
+                        }
+                    }
+                    SecondaryButton {
+                        text: root.tab-context-detached ? StreamStrings.monitor-dock : StreamStrings.monitor-detach;
+                        enabled: root.tab-context-detached || root.tab-context-can-detach;
+                        clicked => {
+                            let id = root.tab-context-display;
+                            let detached = root.tab-context-detached;
+                            root.cancel-monitor-gesture();
+                            input-focus.focus();
+                            if detached { root.dock-display(id); }
+                            else { root.detach-display(id); }
+                        }
+                    }
+                }
+            }
+        }
+        if root.tab-tear-active || root.dock-drop-highlight: FlatSurface {
+            x: root.tab-tear-active ? clamp(root.tab-pointer-x - 125px, 6px, max(6px, parent.width - 256px))
+                : max(6px, (parent.width - self.width) / 2);
+            y: root.tab-tear-active ? clamp(root.tab-pointer-y - 12px, 4px, max(4px, parent.height - self.height))
+                : 3px;
+            width: 250px;
+            height: 28px;
+            z: 30;
+            background: #12304d;
+            outline-color: #38bdf8;
+            border-radius: 6px;
+            Text {
+                text: root.tab-tear-active ? StreamStrings.monitor-tear-hint : StreamStrings.monitor-dock-hint;
+                color: #e0f2fe;
+                font-size: 11px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
             }
         }
         }

@@ -42,7 +42,8 @@ int main() {
                    static_cast<int>(crossdesk::ControlType::display_resolution) == 15 &&
                    static_cast<int>(crossdesk::ControlType::display_resolution_status) == 16 &&
                    static_cast<int>(crossdesk::ControlType::touch_frame) == 17 &&
-                   static_cast<int>(crossdesk::ControlType::gamepad_state) == 18,
+                   static_cast<int>(crossdesk::ControlType::gamepad_state) == 18 &&
+                   static_cast<int>(crossdesk::ControlType::display_streams) == 19,
                "ControlType wire values changed");
   ok &= Expect(static_cast<int>(crossdesk::RemoteCursorShape::default_cursor) ==
                        0 &&
@@ -83,6 +84,45 @@ int main() {
                    !parsed_mouse.m.relative &&
                    mouse.to_json().find("relative") == std::string::npos,
                "legacy mouse JSON should keep the original fields");
+
+  ok &= Expect(parsed_mouse.m.display_id == -1 &&
+                   mouse.to_json().find("display_id") == std::string::npos,
+               "legacy mouse has no display id");
+  mouse.m.display_id = 1;
+  ok &= Expect(parsed_mouse.from_json(mouse.to_json()) && parsed_mouse.m.display_id == 1,
+               "explicit mouse display id must round trip");
+  for (const auto invalid : {"-2", "32", "1.5", "true", "18446744073709551615"}) {
+    ok &= Expect(!parsed_mouse.from_json(
+        std::string(R"({"type":0,"mouse":{"x":0,"y":0,"s":0,"flag":0,"display_id":)") +
+        invalid + "}}"), "invalid mouse display id accepted");
+  }
+  mouse.m.display_id = -1;
+
+  crossdesk::RemoteAction subscriptions{};
+  subscriptions.type = crossdesk::ControlType::display_streams;
+  subscriptions.display_streams = {2, 0, 3, 1};
+  crossdesk::RemoteAction parsed_subscriptions{};
+  ok &= Expect(parsed_subscriptions.from_json(subscriptions.to_json()) &&
+                   parsed_subscriptions.display_streams == subscriptions.display_streams,
+               "display subscription order must round trip");
+  for (const auto& invalid : std::vector<std::vector<int>>{
+           {}, {-1}, {32}, {0, 0}, {0, 1, 2, 3, 4}}) {
+    subscriptions.display_streams = invalid;
+    ok &= Expect(subscriptions.to_json().empty(), "invalid display subscription encoded");
+  }
+  for (const auto invalid : {"[]", "null", "1", "[1,1]", "[-1]", "[32]", "[1.5]",
+                             "[18446744073709551615]", "[1,2,3,4,5]"}) {
+    ok &= Expect(!parsed_subscriptions.from_json(
+        std::string(R"({"type":19,"display_streams":)") + invalid + "}"),
+        "invalid display subscription decoded");
+  }
+  ok &= Expect(crossdesk::ParseDisplayStreamId("Display1") == 0 &&
+                   crossdesk::ParseDisplayStreamId("Display4") == 3 &&
+                   crossdesk::ParseDisplayStreamId("Display32") == 31,
+               "canonical display stream IDs must decode");
+  for (const auto invalid : {"", "abc", "Display0", "Display01", "Display-1",
+                             "Display1x", "Display33", "Display99999999999999"})
+    ok &= Expect(!crossdesk::ParseDisplayStreamId(invalid), "invalid display stream ID accepted");
 
   crossdesk::RemoteAction relative_mouse{};
   relative_mouse.type = crossdesk::ControlType::mouse;
@@ -253,8 +293,10 @@ int main() {
   auto advertised = crossdesk::MakeHostInformation("Host", {}, true,
                                                    "1.5.3-20260928");
   advertised.i.supports_relative_mouse = true;
+  advertised.i.supports_multi_display_stream = true;
   ok &= Expect(parsed_host.from_json(advertised.to_json()) &&
                    parsed_host.i.supports_relative_mouse &&
+                   parsed_host.i.supports_multi_display_stream &&
                    std::string(parsed_host.i.app_version) == "1.5.3-20260928",
                "host information should keep explicit relative mouse support");
   crossdesk::FreeRemoteAction(parsed_host);
@@ -294,6 +336,7 @@ int main() {
     parsed_host.i.platform = crossdesk::HostPlatform::Windows;
     ok &= Expect(parsed_host.from_json(message) &&
                      parsed_host.i.platform == crossdesk::HostPlatform::Unknown &&
+                     !parsed_host.i.supports_multi_display_stream &&
                      std::string(parsed_host.i.host_name) == "Legacy" &&
                      parsed_host.i.display_num == 1 &&
                      parsed_host.i.right[0] == 1920 && parsed_host.i.bottom[0] == 1080,

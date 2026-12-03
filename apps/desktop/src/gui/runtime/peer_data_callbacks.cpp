@@ -522,6 +522,7 @@ void PeerEventHandler::OnReceiveDataBuffer(
         props->remote_relative_mouse_supported_ = remote_action.i.supports_relative_mouse;
         props->remote_gamepad_supported_ = remote_action.i.supports_gamepad;
         props->remote_yuv444_supported_ = remote_action.i.supports_yuv444;
+        props->remote_multi_display_stream_supported_ = remote_action.i.supports_multi_display_stream;
         props->remote_power_actions_supported_ = remote_action.i.supports_power_actions;
         // 持久化放在会话收尾的 SaveToThumbnail，避免网络线程写盘和跨线程改 UI 标志。
         if (remote_action.i.mac_address[0]) props->remote_mac_address_ = remote_action.i.mac_address;
@@ -704,7 +705,7 @@ InputOutcome GuiRuntime::ApplyRemoteInput(const std::string& remote_id,
                : InputOutcome::failed;
   }
 
-  const int display = selected_display_.load();
+  const int display = devices_.ControllerInputDisplay(remote_id);
   if (remote_action.type == ControlType::touch_frame)
     return devices_.ApplyTouch(remote_id, remote_action, display);
   if (is_server_mode_ && remote_action.type == ControlType::mouse) {
@@ -716,14 +717,24 @@ InputOutcome GuiRuntime::ApplyRemoteInput(const std::string& remote_id,
   }
 
   if (remote_action.type == ControlType::mouse) {
+    const int target = remote_action.m.display_id >= 0
+                           ? remote_action.m.display_id : display;
     return devices_.ApplyRemoteMouse(remote_id, remote_action.m.flag,
-        [this, &remote_action, display] {
-          return InjectRemoteMouse(remote_action, display);
+        [this, &remote_action, target] {
+          return InjectRemoteMouse(remote_action, target);
         });
   } else if (remote_action.type == ControlType::keyboard) {
     return keyboard_.ApplyRemoteEvent(remote_id, remote_action);
   } else if (remote_action.type == ControlType::keyboard_state) {
     return keyboard_.ApplyRemoteState(remote_id, remote_action);
+  } else if (remote_action.type == ControlType::display_streams ||
+             (remote_action.type == ControlType::display_id &&
+              devices_.SupportsMultiDisplayCapture())) {
+    const auto displays = remote_action.type == ControlType::display_streams
+                              ? remote_action.display_streams
+                              : std::vector<int>{remote_action.d};
+    return devices_.SetControllerDisplays(remote_id, displays)
+               ? InputOutcome::applied : InputOutcome::failed;
   } else if (remote_action.type == ControlType::display_id) {
     const int ret = devices_.SwitchDisplay(remote_action.d);
     if (ret == 0) {

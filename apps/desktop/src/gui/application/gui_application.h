@@ -43,7 +43,19 @@ public:
 private:
   struct SlintUi;
   struct StreamView;
-  StreamView* FindStreamView(const std::string& id);
+  StreamView* FindStreamViewByKey(const std::string& key);
+  StreamView* FindMainStreamView(const std::string& id);
+  StreamView* FindFocusedStreamView();
+  std::vector<StreamView*> FindSessionStreamViews(const std::string& id);
+  void BindDisplaySlot(StreamView& view, int display);
+  void SwitchStreamDisplay(StreamView& view, int display);
+  void FocusStreamView(StreamView& view);
+  void DetachDisplayWindow(StreamView& source, int display, bool at_pointer);
+  void DockDisplayWindow(const std::string& remote_id, int display);
+  void QueueDockDisplay(const StreamView& view, int display);
+  void HandleDockDrag(const std::string& key, int x, int y, bool finished);
+  void SyncSessionDisplaySubscriptions(RemoteSession& session);
+  int PointerDisplayId();
   struct CursorDeliveryState {
     CursorState last_sent{};
     bool has_sent = false;
@@ -178,6 +190,7 @@ private:
   bool OpenUrl(const std::string &url);
 
   std::unique_ptr<SlintUi> ui_;
+  std::string controlled_view_key_;
   std::unique_ptr<UpdateChecker> update_checker_;
 #if CROSSDESK_HAS_UPDATER
   std::unique_ptr<updater::Controller> updater_;

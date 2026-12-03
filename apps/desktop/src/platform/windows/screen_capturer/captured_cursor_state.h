@@ -7,7 +7,8 @@
 #ifndef _CAPTURED_CURSOR_STATE_H_
 #define _CAPTURED_CURSOR_STATE_H_
 
-#include <atomic>
+#include <mutex>
+#include <unordered_set>
 
 namespace crossdesk {
 
@@ -32,17 +33,23 @@ class CapturedCursorFrameScope {
 class CapturedCursorState {
  public:
   void Update(bool embedded, void* monitor) {
-    embedded_monitor_.store(embedded ? monitor : nullptr,
-                            std::memory_order_relaxed);
+    if (!monitor) return;
+    std::lock_guard lock(mutex_);
+    if (embedded) embedded_monitors_.insert(monitor);
+    else embedded_monitors_.erase(monitor);
   }
-  void Reset() { Update(false, nullptr); }
+  void Reset() {
+    std::lock_guard lock(mutex_);
+    embedded_monitors_.clear();
+  }
   bool IsEmbedded(void* monitor) const {
-    return monitor && embedded_monitor_.load(std::memory_order_relaxed) == monitor;
+    std::lock_guard lock(mutex_);
+    return embedded_monitors_.count(monitor) != 0;
   }
 
  private:
-  // This opaque handle is the entire state; no other data needs publishing.
-  std::atomic<void*> embedded_monitor_{nullptr};
+  mutable std::mutex mutex_;
+  std::unordered_set<void*> embedded_monitors_;
 };
 
 inline CapturedCursorState& SharedCapturedCursorState() {

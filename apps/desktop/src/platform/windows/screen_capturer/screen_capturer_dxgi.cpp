@@ -351,7 +351,6 @@ bool ScreenCapturerDxgi::EnumerateDisplays() {
 
 bool ScreenCapturerDxgi::CreateDuplicationForMonitor(int monitor_index) {
   ScopedWindowsPhysicalCoordinates physical_coordinates;
-  SharedDxgiCursorState().Reset();
   if (monitor_index < 0 || monitor_index >= (int)outputs_.size() ||
       !outputs_[monitor_index]) return false;
 
@@ -435,8 +434,8 @@ bool ScreenCapturerDxgi::CreateDuplicationForMonitor(int monitor_index) {
   software_cursor_output_ =
       SUCCEEDED(outputs_[monitor_index]->GetDesc(&output_desc)) &&
       IsUsbmmiddDisplayDevice(output_desc.DeviceName);
-  SharedDxgiCursorState().BeginOutput(
-      display_info_list_[monitor_index].handle, software_cursor_output_);
+  cursor_output_monitor_ = display_info_list_[monitor_index].handle;
+  SharedDxgiCursorState().BeginOutput(cursor_output_monitor_, software_cursor_output_);
   last_logged_cursor_embedding_ = -1;
   LOG_INFO("DXGI: duplication ready, monitor={}, rotation={}, adapter='{}'",
            monitor_index, static_cast<int>(rotation_),
@@ -447,7 +446,11 @@ bool ScreenCapturerDxgi::CreateDuplicationForMonitor(int monitor_index) {
 void ScreenCapturerDxgi::ReleaseDuplication() {
   // A stopped candidate may be destroyed after its replacement has started.
   // Only the live duplication owns the shared pointer-plane state.
-  if (duplication_) SharedDxgiCursorState().Reset();
+  if (cursor_output_monitor_) {
+    SharedDxgiCursorState().EndOutput(cursor_output_monitor_);
+    SharedCapturedCursorState().Update(false, cursor_output_monitor_);
+    cursor_output_monitor_ = nullptr;
+  }
   ++duplication_generation_;
   gpu_frames_.reset();
   hdr_tone_mapper_.reset();

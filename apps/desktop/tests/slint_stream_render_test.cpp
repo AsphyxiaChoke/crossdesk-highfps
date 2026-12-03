@@ -145,5 +145,92 @@ int main() {
       return 1;
     }
   }
-  std::cout << "Stream stats retained-buffer rendering passed.\n";
+  const auto display_names = std::make_shared<slint::VectorModel<slint::SharedString>>(
+      std::vector<slint::SharedString>{"Display 1", "Display 2"});
+  const auto tabs = std::make_shared<slint::VectorModel<crossdesk::ui::MonitorTabEntry>>(
+      std::vector<crossdesk::ui::MonitorTabEntry>{
+          {0, "Display 1", "Main · 1920×1080", true, true, false, true},
+          {1, "Display 2", "1280×720", false, false, false, true}});
+  stream->set_displays(display_names);
+  stream->set_monitor_tabs(tabs);
+  settle(3);
+  if (stream->get_video_area_top() != top + 34) {
+    std::cerr << "Multiple monitor tabs must move the video down by 34 pixels\n";
+    return 1;
+  }
+
+  int selected = -1, detached = -1, torn = -1, tear_preview = 0, docked = 0;
+  int focused = -1;
+  stream->on_switch_display([&](int id) { selected = id; });
+  stream->on_focus_display([&](int id) { focused = id; });
+  stream->on_detach_display([&](int id) { detached = id; });
+  stream->on_tab_tear_drag([&](int id, int phase, float, float) {
+    if (phase == 1) ++tear_preview;
+    if (phase == 0) torn = id;
+  });
+  stream->on_dock_back_display([&] { ++docked; });
+  auto& window = stream->window();
+  const auto click = [&](float x, float y, auto button) {
+    const slint::LogicalPosition point({x, y});
+    window.dispatch_pointer_move_event(point);
+    window.dispatch_pointer_press_event(point, button);
+    window.dispatch_pointer_release_event(point, button);
+    settle(2);
+  };
+  const auto left = slint::PointerEventButton::Left;
+  const auto right = slint::PointerEventButton::Right;
+  click(252, top + 15, left);
+  if (selected != 1) {
+    std::cerr << "Clicking a monitor tab did not select display 2\n";
+    return 1;
+  }
+  click(409, top + 15, left);
+  if (detached != 1) {
+    std::cerr << "The hover detach button did not select display 2\n";
+    return 1;
+  }
+  detached = -1;
+  click(252, top + 15, right);
+  click(300, top + 50, left);
+  if (detached != 1) {
+    std::cerr << "The right click menu did not detach display 2\n";
+    return 1;
+  }
+  const slint::LogicalPosition start({252, top + 15}), finish({260, top + 72});
+  window.dispatch_pointer_move_event(start);
+  window.dispatch_pointer_press_event(start, left);
+  window.dispatch_pointer_move_event(finish);
+  settle(2);
+  if (!stream->get_game_mouse_local_blocked() || tear_preview != 1) {
+    std::cerr << "Drag preview did not block remote input\n";
+    return 1;
+  }
+  window.dispatch_pointer_release_event(finish, left);
+  if (torn != 1) {
+    std::cerr << "Dragging a monitor tab did not tear out display 2\n";
+    return 1;
+  }
+  tabs->set_row_data(1, {1, "Display 2", "1280×720", false, false, true, false});
+  settle(2);
+  selected = -1;
+  click(252, top + 15, left);
+  if (focused != 1 || selected != -1) {
+    std::cerr << "An already detached tab must focus its own window\n";
+    return 1;
+  }
+
+  stream->set_is_detached_window(true);
+  settle(2);
+  if (stream->get_video_area_top() != top + 30) {
+    std::cerr << "Detached window did not show its 30-pixel bar\n";
+    return 1;
+  }
+  click(1180, top + 14, left);
+  stream->set_fullscreen_enabled(true);
+  settle(2);
+  if (docked != 1 || stream->get_video_area_top() != top) {
+    std::cerr << "Dock button or fullscreen layout did not work\n";
+    return 1;
+  }
+  std::cout << "Stream stats and monitor tab rendering passed.\n";
 }

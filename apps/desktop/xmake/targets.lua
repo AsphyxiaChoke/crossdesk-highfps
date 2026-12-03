@@ -187,6 +187,14 @@ function setup_targets()
             add_frameworks("ApplicationServices", "Carbon", "IOKit")
     end
 
+    target("monitor_tabs_state_test")
+        set_kind("binary")
+        set_default(false)
+        set_languages("cxx20")
+        add_includedirs("apps/desktop/src", "apps/desktop/src/gui", "libs/wire/include")
+        add_files("apps/desktop/tests/monitor_tabs_state_test.cpp",
+                  "apps/desktop/src/gui/features/input/remote_input_dispatcher.cpp")
+
     target("cursor_position_test")
         set_kind("binary")
         set_default(false)
@@ -790,6 +798,7 @@ function setup_targets()
                 "apps/desktop/src/platform/windows/gui/folder_dialog.cpp",
                 "apps/desktop/src/platform/windows/gui/window_icons.cpp",
                 "apps/desktop/src/platform/windows/gui/window_file_drop.cpp",
+                "apps/desktop/src/platform/windows/gui/window_dock_drag.cpp",
                 "apps/desktop/src/platform/windows/gui/window_fullscreen_shortcut.cpp",
                 "apps/desktop/src/platform/windows/gui/window_taskbar.cpp",
                 "apps/desktop/src/platform/windows/gui/session_end_observer.cpp",
