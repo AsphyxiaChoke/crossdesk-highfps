@@ -7,5 +7,6 @@ public final class CrossDeskApplication extends Application {
     @Override public void onCreate() {
         super.onCreate();
         L10n.initialize(this);
+        PersonalUpdateManager.get(this).cleanupStaleFilesAsync();
     }
 }

@@ -3,6 +3,7 @@ package cn.crossdesk.mobile;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
+import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.Intent;
 import android.content.ClipboardManager;
@@ -24,6 +25,7 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -36,6 +38,15 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private MobileUi ui;
     private PageHost pageHost;
     private AboutPages aboutPages;
+    private PersonalUpdateManager personalUpdates;
+    private View homeSettingsButton, homeSettingsBadge, settingsAboutRow, settingsAboutBadge;
+    private AlertDialog updatePermissionDialog;
+    private boolean updateUiResumed, pendingInstallAfterPermission;
+    private static final int REQUEST_UNKNOWN_APP_SOURCES = 44;
+    private final Runnable personalUpdateChanged = () -> {
+        renderPersonalUpdate();
+        maybeInstallPersonalUpdate();
+    };
     private boolean navigatingBack;
     private FrameLayout canvas, safeArea;
     private LinearLayout root;
@@ -135,8 +146,14 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         recentPresence.changed=this::renderRecentConnections;
         virtualMousePreference=new VirtualMousePreference(preferences);
         previews=RemotePreviewStore.get(this);previews.addListener(previewChanged);previews.enforceConsent();
+        personalUpdates=PersonalUpdateManager.get(this);
+        personalUpdates.addListener(personalUpdateChanged);
         if(android.os.Build.VERSION.SDK_INT>=33)getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::back);
         home("");
+        if (state != null && state.getBoolean("personalUpdateAbout")) {
+            pendingInstallAfterPermission = state.getBoolean("personalUpdatePermission");
+            about();
+        }
     }
     private int dp(float value){return ui.dp(value);}
     private LinearLayout column(){return ui.column();}
@@ -160,6 +177,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         // the content, unlike Android 15's enforced edge-to-edge layout.
         if(android.os.Build.VERSION.SDK_INT>=30&&android.os.Build.VERSION.SDK_INT<35)getWindow().setDecorFitsSystemWindows(!dark);
         signalBadge=null;identitySummary=null;
+        homeSettingsButton=homeSettingsBadge=settingsAboutRow=settingsAboutBadge=null;
         previewSwitch=null;clearPreviewsButton=null;previewCleanupError=null;previewCards.clear();recentGrid=null;
         canvas=new FrameLayout(this);canvas.setBackgroundColor(dark?Color.BLACK:BACKGROUND);
         safeArea=new FrameLayout(this);canvas.addView(safeArea,new FrameLayout.LayoutParams(-1,-1));
@@ -259,7 +277,14 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             else if(signalState==1)toast(L10n.tr("已连接 ")+serverKey());
             else {stopSignaling();ensureSignaling();}
         });renderSignaling();toolbar.addView(signalBadge,ui.size(-2,34));toolbar.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
-        toolbar.addView(ui.iconButton("settings",L10n.tr("设置"),this::settings),ui.size(40,40));
+        FrameLayout settingsButton=(FrameLayout)ui.iconButton("settings",L10n.tr("设置"),this::settings);
+        homeSettingsButton=settingsButton;
+        homeSettingsBadge=ui.badgeDot();
+        FrameLayout.LayoutParams dot=new FrameLayout.LayoutParams(dp(7),dp(7),Gravity.TOP|Gravity.END);
+        dot.topMargin=dp(6);dot.setMarginEnd(dp(6));
+        settingsButton.addView(homeSettingsBadge,dot);
+        toolbar.addView(settingsButton,ui.size(40,40));
+        renderPersonalUpdate();
         HomeLayout layout=new HomeLayout(ui);root.addView(layout,new LinearLayout.LayoutParams(-1,0,1));LinearLayout content=layout.panels;
         LinearLayout connection=column();connection.setPadding(dp(18),dp(18),dp(18),dp(18));content.addView(ui.shadowCard(connection,20));
         connection.addView(text(L10n.tr("远程桌面"),20,true));ui.gap(connection,16);
@@ -504,6 +529,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if(privacyDialog!=null&&privacyDialog.isShowing())return;
         Dialog dialog=new PrivacyConsentDialog(this,ui,()->{
             preferences.edit().putBoolean("networkConsent",true).apply();renderSignaling();ensureSignaling();accepted.run();
+            personalUpdates.checkOnStartupIfNeeded();
         });
         privacyDialog=dialog;dialog.setOnDismissListener(d->{if(privacyDialog==dialog)privacyDialog=null;});dialog.show();
     }
@@ -687,7 +713,14 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         previewSwitch.setOnCheckedChangeListener((button,checked)->{if(updatingPreviewSwitch)return;if(checked){renderPreviews();confirmPreviewSaving();}else previews.setEnabled(false);});
         ui.divider(privacy);clearPreviewsButton=ui.action(L10n.tr("清除预览图"),RED,this::confirmClearPreviews);clearPreviewsButton.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);clearPreviewsButton.setTypeface(Typeface.DEFAULT);clearPreviewsButton.setPadding(dp(16),0,dp(16),0);privacy.addView(clearPreviewsButton,ui.size(-1,48));
         previewCleanupError=text("",12,false);previewCleanupError.setTextColor(RED);previewCleanupError.setPadding(dp(16),dp(8),dp(16),dp(12));privacy.addView(previewCleanupError);renderPreviews();
-        ui.gap(content,28);LinearLayout about=section(content,"",MobileUi.SETTINGS_CARD_RADIUS);link(about,L10n.tr("关于"),"",this::about);
+        ui.gap(content,28);LinearLayout about=section(content,"",MobileUi.SETTINGS_CARD_RADIUS);
+        LinearLayout aboutRow=link(about,L10n.tr("关于"),"",this::about);
+        settingsAboutRow=aboutRow;
+        settingsAboutBadge=ui.badgeDot();
+        LinearLayout.LayoutParams dot=ui.size(7,7);
+        dot.setMarginEnd(dp(6));
+        aboutRow.addView(settingsAboutBadge,aboutRow.getChildCount()-1,dot);
+        renderPersonalUpdate();
     }
     private void showPairingInfo(){
         NativeSession.pairingInfo(this,localIdentity,info->{
@@ -745,18 +778,102 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private void privacyPage(){
         LinearLayout content=formPage("privacy",L10n.tr("隐私与授权"),this::settings);LinearLayout card=section(content,"");boolean consent=preferences.getBoolean("networkConsent",false);link(card,L10n.tr("授权状态"),consent?L10n.tr("已授权"):L10n.tr("未授权"),()->{});ui.divider(card);link(card,L10n.tr("隐私政策"),"",this::privacyPolicyPage);
         footer(content,L10n.tr("设备身份及选择保存的访问密码使用 Android Keystore 加密。连接记录仅保存在本机，不纳入设备备份。剪贴板内容在结束会话时清除。离开应用后通过画中画或连接通知保持会话，可在应用或通知中断开。"));
-        if(consent)content.addView(ui.action(L10n.tr("撤回联网授权"),RED,()->new AlertDialog.Builder(this).setTitle(L10n.tr("撤回联网授权？")).setMessage(L10n.tr("撤回后将停止远程连接、关闭画面预览保存并清除已有预览。连接记录和密码会保留，重新连接前需再次授权。")).setNegativeButton(L10n.tr("取消"),null).setPositiveButton(L10n.tr("撤回"),(d,w)->{preferences.edit().putBoolean("networkConsent",false).apply();previews.setEnabled(false);stopSignaling();privacyPage();}).show()));else content.addView(ui.primary(L10n.tr("阅读并授权"),()->consent(this::privacyPage)));
+        if (consent) {
+            content.addView(ui.action(L10n.tr("撤回联网授权"), RED, () -> new AlertDialog.Builder(this)
+                    .setTitle(L10n.tr("撤回联网授权？"))
+                    .setMessage(L10n.tr("撤回后将停止远程连接、关闭画面预览保存并清除已有预览。连接记录和密码会保留，重新连接前需再次授权。")
+                            + "\n\n" + L10n.tr("更新检查和下载也会停止。"))
+                    .setNegativeButton(L10n.tr("取消"), null)
+                    .setPositiveButton(L10n.tr("撤回"), (d, w) -> {
+                        preferences.edit().putBoolean("networkConsent", false).apply();
+                        pendingInstallAfterPermission = false;
+                        personalUpdates.onConsentWithdrawn();
+                        previews.setEnabled(false);
+                        stopSignaling();
+                        privacyPage();
+                    }).show()));
+        } else content.addView(ui.primary(L10n.tr("阅读并授权"),()->consent(this::privacyPage)));
     }
     private void privacyPolicyPage(){
         installRoot("privacy-policy",false);navigation(L10n.tr("隐私政策"),this::privacyPage);
         root.addView(new PrivacyPolicyDocument(this).view(ui),new LinearLayout.LayoutParams(-1,0,1));
     }
     String applicationVersion(){
-        try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(android.content.pm.PackageManager.NameNotFoundException error){return "";}
+        return PersonalUpdateInstaller.currentVersionName(this);
     }
     boolean hasNetworkConsent(){return preferences.getBoolean("networkConsent",false);}
     private void about(){
-        if(aboutPages==null)aboutPages=new AboutPages(this,ui,this::settings);aboutPages.show();
+        if(aboutPages==null)aboutPages=new AboutPages(this,ui,this::settings,personalUpdates);aboutPages.show();
+    }
+    private void renderPersonalUpdate() {
+        PersonalUpdateManager.Snapshot update = personalUpdates.snapshot();
+        String notice = update.hasUpdate() ? "，" + L10n.tr("发现新版本") : "";
+        if (homeSettingsBadge != null) {
+            homeSettingsBadge.setVisibility(update.hasUpdate() ? View.VISIBLE : View.GONE);
+            homeSettingsButton.setContentDescription(L10n.tr("设置") + notice);
+        }
+        if (settingsAboutBadge != null) {
+            settingsAboutBadge.setVisibility(update.hasUpdate() ? View.VISIBLE : View.GONE);
+            settingsAboutRow.setContentDescription(L10n.tr("关于") + notice);
+        }
+        if (page.equals("about") && aboutPages != null) aboutPages.renderUpdate(update);
+    }
+    void checkPersonalUpdate() {
+        if (hasNetworkConsent()) personalUpdates.checkManually();
+        else consent(personalUpdates::checkManually);
+    }
+    void downloadPersonalUpdate() {
+        if (hasNetworkConsent()) personalUpdates.startDownloadAndPrepareInstall();
+        else consent(personalUpdates::startDownloadAndPrepareInstall);
+    }
+    void maybeInstallPersonalUpdate() {
+        if (updateUiResumed && page.equals("about") && !pendingInstallAfterPermission
+                && !isFinishing() && !isDestroyed() && personalUpdates.takeInstallRequest()) {
+            installPersonalUpdate();
+        }
+    }
+    void installPersonalUpdate() {
+        if (!updateUiResumed || !page.equals("about") || !hasNetworkConsent()
+                || pendingInstallAfterPermission || isFinishing() || isDestroyed()) return;
+        PersonalUpdateManager.Snapshot update = personalUpdates.snapshot();
+        if (update.state != PersonalUpdateManager.State.READY_TO_INSTALL || update.verifiedApk == null) return;
+        try {
+            if (PersonalUpdateInstaller.canRequestPackageInstalls(this)) {
+                startActivity(PersonalUpdateInstaller.installApkIntent(this, update.verifiedApk));
+                return;
+            }
+            if (updatePermissionDialog != null) return;
+            updatePermissionDialog = new AlertDialog.Builder(this)
+                    .setTitle(L10n.tr("软件更新"))
+                    .setMessage(L10n.tr("需要允许本应用安装更新包，授权后返回即可继续安装。"))
+                    .setNegativeButton(L10n.tr("取消"), null)
+                    .setPositiveButton(L10n.tr("前往设置"), (dialog, which) -> {
+                        if (!hasNetworkConsent()) return;
+                        pendingInstallAfterPermission = true;
+                        try {
+                            startActivityForResult(PersonalUpdateInstaller.unknownSourcesSettingsIntent(this),
+                                    REQUEST_UNKNOWN_APP_SOURCES);
+                        } catch (ActivityNotFoundException | SecurityException error) {
+                            pendingInstallAfterPermission = false;
+                            personalUpdates.installFailed();
+                        }
+                    }).create();
+            updatePermissionDialog.setOnDismissListener(dialog -> updatePermissionDialog = null);
+            updatePermissionDialog.show();
+        } catch (IOException | ActivityNotFoundException | SecurityException error) {
+            personalUpdates.installFailed();
+        }
+    }
+    private void updatePermissionReturned() {
+        if (!updateUiResumed || !pendingInstallAfterPermission) return;
+        pendingInstallAfterPermission = false;
+        renderPersonalUpdate();
+        if (hasNetworkConsent() && PersonalUpdateInstaller.canRequestPackageInstalls(this)) installPersonalUpdate();
+    }
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putBoolean("personalUpdateAbout", page.equals("about"));
+        state.putBoolean("personalUpdatePermission", pendingInstallAfterPermission);
     }
     private void sendText(String value){sendTextEdit(0,value);}
     private boolean sendTextEdit(int count,String value){
@@ -792,6 +909,11 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if (request == REQUEST_UNKNOWN_APP_SOURCES) {
+            // 部分系统即使授权也返回取消，以包管理器的实时权限为准。
+            updatePermissionReturned();
+            return;
+        }
         if(request!=PICK_FILE&&request!=SAVE_FILE)return;
         NativeSession source=documentSession;java.io.File saved=documentToSave;
         documentSession=null;documentToSave=null;mainHandler.removeCallbacks(documentTimeout);
@@ -1199,10 +1321,11 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         super.onPictureInPictureUiStateChanged(state);
         if(android.os.Build.VERSION.SDK_INT>=35&&state.isTransitioningToPip())setPictureInPictureUi(true);
     }
-    @Override protected void onResume(){super.onResume();verifySignaling();privacyChanged();if(!isInPictureInPictureMode())enteredPictureInPicture=false;setPictureInPictureUi(isInPictureInPictureMode());updatePictureInPicture();if(ready&&!canUsePictureInPicture())prepareBackgroundSession(true);if(backgroundSession!=null)requestBackgroundNotifications();}
+    @Override protected void onResume(){super.onResume();verifySignaling();privacyChanged();if(!isInPictureInPictureMode())enteredPictureInPicture=false;setPictureInPictureUi(isInPictureInPictureMode());updatePictureInPicture();if(ready&&!canUsePictureInPicture())prepareBackgroundSession(true);if(backgroundSession!=null)requestBackgroundNotifications();
+        updateUiResumed=true;updatePermissionReturned();personalUpdateChanged.run();}
     // onStart marks a new visit; focus/resume callbacks must not reopen a refused notice.
-    @Override protected void onPause(){releaseKeys();if(controls!=null)controls.cancelMouseInput();if(video!=null)video.releaseMouse();super.onPause();}
-    @Override protected void onStart(){super.onStart();foreground=true;restoreBackgroundSession();if(!preferences.getBoolean("networkConsent",false))consent(this::renderSignaling);ensureSignaling();showConnectionMessage();}
+    @Override protected void onPause(){updateUiResumed=false;releaseKeys();if(controls!=null)controls.cancelMouseInput();if(video!=null)video.releaseMouse();super.onPause();}
+    @Override protected void onStart(){super.onStart();foreground=true;restoreBackgroundSession();if(!hasNetworkConsent())consent(this::renderSignaling);else personalUpdates.checkOnStartupIfNeeded();ensureSignaling();showConnectionMessage();}
     @Override protected void onStop(){dismissPrivacyUnlockDialog();if(controls!=null)controls.closeKeyboard();foreground=false;if(privacyDialog!=null)privacyDialog.dismiss();pageHost.finish();
         if(connectionDialog!=null)connectionDialog.dismiss();
         // Closing native PiP is an explicit end, not a request for invisible
@@ -1218,6 +1341,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         }else if(documentSession==null||documentSession!=session||isFinishing()){if(session!=null)end(isFinishing()?"":L10n.tr("远程窗口已关闭，或后台保活未能启动，会话已结束"));stopSignaling();}
         super.onStop();}
     @Override protected void onDestroy(){
+        personalUpdates.removeListener(personalUpdateChanged);
+        if(updatePermissionDialog!=null)updatePermissionDialog.dismiss();
         getSystemService(InputManager.class).unregisterInputDeviceListener(inputDevices);
         getSystemService(android.net.ConnectivityManager.class).unregisterNetworkCallback(signalingNetwork);dismissPrivacyUnlockDialog();mainHandler.removeCallbacks(documentTimeout);documentSession=null;documentToSave=null;pageHost.finish();cancelVideoSettingsTimeout();cancelDisplayResolutionTimeout();previews.removeListener(previewChanged);if(privacyDialog!=null)privacyDialog.dismiss();if(previewDialog!=null)previewDialog.dismiss();if(disconnectDialog!=null)disconnectDialog.dismiss();if(passwordDialog!=null)passwordDialog.dismiss();if(progressDialog!=null)progressDialog.dismiss();
         if(connectionDialog!=null)connectionDialog.dismiss();

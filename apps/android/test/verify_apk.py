@@ -11,6 +11,11 @@ import zipfile
 
 ANDROID = Path(__file__).resolve().parents[1]
 FORK = 'https://github.com/AsphyxiaChoke/crossdesk-highfps'
+OTA_PROVIDER = 'cn.crossdesk.mobile.PersonalUpdateApkProvider'
+OTA_PERMISSION = 'android.permission.REQUEST_INSTALL_PACKAGES'
+FORBIDDEN_DEX_URL = re.compile(
+    rb'(?:version[.]|downloads[.]|https?://(?:www[.])?)crossdesk[.]cn'
+    rb'|http://8[.]138[.]201[.]116', re.IGNORECASE)
 
 
 def verify_package_version(badging, version_name, version_code, application_id='cn.crossdesk.mobile'):
@@ -20,6 +25,51 @@ def verify_package_version(badging, version_name, version_code, application_id='
     for key, value in expected.items():
         if attributes.get(key) != value:
             raise ValueError(f'Unexpected APK {key}: expected {value!r}, got {attributes.get(key)!r}')
+
+
+def verify_ota_manifest(xmltree, application_id):
+    """核对编译后的声明及其所属父元素，拒绝仅出现在其他组件的同名属性。"""
+    stack = []
+    permissions = []
+    providers = []
+    for line in xmltree.splitlines():
+        element = re.match(r'^(\s*)E: ([\w-]+)\b', line)
+        if element:
+            indent = len(element[1])
+            while stack and stack[-1][0] >= indent:
+                stack.pop()
+            attributes = {}
+            stack.append((indent, element[2], attributes))
+            path = [entry[1] for entry in stack]
+            if path == ['manifest', 'uses-permission']:
+                permissions.append(attributes)
+            elif path == ['manifest', 'application', 'provider']:
+                providers.append(attributes)
+            continue
+        attr = re.match(r'^\s*A: (?:android:|http://schemas[.]android[.]com/apk/res/android:)'
+                        r'(\w+)(?:\([^)]*\))?=(.*)$', line)
+        if attr and stack:
+            quoted = re.match(r'^"([^"]*)"', attr[2])
+            value = quoted[1] if quoted else attr[2].strip()
+            stack[-1][2][attr[1]] = value
+    if not any(entry.get('name') == OTA_PERMISSION for entry in permissions):
+        raise ValueError('APK is missing REQUEST_INSTALL_PACKAGES')
+    expected_authority = f'{application_id}.ota.fileprovider'
+    ota = [entry for entry in providers if entry.get('name') == OTA_PROVIDER]
+    if len(ota) != 1 or ota[0].get('authorities') != expected_authority:
+        raise ValueError(f'APK must declare {OTA_PROVIDER} with authority {expected_authority}')
+    if (ota[0].get('exported') not in ('false', '(type 0x12)0x0') or
+            ota[0].get('grantUriPermissions') not in ('true', '(type 0x12)0xffffffff')):
+        raise ValueError('OTA provider must be private and grant individual URI permissions')
+
+
+def verify_ota_dex(archive):
+    dex = [name for name in archive.namelist() if re.fullmatch(r'classes\d*\.dex', name)]
+    if not dex:
+        raise ValueError('APK contains no application DEX')
+    for name in dex:
+        if FORBIDDEN_DEX_URL.search(archive.read(name)):
+            raise ValueError(f'{name} references a forbidden update URL')
 
 
 def verify_notice_asset(archive, asset, notices_dir):
@@ -56,6 +106,7 @@ def verify(path, source_revision=None, minirtc_tree=None, notices_dir=None):
         policy = archive.read('assets/PRIVACY.md').decode('utf-8').replace('\r\n', '\n').replace('\r', '\n')
         if policy != (ANDROID / '隐私政策.md').read_text(encoding='utf-8'):
             raise ValueError('Missing or outdated bundled Android privacy policy')
+        verify_ota_dex(archive)
         source = json.loads(verify_notice_asset(archive, 'SourceMetadata.json', notices_dir))
         revision = source['revision']
         if source['schemaVersion'] != 1 or not re.fullmatch(r'[0-9a-f]{40}', revision):
@@ -91,7 +142,7 @@ def verify(path, source_revision=None, minirtc_tree=None, notices_dir=None):
                 raise ValueError(f"Missing license documents for {component['id']}")
             for document in documents:
                 verify_notice_asset(archive, document['asset'], notices_dir)
-    print(f'PASS: {Path(path).name}: arm64, 16 KB ELF/ZIP alignment, privacy policy, source metadata and offline notices')
+    print(f'PASS: {Path(path).name}: arm64, 16 KB ELF/ZIP alignment, privacy policy, DEX URLs, source metadata and offline notices')
 
 
 if __name__ == '__main__':
@@ -109,6 +160,11 @@ if __name__ == '__main__':
         if any(value is None for value in (args.aapt2, args.version_name, args.version_code)):
             parser.error('--aapt2, --version-name and --version-code must be supplied together')
         badging = subprocess.check_output([str(args.aapt2), 'dump', 'badging', str(args.apk)], encoding='utf-8')
-        verify_package_version(badging, args.version_name, args.version_code, args.application_id or 'cn.crossdesk.mobile')
+        application_id = args.application_id or 'cn.crossdesk.mobile'
+        verify_package_version(badging, args.version_name, args.version_code, application_id)
+        xmltree = subprocess.check_output([str(args.aapt2), 'dump', 'xmltree', '--file', 'AndroidManifest.xml',
+                                           str(args.apk)], encoding='utf-8')
+        verify_ota_manifest(xmltree, application_id)
         print(f'PASS: {args.apk.name}: versionName={args.version_name}, versionCode={args.version_code}')
+        print(f'PASS: {args.apk.name}: private OTA provider, URI grant and install permission')
     verify(args.apk, args.source_revision, args.minirtc_tree, args.notices_dir)

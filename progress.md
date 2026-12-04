@@ -573,3 +573,46 @@
 - `progress.md`（追加）：记录实施、验证及回滚点。
 
 - 回滚点：`a4800a477ff937f89a8360c27a0a2ccf8387d861`。需要回滚时，先核对清单和当前 diff，保存后续修改；对上述修改、再生和日志路径逐一执行 `git restore --source=a4800a477ff937f89a8360c27a0a2ccf8387d861 --worktree -- <路径>`，再对 4 个新增文件逐一执行 `Remove-Item -LiteralPath '<路径>'`。本轮保留工作区改动。
+
+## 2026-12-04 - Task: Android 自用版客户端内 OTA 更新（阶段 2B）
+
+### What was done
+
+- 接入自建 HTTPS 更新源 `https://8.138.201.116/crossdesk-releases/version.json`，保持零 AndroidX 生产依赖、零 `BuildConfig` 依赖与零 JNI 改动。通过零依赖只读 `PersonalUpdateApkProvider`（`android:authorities="${applicationId}.ota.fileprovider"`、`exported="false"`、`grantUriPermissions="true"`）向系统安装器提供 `cacheDir/ota/` 内的已校验 APK，避免与官方 `cn.crossdesk.mobile` 冲突。
+- 严格校验 `schema_version == 1`、ISO-8601 `published_at`、RFC 8259 JSON token 与重复键、`.apk` 文件名白名单、完整固定 HTTPS 前缀 URL、64 位小写 SHA-256、字节上限及 64 KiB 清单上限；仅按整数 `remote.version_code > localVersionCode`（经 `PackageManager` 读取，兼容 API 26–36）判定新版，绝不降级或凭 `version_name` 误报。
+- 仅在已同意联网授权后每进程静默检查一次；有新版时仅在首页「设置」按钮和设置页「关于」入口亮起轻量小红点，无强制弹窗。「关于」页展示版本、体积、更新说明、进度条、取消按钮与手动检查入口；下载到 `cacheDir/ota/` 后进行流式 + 落盘双阶段 SHA-256/大小校验以及 `PackageManager.getPackageArchiveInfo` 包名/版本号/当前签名证书指纹预检，处理 Android 8.0+ 未知来源授权引导及 OEM 杀进程返回缓存复用；撤回联网授权立即停止检查/下载并熄灭红点；应用启动后台清理过期 `.apk` 与半成品。
+- 仅面向 `platforms.android` 补齐 26 条 12 语言文案并生成资源，递增 Android 安装序号 `crossdeskVersionCode` 为 `10`（`1.7.8 b10`），同步更新离线隐私政策、APK/Manifest/DEX 验包门禁、Android CI JVM 单测门禁及文档。
+
+### Testing
+
+- 基线 `git rev-parse HEAD` 为 `e5238aa841941623a2d7ba75ffcb01bc8b391ecd`；`git diff --check`、保护路径（`deps/submodules/minirtc`、`.github/workflows/build-windows.yml`、`PRIVACY.md`、`apps/desktop`、`apps/ios`、`apps/harmony`）以及 `apps/android/native`、`apps/android/licenses` 的 `git diff --exit-code HEAD -- …` 均退出 0。
+- `python -B localization/generate.py --check`（1065 键、12 语言）与 `python -B scripts/version.py check client`（确认 `1.7.8 / b10`）均退出 0；47 个主源码 Java 文件中的全部 `L10n.tr`/`L10n.format` 键与 `LocalizationKeys.java`（420 键）及 12 份 `strings.xml` 完全对齐。
+- 干跑 `apps/android/scripts/generate_notices.py`（6 份构建文档与更新后 `PRIVACY.md` 逐字节一致）；对 `apps/android/test/verify_apk.py` 执行合成 16 KB 对齐 arm64 APK 验包、隐私失配反例、6 项 DEX 禁域/明文 HTTP 反例、2 项 `verify_ota_manifest` 正例（含 `aapt2` 布尔字面量与 `(type 0x12)` 十六进制形式）与 5 项反例，全部通过；`py_compile` 检查退出 0。
+- `.github/workflows/build-android.yml` 通过 PyYAML 解析，全部 9 段 Shell 脚本经 Git Bash `bash -n` 通过（本机未安装 `actionlint`，未执行 `actionlint` 静态规则检查）。
+- 静态审查 47 个生产 Java、1 个 JVM 单测、12 个仪器测试及 14 份 XML：生产代码零 AndroidX、零 `BuildConfig`、零 TLS 校验绕过、27 组 JNI 方法零改动，静态净化审计确认 `apps/android/` 无官方更新/下载/公告域名回流；使用本机 MSVC 17.14.45 编译并运行 `apps/desktop/tests/repository_structure_test.cpp` 退出 0。
+- 本机无 JDK/Android SDK，未运行 Gradle 编译、`:app:testDebugUnitTest` / `:app:testReleaseUnitTest`、Android 仪器测试或真机 OTA 覆盖升级，留待 GitHub Actions 与真机验收。
+
+### Notes
+
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/PersonalUpdateManifest.java`（新增）：`version.json` v1 严格解析、token/重复键校验、白名单与整数 `version_code` 比较。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/PersonalUpdateClient.java`（新增）：平台默认 TLS `HttpsURLConnection` 清单拉取、禁重定向、64 KiB 分块下载、双阶段 SHA-256 校验与可取消请求。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/PersonalUpdateApkProvider.java`（新增）：零依赖只读 `ContentProvider`，严锁 `cacheDir/ota/<safe>.apk` 路径与符号链接边界。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/PersonalUpdateInstaller.java`（新增）：API 26–36 兼容版本读取、包名/版本/当前签名证书预检与安装/授权 Intent 构造。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/PersonalUpdateManager.java`（新增）：进程级单例状态机、启动静默检查、缓存复用、授权撤回清理与过期包异步清理。
+- `apps/android/test/unit/java/cn/crossdesk/mobile/PersonalUpdateCoreTest.java`（新增）：覆盖清单解析矩阵、版本比较、白名单拦截、环回 TLS 重定向/证书拒收、篡改/取消删 `.part` 的 JVM 单测。
+- `apps/android/test/android/java/cn/crossdesk/mobile/PersonalUpdateInstrumentedTest.java`（新增）：覆盖只读 Provider、路径穿越拒绝、安装 Intent 与隐私门控/撤回的仪器测试。
+- `apps/android/app/src/main/AndroidManifest.xml`（修改）：新增 `REQUEST_INSTALL_PACKAGES` 与 `${applicationId}.ota.fileprovider` 私有只读 Provider 声明。
+- `apps/android/app/build.gradle`（修改）：保持零生产依赖，配置 `test` 源集/资源集与测试期 `junit` / `org.json`。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/CrossDeskApplication.java`（修改）：启动后台异步清理过期 OTA 缓存。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/MobileUi.java`（修改）：新增 `badgeDot()` 轻量红点控件。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/MainActivity.java`（修改）：接入首页设置与设置页关于红点、启动检查、授权撤回联动、未知来源授权返回恢复与旋转状态保持。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/AboutPages.java`（修改）：显示构建号与可原地刷新的 OTA 更新卡片。
+- `apps/android/test/android/java/cn/crossdesk/mobile/PrivacyConsentTest.java`（修改）：隔离启动自动 OTA 检查，保持隐私与信令用例独立。
+- `localization/catalog.json`、`apps/android/app/src/main/java/cn/crossdesk/mobile/LocalizationKeys.java` 与 12 份 `apps/android/app/src/main/res/values*/strings.xml`（修改/再生）：新增 26 条 Android 平台 12 语言 OTA 文案。
+- `apps/android/gradle.properties`（修改）：`crossdeskVersionCode` 由 `9` 递增至 `10`。
+- `apps/android/隐私政策.md`（修改）：中英文如实说明自建更新源 `8.138.201.116` 与授权撤回边界。
+- `apps/android/test/verify_apk.py`（修改）：新增 `verify_ota_manifest` 与 `verify_ota_dex` 门禁。
+- `.github/workflows/build-android.yml`（修改）：Debug/Release 构建同步运行 `:app:testDebugUnitTest` / `:app:testReleaseUnitTest`。
+- `apps/android/README.md`、`docs/安卓自用版构建与交付.md`、`progress.md`（修改/追加）：同步使用说明、真机 OTA 验收步骤与实施记录。
+
+- 回滚点：`e5238aa841941623a2d7ba75ffcb01bc8b391ecd`。需要回滚时，先保存后续改动，对上述修改/再生路径执行 `git restore --source=e5238aa841941623a2d7ba75ffcb01bc8b391ecd --worktree -- <路径>`，并删除 7 个新增文件。本轮保留工作区未提交改动。
