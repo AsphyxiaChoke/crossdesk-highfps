@@ -452,3 +452,186 @@
 - `progress.md`：追加五批次实施、验证与回滚记录。
 - 回滚点为批次 5 开始前。先撤回更晚的批次，再在仓库根运行 `git apply --reverse --check "D:\CrossDesk-stage2-verify\rollback-batch5.patch"`；退出 0 后运行 `git apply --reverse "D:\CrossDesk-stage2-verify\rollback-batch5.patch"`。
 - 全部回滚可使用 `D:\CrossDesk-stage2-verify\rollback-stage2.patch`，同样先做反向检查。源码补丁不触及真实安装和用户资料。
+
+## 2026-12-04 - Task: 官方修复阶段 2，批次 1：P0 首帧与静止画面恢复
+
+### What was done
+
+- 补回设备 ID 控制端的视频接收回调；控制端只注册收看所需流。显示窗口独立记录渲染完成的唤醒，消费一次后清除，后续静止帧仍可触发同步。
+
+### Testing
+
+- `connection_status_protocol_test`：标准构建/运行、CUDA 构建/运行 = 0 / 0 / 0 / 0。
+- `slint_stream_render_test`：标准构建/运行、CUDA 构建/运行 = 0 / 0 / 0 / 0。
+- P0-A 是源码断言；P0-B 使用实际 Presenter 及模拟渲染完成，不涉及真实 GPU。
+
+### Notes
+
+- `apps/desktop/src/gui/runtime/connection_runtime.cpp`：为 viewer 设置接收回调，并注册零条本地显示发送流。
+- `apps/desktop/src/gui/runtime/gui_runtime.cpp`：被控连接模板明确不订阅视频帧。
+- `apps/desktop/src/gui/rendering/slint_video_presenter.cpp`：用 release/acquire 同步每窗渲染完成与待刷新状态。
+- `apps/desktop/src/gui/rendering/slint_video_presenter.h`：声明仅测试构建使用的渲染完成模拟入口。
+- `apps/desktop/tests/connection_status_protocol_test.cpp`：锁定 viewer 回调位置、参数构造及零发送显示流。
+- `apps/desktop/tests/slint_stream_render_test.cpp`：测试首帧唤醒、刷新清零、第二帧和跨窗口隔离。
+- `apps/desktop/xmake/targets.lua`：让 Windows 离屏流测试编译同一套 Presenter 及它所需的标准和 CUDA 头文件。
+- 回滚点为 `b20d62d8346a6ba0a6712f952905eb98758b31cd`；先执行 `git apply --reverse --check "D:\cd1204\rollback-1204.patch"`，退出 0 后去掉 --check 撤回本轮源码和文档。保留进度日志历史。
+
+## 2026-12-04 - Task: 官方修复阶段 2，批次 2：MiniRTC 五笔源码移植
+
+### What was done
+
+- 先逐文件并入 9096c8b、aa3f9c9，再并入 0ff622d、5daea15、967a55b。RTP 入站去重、Quick Sync 动态参数、H.265 超时中止与上报落地；保留 8M/12M/144 FPS、I444/Ex API、饱和统计和解码门控。
+
+### Testing
+
+- `io_statistics_bitrate_test`：标准构建/运行、CUDA 构建/运行 = 0 / 0 / 0 / 0。
+- `video_decode_gate_test`：标准构建/运行、CUDA 构建/运行 = 0 / 0 / 0 / 0。
+- `video_callback_lifetime_test`：标准构建/运行、CUDA 构建/运行 = 0 / 0 / 0 / 0。
+- 标准/CUDA 真实构建 MiniRTC。饱和统计和解码门控测试见上。
+
+### Notes
+
+- `deps/submodules/minirtc/src/api/minirtc.h`：在流量回调末尾补充持续 H.265 超时的流 ID。
+- `deps/submodules/minirtc/src/media/media_codec.h`：增加帧率原地更新和超时查询的虚接口，保留原档位和色度选项。
+- `deps/submodules/minirtc/src/media/video/encode/wmf/windows_capture_encoder.cpp`：原地更新帧率上限时校验 I444，并转报编码器状态。
+- `deps/submodules/minirtc/src/media/video/encode/wmf/wmf_video_encoder.cpp`：合入驱动缓冲重试、Quick Sync 调优、动态码率与 HEVC 连续超时控制。
+- `deps/submodules/minirtc/src/media/video/encode/wmf/wmf_video_encoder.h`：声明帧率限制更新和持久超时查询。
+- `deps/submodules/minirtc/src/transport/channel/audio_channel_receive.cpp`：删除音频通道入口的重复字节计数。
+- `deps/submodules/minirtc/src/transport/channel/rtp_video_receiver.cpp`：归一视频 RTP 字节与包数的统计入口。
+- `deps/submodules/minirtc/src/transport/channel/rtp_video_receiver.h`：去掉对照上游已不再使用的重复计数状态。
+- `deps/submodules/minirtc/src/transport/channel/video_channel_receive.cpp`：删除视频通道入口的重复字节计数。
+- `deps/submodules/minirtc/src/transport/ice_transport_controller.cpp`：帧率快速路径比较色度，汇总最近捕获流的 HEVC 超时。
+- `deps/submodules/minirtc/xmake.lua`：把已有饱和码率测试注册为可独立运行的构建目标。
+- 回滚点为 `b20d62d8346a6ba0a6712f952905eb98758b31cd`；先执行 `git apply --reverse --check "D:\cd1204\rollback-1204.patch"`，退出 0 后去掉 --check 撤回本轮源码和文档。保留进度日志历史。
+
+## 2026-12-04 - Task: 官方修复阶段 2，批次 3：桌面文案统一生成
+
+### What was done
+
+- 为渲染器、配对和持续 H.265 超时补充四条桌面文案（12 种语言），保持 Slint 固定索引表与移动资源无差异。
+
+### Testing
+
+- python -B localization/generate.py --check 退出 0；固定 Slint 索引块与移动端保护路径无差异。
+
+### Notes
+
+- `localization/catalog.json`：登记四条及其桌面目标，不改移动端清单或 Slint 索引表。
+- `apps/desktop/src/gui/assets/localization/localization_data.h`：运行生成器得到桌面文案资源。
+- 回滚点为 `b20d62d8346a6ba0a6712f952905eb98758b31cd`；先执行 `git apply --reverse --check "D:\cd1204\rollback-1204.patch"`，退出 0 后去掉 --check 撤回本轮源码和文档。保留进度日志历史。
+
+## 2026-12-04 - Task: 官方修复阶段 2，批次 4：Windows 键盘、采集和安装目录
+
+### What was done
+
+- 补齐 MinGW Unicode 家目录，修复 Num Lock、左右修饰键和 Caps Lock 事件。Windows 采集异步停止期间保护辅屏，多显卡环境补充 GDI 回退。x64 首装使用 Program Files，保留旧安装路径和清理脚本。
+
+### Testing
+
+- `windows_keyboard_capturer_test`：标准构建/运行、CUDA 构建/运行 = 0 / 0 / 0 / 0。
+- `windows_mouse_controller_safety_test`：标准构建/运行、CUDA 构建/运行 = 0 / 0 / 0 / 0。
+- `macos_keyboard_modifier_state_test`：标准构建/运行、CUDA 构建/运行 = 0 / 0 / 0 / 0。
+- `windows_manifest_resource_test`：标准构建/运行、CUDA 构建/运行 = 0 / 0 / 0 / 0。
+- Slint 八补丁顺序应用退出 0；标准/CUDA WGC 五导出及 ScreenCapturer 17 槽一致。
+
+### Notes
+
+- `apps/desktop/scripts/windows/nsis_script.nsi`：将首次安装目录设为 Program Files 64 位，保留 InstallDirRegKey。
+- `apps/desktop/src/platform/macos/input/keyboard/keyboard_capturer.cpp`：根据左右修饰键状态清理丢失的释放事件。
+- `apps/desktop/src/platform/macos/input/keyboard/keyboard_capturer.h`：同步 macOS 修饰键状态结构。
+- `apps/desktop/tests/windows_keyboard_capturer_test.cpp`：覆盖 Num Lock、左右修饰键和普通扫描码。
+- `apps/desktop/src/platform/windows/input/windows_keyboard_input.h`：集中定义普通键、特殊键、左右修饰键的注入编码。
+- `apps/desktop/src/platform/windows/input/keyboard/keyboard_capturer.cpp`：复用键盘注入构造，并保留左右原生按键的标识。
+- `apps/desktop/src/platform/windows/service/session_helper_main.cpp`：服务会话使用同一键盘构造，避免行为差异。
+- `apps/desktop/src/platform/windows/screen_capturer/screen_capturer_dxgi.cpp`：标记 Intel/NVIDIA DXGI 不支持时的 GDI 回退。
+- `apps/desktop/src/platform/windows/screen_capturer/screen_capturer_dxgi.h`：保存请求回退的采集后端并保留 I444 状态。
+- `apps/desktop/src/platform/windows/screen_capturer/screen_capturer_win.cpp`：将采集停止交给既有采集任务，清理辅路后再释放后端。
+- `apps/desktop/src/platform/windows/screen_capturer/screen_capturer_win.h`：通过非虚 TryStop 与管理任务暴露异步停止进度。
+- `apps/desktop/src/gui/features/devices/session_device_manager.cpp`：异步等待时持续处理 UI，保护多屏不被提前拉起。
+- `apps/desktop/src/gui/features/devices/session_device_manager.h`：保存当前采集停止状态。
+- `apps/desktop/src/gui/features/input/keyboard_controller.cpp`：恢复 Linux Caps Lock 抬起与左右键转换。
+- `apps/desktop/src/gui/features/input/remote_input_dispatcher.cpp`：查询排队、运行和阻塞的输入任务。
+- `apps/desktop/src/gui/features/input/remote_input_dispatcher.h`：暴露完整待处理输入查询。
+- `deps/thirdparty/slint/xmake.lua`：为 Linux 登记两个精确哈希的补丁。
+- `deps/thirdparty/slint/patches/1.17.1-winit-caps-lock.patch`：恢复 Linux Caps Lock，原样保留 Unix LF。
+- `deps/thirdparty/slint/patches/1.17.1-winit-right-alt.patch`：区分右 Alt，原样保留 Unix LF。
+- `libs/controller/src/file_browser.cpp`：补齐 MinGW 主目录环境变量的宽字符读取。
+- 回滚点为 `b20d62d8346a6ba0a6712f952905eb98758b31cd`；先执行 `git apply --reverse --check "D:\cd1204\rollback-1204.patch"`，退出 0 后去掉 --check 撤回本轮源码和文档。保留进度日志历史。
+
+## 2026-12-04 - Task: 官方修复阶段 2，批次 5：渲染器、配对与持续编码警告
+
+### What was done
+
+- 沿用环境变量优先的 Slint 选择，为 Win10 Radeon 自动规避工具条闪烁。配对拒绝给出下一步；视频设置等确认时保留请求。H.265 持续超时仅提示对应显示器窗口，避开 UU 工具条，不由 3 秒定时器自动隐藏。
+
+### Testing
+
+- `crossdesk_wire_test`：标准构建/运行、CUDA 构建/运行 = 0 / 0 / 0 / 0。
+- `remote_stream_preferences_test`：标准构建/运行、CUDA 构建/运行 = 0 / 0 / 0 / 0。
+- `slint_ui_smoke_test`：标准构建/运行、CUDA 构建/运行 = 0 / 0 / 0 / 0。
+- `slint_popup_render_test`：标准构建/运行、CUDA 构建/运行 = 0 / 0 / 0 / 0。
+- 设置、配对、持久编码提示与上一版基础界面均完成离屏检查，厂商 GPU 与双机留待实机。
+
+### Notes
+
+- `apps/desktop/src/config_center/config_center.cpp`：读取并原子持久化渲染后端设置。
+- `apps/desktop/src/config_center/config_center.h`：声明渲染后端的读写接口。
+- `apps/desktop/src/config_center/slint_backend_preference.h`：定义三个渲染后端选项和存储值。
+- `apps/desktop/tests/remote_stream_preferences_test.cpp`：覆盖默认后端、持久化与未知值回退。
+- `apps/desktop/tests/slint_ui_smoke_test.cpp`：验证设置项、配对和编码警告属性。
+- `apps/desktop/src/platform/windows/gui/slint_backend.cpp`：按覆盖顺序选择后端，并处理 Radeon 探针结果。
+- `apps/desktop/src/platform/windows/gui/slint_backend.h`：对接后端选择和探针返回码。
+- `apps/desktop/src/platform/windows/gui/slint_renderer_probe.cpp`：检测符合闪烁回退条件的 Win10 Radeon 环境。
+- `apps/desktop/src/gui/application/gui_application.cpp`：协调主窗设置、配对拒绝、待确认设置和每显示器编码提示。
+- `apps/desktop/src/gui/runtime/device_trust_runtime.cpp`：对明确支持的未信任对端发送配对提示，并保留有界拒绝流程。
+- `apps/desktop/src/gui/runtime/gui_runtime.h`：记录对端的拒绝通知能力及关闭期限。
+- `apps/desktop/src/gui/runtime/net_traffic_stats_cache.h`：缓存远端编码器与持续超时流。
+- `apps/desktop/src/gui/runtime/peer_data_callbacks.cpp`：读入远端超时状态供窗口匹配。
+- `apps/desktop/src/gui/runtime/peer_event_handler.cpp`：随现有码率报告发送持续 H.265 超时流。
+- `apps/desktop/src/gui/runtime/remote_session.h`：记录配对拒绝状态。
+- `apps/desktop/src/gui/ui/main_window.slint`：渲染后端设置和配对提示绑定至主窗。
+- `apps/desktop/src/gui/ui/settings_controls.slint`：复用设置行的提示区域。
+- `apps/desktop/src/gui/ui/stream_window.slint`：将持续编码提示放在 UU 工具条下面。
+- `apps/desktop/src/gui/ui/trusted_devices.slint`：为配对指引暴露翻译属性。
+- `apps/desktop/src/gui/ui/ui_localization.h`：从生成资源填充渲染器与配对文案。
+- `libs/wire/include/remote_action.h`：扩展视频编码状态可选字段。
+- `libs/wire/src/remote_action.cpp`：验证、读取和发送有界的超时流 ID。
+- `libs/wire/tests/wire_test.cpp`：验证新旧消息往返及无效流 ID。
+- 回滚点为 `b20d62d8346a6ba0a6712f952905eb98758b31cd`；先执行 `git apply --reverse --check "D:\cd1204\rollback-1204.patch"`，退出 0 后去掉 --check 撤回本轮源码和文档。保留进度日志历史。
+
+## 2026-12-04 - Task: 官方修复阶段 2，批次 6：文件任务分组、单卡通知与整体验收
+
+### What was done
+
+- 归并同次文件操作和分片进度，取消首块前的预留，归档断线任务。保留 10 万条传输上限、六路发送、CF_HDROP、目录分页和仅文件直连；每次刷新最多展示 256 个顶层及共 256 个展开子项。使用单一进度卡显示汇总并进入任务列表。
+
+### Testing
+
+- `clipboard_file_sync_test`：标准构建/运行、CUDA 构建/运行 = 0 / 0 / 0 / 0。
+- `slint_ui_smoke_test`：标准构建/运行、CUDA 构建/运行 = 0 / 0 / 0 / 0。
+- `repository_structure_test`：标准构建/运行、CUDA 构建/运行 = 0 / 0 / 0 / 0。
+- `path_manager_portable_test`：标准构建/运行、CUDA 构建/运行 = 0 / 0 / 0 / 0。
+- 四种 Windows x64 Release 配置、制包与 30 项测试的逐项退出码见阶段 2 仓外报告；git diff --check 退出 0。
+
+### Notes
+
+- `apps/desktop/src/gui/application/gui_application.cpp`：以 150 ms 节流汇总本地传输并复用同一通知窗。
+- `apps/desktop/src/gui/application/gui_application.h`：为文件管理器增加直接展开任务区的参数。
+- `apps/desktop/src/gui/features/file_transfer/file_browser_window.cpp`：生成优先展示进行中和失败项的有界分组任务模型。
+- `apps/desktop/src/gui/features/file_transfer/file_browser_window.h`：声明分组行、展开状态与刷新接口。
+- `apps/desktop/src/gui/features/file_transfer/file_transfer_manager.cpp`：按同一父任务累计分片，跟踪预留、完成、取消及断线结果。
+- `apps/desktop/src/gui/features/file_transfer/file_transfer_manager.h`：声明批次与接收预留行的管理接口。
+- `apps/desktop/src/gui/runtime/connection_runtime.cpp`：关闭远程会话时保留可汇总的传输记录。
+- `apps/desktop/src/gui/runtime/remote_session.h`：记录任务父组、分片统计和请求标识。
+- `apps/desktop/src/gui/ui/file_browser.slint`：为任务增加展开按钮、子行和缩进。
+- `apps/desktop/src/gui/ui/file_transfer_notification.slint`：让有文件管理能力的通知卡可以打开详情。
+- `apps/desktop/src/tools/file_transfer.h`：向文件管理器提供接收取消入口。
+- `apps/desktop/tests/clipboard_file_sync_test.cpp`：验证单批、257 条分片、旧对端、4097 个实际文件和首块前取消。
+- `apps/desktop/tests/slint_ui_smoke_test.cpp`：验证分组属性和进度卡详情回调。
+- `apps/desktop/xmake/targets.lua`：让文件传输测试链接实际 FileBrowser 实现。
+- `libs/controller/include/file_browser.h`：新增进度回调，保留旧版四参构造。
+- `libs/controller/include/file_transfer_core.h`：被取消的未开传预留也报告结束状态。
+- `libs/controller/src/file_browser.cpp`：保持分片预算，为单批和子批带上进度信息并支持旧端。
+- `docs/自用纯净版使用与验收.md`：补充安装目录、显示和输入、分组传输及实机验证步骤。
+- `progress.md`：在末尾追加本轮六条记录与回滚点。
+- 回滚点为 `b20d62d8346a6ba0a6712f952905eb98758b31cd`；先执行 `git apply --reverse --check "D:\cd1204\rollback-1204.patch"`，退出 0 后去掉 --check 撤回本轮源码和文档。保留进度日志历史。

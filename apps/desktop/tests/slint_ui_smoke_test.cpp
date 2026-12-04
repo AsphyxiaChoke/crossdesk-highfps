@@ -889,6 +889,41 @@ int main() {
       return 3;
     }
   }
+  window->set_slint_backend_options(std::make_shared<slint::VectorModel<slint::SharedString>>(
+      std::vector<slint::SharedString>{"Automatic", "Software"}));
+  window->set_slint_backend_index(1);
+  assert(window->get_slint_backend_options()->row_count() == 2);
+  assert(window->get_slint_backend_index() == 1);
+  window->set_untrusted_target("123 456 789");
+  assert(window->get_untrusted_target() == "123 456 789");
+  window->set_untrusted_target("");
+  stream->set_encoder_warning("HEVC encoder timeout");
+  assert(stream->get_encoder_warning() == "HEVC encoder timeout");
+  stream->set_encoder_warning("");
+
+  auto browser = crossdesk::ui::FileBrowserWindow::create();
+  crossdesk::ui::BrowserTask group{}, child{};
+  group.id = 7;
+  group.group = group.expanded = true;
+  child.child = true;
+  browser->set_tasks(std::make_shared<slint::VectorModel<crossdesk::ui::BrowserTask>>(
+      std::vector<crossdesk::ui::BrowserTask>{group, child}));
+  assert(browser->get_tasks()->row_data(0)->group && browser->get_tasks()->row_data(0)->expanded);
+  assert(browser->get_tasks()->row_data(1)->child);
+  int expanded_id = 0;
+  browser->on_toggle_task([&](int id) { expanded_id = id; });
+  browser->invoke_toggle_task(7);
+  assert(expanded_id == 7);
+
+  auto transfer_notice = crossdesk::ui::FileTransferNotification::create();
+  assert(RegisterFontAwesome(transfer_notice->window()));
+  bool opened = false;
+  transfer_notice->on_open_requested([&] { opened = true; });
+  transfer_notice->set_can_open(true);
+  assert(transfer_notice->get_can_open());
+  transfer_notice->invoke_open_requested();
+  assert(opened);
+
   window->set_settings_open(true);
   window->set_about_open(true);
   assert(window->get_settings_open());

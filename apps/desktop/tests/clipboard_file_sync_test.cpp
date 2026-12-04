@@ -1,5 +1,7 @@
 #include "clipboard_file_transfer.h"
+#include "file_browser.h"
 
+#include <algorithm>
 #include <atomic>
 #include <fstream>
 #include <iostream>
@@ -251,6 +253,126 @@ bool CheckRegularTransfer() {
                "禁用剪贴板时，文件管理器仍须完成独立文件传输");
 }
 
+bool CheckTrackedDownloads() {
+  using crossdesk::FileBrowser;
+  using Json = FileBrowser::Json;
+  constexpr auto peer = "fixture";
+  std::mutex mutex;
+  std::condition_variable changed;
+  std::vector<std::pair<std::string, size_t>> requests;
+  size_t batch_count = 0;
+  bool tracked_results = true, legacy = false;
+  FileBrowser* endpoint = nullptr;
+  FileBrowser browser(
+      [&](const std::string&, const Json& request) {
+        const auto token = request.at("transfer_id").get<std::string>();
+        Json reply{{"op", "reply"}, {"version", 1}, {"id", request.at("id")}, {"ok", true}};
+        if (token != "legacy") reply["transfer_id"] = token;
+        {
+          std::lock_guard lock(mutex);
+          requests.emplace_back(token, request.at("paths").size());
+          tracked_results &= request.value("file_results", false);
+          changed.notify_one();
+        }
+        endpoint->Handle(peer, std::move(reply));
+        return true;
+      }, {}, {}, {}, {},
+      [&](const std::string&, const Json& event) {
+        std::lock_guard lock(mutex);
+        if (event.value("op", "") == "batches" && event.at("transfer_id") == "multi")
+          batch_count = event.at("count").get<size_t>();
+        if (event.value("op", "") == "legacy" && event.at("transfer_id") == "legacy") legacy = true;
+        changed.notify_one();
+      });
+  endpoint = &browser;
+  std::vector<std::string> paths;
+  for (size_t i = 0; i < 257; ++i) paths.push_back("/source/" + std::to_string(i));
+  if (!browser.Copy(peer, {"/source.txt"}, "/receive", true, "one") ||
+      !browser.Copy(peer, paths, "/receive", true, "multi") ||
+      !browser.Copy(peer, {"/old.txt"}, "/receive", true, "legacy")) return false;
+  std::unique_lock lock(mutex);
+  const bool settled = changed.wait_for(lock, 10s, [&] { return requests.size() == 4 && legacy; });
+  lock.unlock();
+  browser.Stop();
+  const auto has = [&](const char* token, size_t count) {
+    return std::find(requests.begin(), requests.end(),
+                     std::pair<std::string, size_t>{token, count}) != requests.end();
+  };
+  return Check(settled && tracked_results && batch_count == 2 &&
+      has("one", 1) && has("multi/0", 256) && has("multi/1", 1) && has("legacy", 1),
+      "单批不加后缀，多批按编号回传，未回显批次的对端走兼容路径");
+}
+
+bool CheckLargeUploadPlan() {
+  namespace fs = std::filesystem;
+  using namespace crossdesk;
+  using Json = FileBrowser::Json;
+  constexpr size_t count = kMaxTransferTopLevelPaths + 1;
+  static_assert(kMaxTransferFiles == 100000);
+  ClipboardFilePromise::Files temp;
+  temp.directory = fs::temp_directory_path() / ("crossdesk-file-batch-test-" +
+      std::to_string(file_transfer::Session::Clock::now().time_since_epoch().count()));
+  if (!fs::create_directory(temp.directory)) return false;
+  for (size_t i = 0; i < count; ++i) {
+    std::ofstream file(temp.directory / (std::to_string(i) + ".txt"), std::ios::binary);
+    if (!(file << 'a')) return false;
+  }
+  const auto source = temp.directory.u8string();
+  constexpr auto peer = "fixture";
+  std::mutex mutex;
+  std::condition_variable changed;
+  bool prepared = true, plan = false, queued = false;
+  size_t enqueued = 0;
+  FileBrowser* endpoint = nullptr;
+  FileBrowser browser(
+      [&](const std::string&, const Json& request) {
+        prepared &= request.at("op") == "prepare" && request.at("transfer_id") == "large" &&
+            request.at("file_count") == count && request.at("total_bytes") == count;
+        for (const auto& item : request.at("items"))
+          if (item.at("file_id") != 0)
+            prepared &= item.at("size") == 1 && item.at("name").is_string();
+        endpoint->Handle(peer, {{"version", 1}, {"op", "reply"}, {"id", request.at("id")}, {"ok", true}});
+        return true;
+      }, {}, {}, {},
+      [&](const std::string&, const std::string&, uint32_t id, const std::string& token, bool requested) {
+        prepared &= id && token == "large" && !requested;
+        ++enqueued;
+        return true;
+      },
+      [&](const std::string&, const Json& event) {
+        if (event.value("op", "") == "plan")
+          plan = event.at("file_count") == count && event.at("total_bytes") == count;
+        if (event.value("message", "") == "queued") {
+          std::lock_guard lock(mutex);
+          queued = true;
+          changed.notify_one();
+        }
+      });
+  endpoint = &browser;
+  if (!browser.Copy(peer, {std::string(source.begin(), source.end())}, "/receive", false, "large"))
+    return false;
+  std::unique_lock lock(mutex);
+  const bool settled = changed.wait_for(lock, 25s, [&] { return queued; });
+  lock.unlock();
+  browser.Stop();
+  return Check(settled && prepared && plan && enqueued == count,
+               "上传超过 4096 个子文件时须保留完整清单、字节统计和入队回调");
+}
+
+bool CheckCancelBeforeFirstChunk() {
+  using namespace crossdesk;
+  using namespace file_transfer;
+  std::vector<ReceiveState> seen;
+  Session receiver({}, {}, {}, [&](const ReceiveState& state) { seen.push_back(state); });
+  const auto id = Session::NextFileId();
+  if (!receiver.ReserveDirectory(id, std::filesystem::temp_directory_path())) return false;
+  receiver.CancelReceive(id);
+  receiver.CancelReceive(id);
+  return Check(seen.size() == 1 && seen.front().id == id &&
+      seen.front().status == ReceiveStatus::Cancelled && !receiver.HasPendingReceive(),
+      "首块到达前取消必须恰好回报一次，并释放目标目录预留");
+}
+
 }  // namespace
 
 int main() {
@@ -261,5 +383,8 @@ int main() {
   ok &= CheckReadyCloseRace(true);
   ok &= CheckOutgoingRevocation();
   ok &= !sync_enabled && CheckRegularTransfer();
+  ok &= CheckTrackedDownloads();
+  ok &= CheckLargeUploadPlan();
+  ok &= CheckCancelBeforeFirstChunk();
   return ok ? 0 : 1;
 }

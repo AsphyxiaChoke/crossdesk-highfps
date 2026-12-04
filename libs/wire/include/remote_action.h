@@ -245,6 +245,7 @@ struct GamepadState {
 
 struct VideoCodecStatus {
   char encoder[128];
+  char hevc_timeout_stream[128];
 };
 
 inline constexpr int kSupportedVideoFrameRates[] = {30, 60, 90, 120, 144};

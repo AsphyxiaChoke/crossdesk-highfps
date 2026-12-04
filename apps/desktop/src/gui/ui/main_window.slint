@@ -10,7 +10,7 @@ import { GalleryStrings } from "device_strings.slint";
 import { DeviceCardStyle } from "device_card_actions.slint";
 import { GalleryMenuButton, GalleryMenuItem } from "gallery_menu_button.slint";
 import { DeviceGroupDialog, DeviceGroupOption } from "device_group_dialog.slint";
-import { SettingsDialog, SettingsButton, SettingsSelect, SettingsGroup, SettingsRow, SettingsToggleRow, SettingsHintToggleRow } from "settings_controls.slint";
+import { SettingsDialog, SettingsButton, SettingsSelect, SettingsGroup, SettingsRow, SettingsToggleRow, SettingsHintArea, SettingsHintToggleRow } from "settings_controls.slint";
 import { GroupFilter } from "group_filter.slint";
 import { ScrollView } from "std-widgets.slint";
 import { RoundedLineEdit } from "rounded_line_edit.slint";
@@ -109,6 +109,8 @@ component CopyButton inherits WorkbenchButton {
 }
 
 export global UiStrings {
+    in-out property <string> slint-backend: "Slint renderer";
+    in-out property <string> slint-backend-hint;
     in-out property <string> window-minimize: "Minimize";
     in-out property <string> window-close: "Close window";
     in-out property <string> local-desktop: "Local Desktop";
@@ -681,6 +683,7 @@ export component MainWindow inherits Window {
     }
     in property <string> current-version: "";
     in-out property <string> offline-warning: "";
+    in-out property <string> untrusted-target;
     in-out property <string> config-warning: "";
     in property <bool> connection-dialog-open: false;
     in property <string> connection-status-text: "";
@@ -708,6 +711,8 @@ export component MainWindow inherits Window {
 
     in-out property <int> language-index: 12;
     in property <[string]> language-options;
+    in property <[string]> slint-backend-options;
+    in-out property <int> slint-backend-index: 0;
     in-out property <int> codec-index: 0;
     in-out property <bool> ip-direct-enabled-draft: true;
     in-out property <bool> lan-listen-all-draft: true;
@@ -852,7 +857,7 @@ export component MainWindow inherits Window {
         && !root.device-group-open && !root.connection-dialog-open && !root.lan-open
         && !root.permission-dialog-open && !root.wayland-notice-open
         && !root.portable-service-dialog-open && !root.portable-service-suppressed-notice-open
-        && root.offline-warning == "" && root.lan-access-warning == "";
+        && root.offline-warning == "" && root.untrusted-target == "" && root.lan-access-warning == "";
     in-out property <bool> reset-password-open: false;
     changed reset-password-open => {
         root.new-password-input = "";
@@ -2666,16 +2671,41 @@ export component MainWindow inherits Window {
     }
 
     // Offline/error warning modal.
-    if root.offline-warning != "": Rectangle {
+    if root.offline-warning != "" || root.untrusted-target != "": Rectangle {
         background: #00000042;
         z: 39;
         TouchArea { clicked => { focus-sink.focus(); } }
         DialogSurface {
-            x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; width: 270px; height: 150px;
-            VerticalLayout {
-                padding: 20px; spacing: 18px;
-                DialogPromptText { prompt: root.offline-warning; }
-                PrimaryButton { text: UiStrings.ok; clicked => { root.offline-warning = ""; } }
+            private property <bool> pairing: root.offline-warning == "";
+            x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+            width: min(self.pairing ? 360px : 270px, parent.width - 32px);
+            height: max(self.pairing ? 0px : 150px, warning-body.y + warning-body.height + 18px + dismiss.height + 20px);
+            target-label := Text {
+                visible: parent.pairing;
+                x: 20px; y: 20px; width: parent.width - 40px; height: self.preferred-height;
+                text: root.untrusted-target;
+                color: WorkbenchStyle.text; font-size: 15px; font-weight: 600;
+                horizontal-alignment: center; wrap: word-wrap;
+            }
+            warning-body := Text {
+                x: 20px;
+                y: target-label.visible ? target-label.y + target-label.height + 10px
+                    : parent.pairing ? 20px : 30px;
+                width: parent.width - 40px; height: self.preferred-height;
+                text: parent.pairing ? TrustStrings.pairing-required : root.offline-warning;
+                color: WorkbenchStyle.text;
+                font-size: parent.pairing ? 14px : ImGuiFontStyle.base;
+                font-family: parent.pairing ? "CrossDesk Message Spacing" : root.default-font-family;
+                horizontal-alignment: center; wrap: word-wrap;
+            }
+            dismiss := PrimaryButton {
+                x: 20px; y: parent.height - self.height - 20px;
+                width: parent.width - 40px; height: 32px;
+                text: UiStrings.ok;
+                clicked => {
+                    if root.offline-warning != "" { root.offline-warning = ""; }
+                    else { root.untrusted-target = ""; }
+                }
             }
         }
     }
@@ -2921,10 +2951,26 @@ export component MainWindow inherits Window {
                         padding-right: settings-dialog.scrollbar-gutter; padding-bottom: 4px;
                         spacing: 14px;
                         SettingsGroup {
-                            title: GalleryStrings.texts[114]; rows: 1;
+                            title: GalleryStrings.texts[114]; rows: root.slint-backend-options.length > 0 ? 2 : 1;
                             SettingsRow {
-                                label: UiStrings.language; divider: false;
+                                label: UiStrings.language; divider: root.slint-backend-options.length > 0;
                                 SettingsSelect { x: parent.width - 192px; y: 4px; width: 180px; model: root.language-options; current-index <=> root.language-index; }
+                            }
+                            if root.slint-backend-options.length > 0: SettingsHintArea {
+                                hover-changed(show, px, py) => {
+                                    root.update-toggle-hint(UiStrings.slint-backend-hint, show, px, py);
+                                }
+                                SettingsRow {
+                                    width: parent.width; label: UiStrings.slint-backend; divider: false;
+                                    label-reserve: backend-select.width + 28px;
+                                    backend-select := SettingsSelect {
+                                        x: parent.width - self.width - 12px; y: 4px; width: 150px;
+                                        accessible-label: UiStrings.slint-backend;
+                                        accessible-description: UiStrings.slint-backend-hint;
+                                        model: root.slint-backend-options;
+                                        current-index <=> root.slint-backend-index;
+                                    }
+                                }
                             }
                         }
                         SettingsGroup {

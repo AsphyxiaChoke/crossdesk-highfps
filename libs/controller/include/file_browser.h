@@ -40,15 +40,20 @@ class FileBrowser {
   using Json = nlohmann::json;
   using Send = std::function<bool(const std::string&, const Json&)>;
   using Enqueue = std::function<bool(const std::string&, const std::string&, uint32_t)>;
+  using EnqueueTracked = std::function<bool(const std::string&, const std::string&, uint32_t,
+                                            const std::string&, bool)>;
+  using Observe = std::function<void(const std::string&, const Json&)>;
   using Reserve = std::function<bool(const std::string&, uint32_t, const std::filesystem::path&)>;
   using Cancel = std::function<bool(const std::string&, uint32_t)>;
   struct Event { uint32_t id; Json result; size_t copy_batches = 0; };
   FileBrowser(Send send, Enqueue enqueue, Reserve reserve, Cancel cancel = {});
+  FileBrowser(Send send, Enqueue enqueue, Reserve reserve, Cancel cancel,
+              EnqueueTracked enqueue_tracked, Observe observe);
   ~FileBrowser();
   uint32_t List(const std::string& peer, const std::string& path, bool local);
   void CancelList(const std::string& peer, uint32_t id);
-  void Copy(const std::string& peer, const std::vector<std::string>& paths,
-            const std::string& destination, bool download);
+  bool Copy(const std::string& peer, const std::vector<std::string>& paths,
+            const std::string& destination, bool download, const std::string& transfer_id = {});
   bool HasCopyPreparation(const std::string& peer);
   void CancelTransfer(const std::string& peer, uint32_t id);
   uint32_t CreateDirectory(const std::string& peer, const std::string& parent_dir,
@@ -90,15 +95,16 @@ class FileBrowser {
   };
   struct DownloadJob {
     std::vector<Json> batches;
-    std::string destination;
-    size_t next = 0;
+    std::string destination, transfer_id;
+    size_t batch_index = 0;
   };
-  struct UploadItem { uint32_t id; std::string path, directory; };
+  struct UploadItem { uint32_t id; std::string path, directory; uint64_t size = 0; };
   struct UploadJob {
     std::vector<UploadItem> files;
-    size_t next = 0;
+    size_t next = 0, file_count = 0;
+    uint64_t total_bytes = 0;
     std::string destination;
-    bool notify_peer = false;
+    bool notify_peer = false, file_results = false;
     std::string transfer_id;
   };
   struct RemoveJob {
@@ -133,6 +139,8 @@ class FileBrowser {
   Enqueue enqueue_;
   Reserve reserve_;
   Cancel cancel_;
+  EnqueueTracked enqueue_tracked_;
+  Observe observe_;
   std::mutex mutex_;
   std::condition_variable wake_;
   bool stopping_ = false;

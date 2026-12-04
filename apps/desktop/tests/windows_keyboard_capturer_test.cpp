@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "keyboard_state.h"
+#include "windows_keyboard_input.h"
 
 namespace mock {
 
@@ -168,6 +169,24 @@ void Run(int key) {
 }  // namespace
 
 int main() {
+  mock::scenario = "keyboard injection metadata";
+  for (bool down : {true, false}) {
+    const INPUT num_lock = crossdesk::BuildWindowsKeyboardInput(VK_NUMLOCK, down, 0x45, true);
+    mock::Expect(num_lock.ki.wVk == VK_NUMLOCK && num_lock.ki.wScan == 0x45 &&
+                     num_lock.ki.dwFlags == (KEYEVENTF_EXTENDEDKEY | (down ? 0 : KEYEVENTF_KEYUP)),
+                 "Num Lock must carry the virtual key and E0 scan metadata");
+  }
+  for (int key : {VK_LSHIFT, VK_RSHIFT, VK_LCONTROL, VK_RCONTROL,
+                  VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN}) {
+    const UINT scan = MapVirtualKeyW(static_cast<UINT>(key), MAPVK_VK_TO_VSC_EX);
+    const INPUT modifier = crossdesk::BuildWindowsKeyboardInput(key, true, scan & 0xff, (scan & 0xff00) != 0);
+    mock::Expect(modifier.ki.wVk == key && !(modifier.ki.dwFlags & KEYEVENTF_SCANCODE),
+                 "left and right modifiers must keep their virtual keys");
+  }
+  const INPUT ordinary = crossdesk::BuildWindowsKeyboardInput('A', false, 0x1e, false);
+  mock::Expect(ordinary.ki.wVk == 0 && ordinary.ki.wScan == 0x1e &&
+                   ordinary.ki.dwFlags == (KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP),
+               "ordinary keys must send the original scan code");
   int scenarios = 0;
   for (const int key : {VK_LCONTROL, VK_RCONTROL, VK_LSHIFT, VK_RSHIFT,
                         VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN}) {

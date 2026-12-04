@@ -354,12 +354,20 @@ int SessionDeviceManager::StartScreenCapturer() {
 
 int SessionDeviceManager::StopScreenCapturer() {
   if (screen_capturer_) {
-    LOG_INFO("Stop screen capturer");
+    if (!capture_stop_pending_) LOG_INFO("Stop screen capturer");
+#ifdef _WIN32
+    const auto result = static_cast<ScreenCapturerWin*>(screen_capturer_)->TryStop();
+    capture_stop_pending_ = !result.has_value();
+    if (capture_stop_pending_) return 1;
+    // The task has ended even if the backend reported a cleanup error.
+    if (*result != 0) LOG_WARN("Screen capturer stop failed: {}", *result);
+#else
     const int ret = screen_capturer_->Stop();
     if (ret != 0) {
       LOG_WARN("Screen capturer stop failed: {}", ret);
       return ret;
     }
+#endif
     LOG_INFO("Screen capturer stopped");
   }
   // Discard the final partial window and callback timestamp after stopping the
@@ -544,13 +552,13 @@ int SessionDeviceManager::StartMouseController() {
 }
 
 int SessionDeviceManager::StopMouseController(bool force) {
-  // Retain the native button state across transient cleanup failures. The UI
-  // can keep pumping while the input worker retries, including with no peers.
-  if (!force && owner_.remote_input_.HasPendingReleases()) return 1;
-  // A disconnect has revoked queued input. Finish its running injection and
-  // release callback before destroying the native controller.
-  owner_.remote_input_.WaitIdle();
-  if (!force && owner_.remote_input_.HasPendingReleases()) return 1;
+  // The disconnect's display reset can be waiting on the retiring capture
+  // backend. Keep dispatching UI events until input and button releases drain.
+  if (force) {
+    owner_.remote_input_.WaitIdle();
+  } else if (owner_.remote_input_.HasPendingWork()) {
+    return 1;
+  }
   ReleaseRemoteMouseButtons();
   std::lock_guard lock(mouse_controller_mutex_);
   if (mouse_controller_) {
@@ -897,7 +905,7 @@ void SessionDeviceManager::UpdateInteractions(bool window_shortcut_in_progress) 
   // selections before starting capture or allowing an early input return.
   owner_.HandleDisplayResolutionChanges();
 #ifdef _WIN32
-  if (owner_.screen_capturer_is_started_ &&
+  if (owner_.screen_capturer_is_started_ && !capture_stop_pending_ &&
       cursor_capture_dirty_.exchange(false, std::memory_order_relaxed)) {
     if (auto* windows = dynamic_cast<ScreenCapturerWin*>(screen_capturer_)) {
       windows->SetCursorCapture(ShouldCaptureCursor());
@@ -918,7 +926,7 @@ void SessionDeviceManager::UpdateInteractions(bool window_shortcut_in_progress) 
   capture_needed = capture_needed || (owner_.screen_capturer_is_started_ &&
       static_cast<ScreenCapturerLinux*>(screen_capturer_)->UsesWaylandPortal());
 #endif
-  if (screen_capturer_ && capture_needed) {
+  if (screen_capturer_ && capture_needed && !capture_stop_pending_) {
     capture_frame_rate_.store(capture_rate, std::memory_order_relaxed);
     screen_capturer_->SetCaptureFrameRate(capture_rate);
 #ifdef _WIN32
@@ -936,13 +944,13 @@ void SessionDeviceManager::UpdateInteractions(bool window_shortcut_in_progress) 
         next_capture_start_retry_ = {};
       }
     }
-  } else if (!capture_needed && owner_.screen_capturer_is_started_) {
+  } else if ((!capture_needed || capture_stop_pending_) && owner_.screen_capturer_is_started_) {
     if (StopScreenCapturer() == 0) owner_.privacy_.IdleCaptureStopped();
   }
   if (!capture_needed && !owner_.screen_capturer_is_started_ && screen_capturer_)
     RefreshIdleDisplays();
   if (!capture_needed) next_capture_start_retry_ = {};
-  if (capture_needed && owner_.screen_capturer_is_started_) {
+  if (capture_needed && owner_.screen_capturer_is_started_ && !capture_stop_pending_) {
     ReconcileActiveCaptureDisplays(controllers);
   }
 
@@ -982,7 +990,7 @@ void SessionDeviceManager::UpdateInteractions(bool window_shortcut_in_progress) 
     }
   }
 
-  if (owner_.screen_capturer_is_started_ && SyncDisplayInfo()) {
+  if (owner_.screen_capturer_is_started_ && !capture_stop_pending_ && SyncDisplayInfo()) {
 #if defined(_WIN32) || defined(__OHOS__) || defined(__linux__)
     const int active_display = screen_capturer_->GetCurrentMonitorIndex();
     const auto displays = display_info_list();
@@ -1144,6 +1152,7 @@ std::vector<HostDisplay> SessionDeviceManager::host_display_list() const {
 }
 
 void SessionDeviceManager::DestroyDevices() {
+  capture_stop_pending_ = false;
   owner_.screen_capturer_is_started_ = false;
   screen_sharing_power_.SetSharing(false);
   speaker_capture_.Shutdown();

@@ -14545,6 +14545,62 @@
       "pt-BR": "Ainda não há conexões recebidas",
       "tr": "Henüz gelen bağlantı yok",
       "he": "עדיין אין חיבורים נכנסים"
+    },
+    "远端 H.265 硬件编码超时。请在被控端切换为 AV1 后重新连接。": {
+      "zh-Hans": "远端 H.265 硬件编码超时。请在被控端切换为 AV1 后重新连接。",
+      "en": "H.265 hardware encoding timed out on the remote device. Switch it to AV1 and reconnect.",
+      "ru": "На удалённом устройстве истекло время ожидания аппаратного кодировщика H.265. Выберите AV1 на этом устройстве и подключитесь снова.",
+      "zh-Hant": "遠端 H.265 硬體編碼逾時。請在被控端切換為 AV1 後重新連線。",
+      "ja": "リモート端末の H.265 ハードウェアエンコードがタイムアウトしました。リモート端末で AV1 に切り替えて再接続してください。",
+      "ko": "원격 기기의 H.265 하드웨어 인코딩 시간이 초과되었습니다. 원격 기기에서 AV1으로 전환한 후 다시 연결하세요.",
+      "de": "Zeitüberschreitung bei der H.265-Hardwarekodierung auf dem entfernten Gerät. Stellen Sie dort auf AV1 um und verbinden Sie sich erneut.",
+      "fr": "Le délai d’encodage matériel H.265 a expiré sur l’appareil distant. Sélectionnez AV1 sur cet appareil et reconnectez-vous.",
+      "es": "Se agotó el tiempo de espera de la codificación H.265 por hardware en el dispositivo remoto. Cambie a AV1 en ese dispositivo y vuelva a conectarse.",
+      "pt-BR": "O tempo de espera da codificação H.265 por hardware no dispositivo remoto expirou. Selecione AV1 nesse dispositivo e reconecte-se.",
+      "tr": "Uzak cihazda H.265 donanım kodlaması zaman aşımına uğradı. Uzak cihazda AV1’e geçip yeniden bağlanın.",
+      "he": "תם הזמן הקצוב לקידוד H.265 בחומרה במכשיר המרוחק. יש לבחור AV1 במכשיר המרוחק ולהתחבר מחדש."
+    },
+    "Slint 渲染器": {
+      "zh-Hans": "Slint 渲染器",
+      "en": "Slint renderer",
+      "ru": "Рендерер Slint",
+      "zh-Hant": "Slint 算繪器",
+      "ja": "Slint レンダラー",
+      "ko": "Slint 렌더러",
+      "de": "Slint-Renderer",
+      "fr": "Moteur de rendu Slint",
+      "es": "Motor de renderizado Slint",
+      "pt-BR": "Renderizador Slint",
+      "tr": "Slint işleyicisi",
+      "he": "מנוע הרינדור של Slint"
+    },
+    "重启后生效。环境变量 SLINT_BACKEND 优先。": {
+      "zh-Hans": "重启后生效。环境变量 SLINT_BACKEND 优先。",
+      "en": "Restart CrossDesk to apply. The SLINT_BACKEND environment variable takes priority if set at launch.",
+      "ru": "Изменение вступит в силу после перезапуска CrossDesk. Переменная среды SLINT_BACKEND, заданная при запуске, имеет приоритет.",
+      "zh-Hant": "重新啟動後生效。環境變數 SLINT_BACKEND 優先。",
+      "ja": "CrossDesk の再起動後に適用されます。起動時に設定された環境変数 SLINT_BACKEND が優先されます。",
+      "ko": "CrossDesk를 다시 시작하면 적용됩니다. 시작 시 설정된 SLINT_BACKEND 환경 변수가 우선합니다.",
+      "de": "Die Änderung wird nach einem Neustart von CrossDesk wirksam. Die beim Start gesetzte Umgebungsvariable SLINT_BACKEND hat Vorrang.",
+      "fr": "Redémarrez CrossDesk pour appliquer ce choix. La variable d’environnement SLINT_BACKEND est prioritaire si elle est définie au lancement.",
+      "es": "Reinicia CrossDesk para aplicar el cambio. La variable de entorno SLINT_BACKEND tiene prioridad si se define al iniciar.",
+      "pt-BR": "Reinicie o CrossDesk para aplicar a alteração. A variável de ambiente SLINT_BACKEND tem prioridade se estiver definida na inicialização.",
+      "tr": "Değişikliği uygulamak için CrossDesk’i yeniden başlatın. Başlangıçta ayarlanmışsa SLINT_BACKEND ortam değişkeni önceliklidir.",
+      "he": "השינוי ייכנס לתוקף לאחר הפעלה מחדש של CrossDesk. למשתנה הסביבה SLINT_BACKEND יש עדיפות אם הוא מוגדר בעת ההפעלה."
+    },
+    "远端尚未信任本机。请在「管理可信设备」中复制本机配对信息，在远端添加后重试。": {
+      "zh-Hans": "远端尚未信任本机。请在「管理可信设备」中复制本机配对信息，在远端添加后重试。",
+      "en": "The remote device does not trust this device yet. In Manage trusted devices, copy this device’s pairing info, add it on the remote device, then reconnect.",
+      "ru": "Удалённое устройство пока не доверяет этому устройству. В разделе управления доверенными устройствами скопируйте данные сопряжения этого устройства, добавьте их на удалённом устройстве и подключитесь снова.",
+      "zh-Hant": "遠端尚未信任本機。請在「管理可信裝置」中複製本機配對資訊，在遠端新增後再試一次。",
+      "ja": "接続先にこの端末が登録されていません。「信頼済みデバイスの管理」でこの端末のペアリング情報をコピーし、接続先に追加してから再接続してください。",
+      "ko": "원격 기기가 아직 이 기기를 신뢰하지 않습니다. 신뢰하는 기기 관리에서 이 기기의 페어링 정보를 복사해 원격 기기에 추가한 후 다시 연결하세요.",
+      "de": "Das entfernte Gerät vertraut diesem Gerät noch nicht. Kopieren Sie unter „Vertrauenswürdige Geräte verwalten“ die Kopplungsdaten dieses Geräts, fügen Sie sie auf dem entfernten Gerät hinzu und verbinden Sie sich erneut.",
+      "fr": "Cet appareil ne figure pas parmi les appareils de confiance de l’appareil distant. Dans « Gérer les appareils de confiance », copiez ses informations d’appairage, ajoutez-les sur l’appareil distant, puis reconnectez-vous.",
+      "es": "El dispositivo remoto aún no confía en este dispositivo. En «Gestionar dispositivos de confianza», copie los datos de emparejamiento de este dispositivo, añádalos en el dispositivo remoto y vuelva a conectarse.",
+      "pt-BR": "O dispositivo remoto ainda não confia neste dispositivo. Em Gerenciar dispositivos confiáveis, copie os dados de pareamento deste dispositivo, adicione-os no dispositivo remoto e conecte-se novamente.",
+      "tr": "Uzak cihaz henüz bu cihaza güvenmiyor. Güvenilen cihazları yönet bölümünde bu cihazın eşleştirme bilgilerini kopyalayın, uzak cihaza ekleyin ve yeniden bağlanın.",
+      "he": "המכשיר המרוחק עדיין לא נותן אמון במכשיר הזה. בניהול המכשירים המהימנים יש להעתיק את פרטי הצימוד של המכשיר הזה, להוסיף אותם במכשיר המרוחק ולהתחבר שוב."
     }
   },
   "desktop": {
@@ -14829,7 +14885,11 @@
     "keyboard_settings": "键盘",
     "swap_macos_ctrl_cmd": "控制 macOS 时互换 Ctrl 与 Command",
     "swap_macos_ctrl_cmd_hint": "控制 macOS 时，Ctrl 对应 Command，Win 或 Super 对应 Control。",
-    "stream_swap_ctrl_cmd": "互换 Ctrl 与 Command"
+    "stream_swap_ctrl_cmd": "互换 Ctrl 与 Command",
+    "remote_hevc_timeout": "远端 H.265 硬件编码超时。请在被控端切换为 AV1 后重新连接。",
+    "slint_backend": "Slint 渲染器",
+    "slint_backend_hint": "重启后生效。环境变量 SLINT_BACKEND 优先。",
+    "trust_pairing_required": "远端尚未信任本机。请在「管理可信设备」中复制本机配对信息，在远端添加后重试。"
   },
   "slint": [
     "此端口已被占用，",
@@ -15669,7 +15729,11 @@
       "上次连接",
       "其他设备成功连接到本机后，会显示在这里。",
       "主控记录",
-      "暂无被控记录"
+      "暂无被控记录",
+      "远端 H.265 硬件编码超时。请在被控端切换为 AV1 后重新连接。",
+      "Slint 渲染器",
+      "重启后生效。环境变量 SLINT_BACKEND 优先。",
+      "远端尚未信任本机。请在「管理可信设备」中复制本机配对信息，在远端添加后重试。"
     ],
     "android": [
       " · 已完成",

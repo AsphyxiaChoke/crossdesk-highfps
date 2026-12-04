@@ -639,6 +639,9 @@ export component StreamWindow inherits Window {
     in property <bool> reconnecting: false;
     in property <string> receiving-text: "";
     in property <string> service-warning: "";
+    in property <string> encoder-warning: "";
+    private property <string> warning-text: root.encoder-warning != "" ? root.encoder-warning
+        : !root.service-warning-expired ? root.service-warning : "";
     private property <bool> service-warning-expired: false;
     changed service-warning => {
         if root.service-warning == "" { root.service-warning-expired = false; }
@@ -2637,9 +2640,9 @@ export component StreamWindow inherits Window {
                     scroll-event(event) => { accept }
                 }
             }
-            if root.service-warning != "" && !root.service-warning-expired && !root.modal-visible: FlatSurface {
+            if root.warning-text != "" && !root.modal-visible: FlatSurface {
                 x: (parent.width - self.width) / 2;
-                y: 12px;
+                y: root.control-expanded ? toolbar.y + toolbar.height + 8px : 34px;
                 width: min(600px, parent.width - 32px);
                 height: service-warning-text.preferred-height + 20px;
                 background: #fff4d6;
@@ -2648,11 +2651,12 @@ export component StreamWindow inherits Window {
                 z: 12;
                 Timer {
                     interval: 3s;
+                    running: root.encoder-warning == "" && root.service-warning != "" && !root.service-warning-expired;
                     triggered => { root.service-warning-expired = true; }
                 }
                 service-warning-text := Text {
                     x: 12px; y: 10px; width: parent.width - 24px;
-                    text: root.service-warning; color: #805b12;
+                    text: root.warning-text; color: #805b12;
                     font-size: 12px; wrap: word-wrap;
                 }
             }

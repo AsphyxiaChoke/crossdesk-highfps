@@ -1,7 +1,9 @@
 #include "features/file_transfer/file_transfer_manager.h"
 
 #include <algorithm>
+#include <charconv>
 #include <limits>
+#include <random>
 #include <thread>
 
 #include "filesystem_utf8.h"
@@ -43,15 +45,16 @@ void RefreshSendSummary(gui_detail::FileTransferState& state,
 FileTransferManager::FileTransferManager(GuiRuntime& owner)
     : owner_(owner), browser_(
         [this](const auto& remote, const auto& message) { return SendBrowser(remote, message); },
-        [this](const auto& remote, const auto& path, uint32_t id) {
-          if (!BrowserConnected(remote)) return false;
-          auto props = owner_.FindRemoteSession(remote);
-          return ProcessSelectedFile(path, props, owner_.file_label_, remote, id);
-        },
+        {},
         [this](const auto& remote, uint32_t id, const auto& directory) {
           if (!BrowserConnected(remote)) return false;
           std::shared_ptr<PeerEventHandler> events;
-          { std::lock_guard lock(browser_mutex_); events = browser_peers_[remote]; }
+          {
+            std::lock_guard lock(browser_mutex_);
+            const auto found = browser_peers_.find(remote);
+            if (found == browser_peers_.end()) return false;
+            events = found->second;
+          }
           const auto receiver = ReceiverFor(events.get(), remote);
           return receiver && receiver->ReserveDirectory(id, directory, kMaxTransferFiles);
         },
@@ -60,7 +63,21 @@ FileTransferManager::FileTransferManager(GuiRuntime& owner)
           for (const auto& info : BrowserTransfers(remote))
             if (!info.receiving && info.file_id == id) return CancelSend(id);
           return false;
-        }) {}
+        },
+        [this](const auto& remote, const auto& path, uint32_t id,
+               const std::string& transfer_id, bool requested_by_peer) {
+          if (!BrowserConnected(remote)) return false;
+          const auto props = owner_.FindRemoteSession(remote);
+          const auto& label = props ? props->file_label_ : owner_.file_label_;
+          if (ProcessSelectedFile(path, props, label, remote, id, transfer_id, requested_by_peer))
+            return true;
+          if (!requested_by_peer || transfer_id.empty()) {
+            const auto cancel = EncodeFileCancel(id, 0);
+            SendBrowserFrame(remote, cancel.data(), cancel.size(), label);
+          }
+          return false;
+        },
+        [this](const auto& remote, const auto& message) { ObserveTransfer(remote, message); }) {}
 FileTransferManager::~FileTransferManager() { Shutdown(); }
 
 void FileTransferManager::Shutdown() {
@@ -90,7 +107,8 @@ FileTransferManager::FileTransferState& FileTransferManager::state_for(const std
 
 bool FileTransferManager::ProcessSelectedFile(const std::string& path,
     const std::shared_ptr<RemoteSession>& props, const std::string& file_label,
-    const std::string& remote_id, uint32_t file_id) {
+    const std::string& remote_id, uint32_t file_id, const std::string& transfer_id,
+    bool requested_by_peer) {
   if (path.empty() || stopping_ || (props && props->closing_)) return false;
   const auto file_path = PathFromUtf8(path);
   std::error_code ec;
@@ -101,6 +119,13 @@ bool FileTransferManager::ProcessSelectedFile(const std::string& path,
   // Allocate once at enqueue time so queued and active notifications keep the
   // same identity, including repeated sends of the same path.
   const auto id = file_id ? file_id : file_transfer::Session::NextFileId();
+  uint32_t parent_id = 0;
+  if (!requested_by_peer && !transfer_id.empty()) {
+    std::lock_guard lock(received_state_.file_transfer_list_mutex_);
+    const auto batch = batches_.find(transfer_id);
+    if (batch != batches_.end() && !batch->second.receiving && batch->second.remote_id == remote_id)
+      parent_id = batch->second.file_id;
+  }
   {
     std::lock_guard queue_lock(state.file_queue_mutex_);
     std::lock_guard list_lock(state.file_transfer_list_mutex_);
@@ -110,10 +135,13 @@ bool FileTransferManager::ProcessSelectedFile(const std::string& path,
     info.remote_id = props ? props->remote_id_ : remote_id;
     info.file_path = file_path; info.file_size = size;
     info.file_id = id;
+    info.parent_id = parent_id;
+    info.notify_locally = !requested_by_peer;
     info.status = SendStatus::Queued;
     const auto index = state.file_transfer_list_.size();
     state.file_transfer_list_.push_back(std::move(info));
-    state.file_send_queue_.push({file_path, file_label, props ? props->remote_id_ : remote_id, id, index});
+    state.file_send_queue_.push({file_path, file_label, props ? props->remote_id_ : remote_id, id, index,
+                                 requested_by_peer ? transfer_id : std::string{}});
     state.file_transfer_window_visible_ = true;
   }
   ProcessQueue(props);
@@ -196,8 +224,8 @@ void FileTransferManager::SendQueuedFile(const std::shared_ptr<RemoteSession>& p
   }
   auto progress = file_transfer::SendState{id, 0, 0,
       cancelled ? file_transfer::Status::Cancelled : file_transfer::Status::Failed};
-  if (cancelled) {
-    // 排队文件可能已在接收端预留目标目录；即使未发首块也要撤销该预留。
+  if (!started && (cancelled || file.requested_transfer.empty())) {
+    // 即使没发首块，也要撤销接收端已预留的目录。
     const auto packet = EncodeFileCancel(id, 0);
     send(kFileStream, packet.data(), packet.size());
   }
@@ -261,6 +289,13 @@ void FileTransferManager::SendQueuedFile(const std::shared_ptr<RemoteSession>& p
     std::erase(state.active_send_rows_, index);
     RefreshSendSummary(state, info, false);
   }
+  if (progress.status != file_transfer::Status::Completed &&
+      !file.requested_transfer.empty() && events && events->IsActive()) {
+    SendBrowser(file.remote_id, {{"type", "file_browser"}, {"version", 1}, {"op", "file_result"},
+        {"id", id}, {"file_id", id}, {"transfer_id", file.requested_transfer},
+        {"status", cancelled || progress.status == file_transfer::Status::Cancelled ? "cancelled" : "failed"}},
+        events.get());
+  }
   {
     std::lock_guard lock(state.file_queue_mutex_);
     if (--state.active_send_count_ == 0 && state.file_send_queue_.empty()) {
@@ -321,21 +356,29 @@ void FileTransferManager::UpdateReceiveProgress(
   auto& files = received_state_.file_transfer_list_;
   auto found = notifications.find(progress.id);
   if (found == notifications.end()) {
+    const auto reservation = reserved_rows_.find({remote_id, progress.id});
+    if (reservation != reserved_rows_.end()) {
+      found = notifications.emplace(progress.id, reservation->second).first;
+      reserved_rows_.erase(reservation);
+    }
+  }
+  if (found == notifications.end()) {
     FileTransferState::FileTransferInfo info;
     // Wire IDs can collide between peers or with outgoing transfers. Give each
     // reception a local notification identity from the same allocator as sends.
     info.file_id = file_transfer::Session::NextFileId();
     info.remote_id = remote_id;
     info.receiving = true;
+    info.notify_locally = legacy_downloads_.erase({remote_id, progress.id}) != 0;
     info.wire_file_id = progress.id;
-    receive_rate_samples_.emplace(info.file_id,
-        ReceiveRateSample{std::chrono::steady_clock::now(), 0});
     found = notifications.emplace(progress.id, files.size()).first;
     files.push_back(std::move(info));
   }
   auto& info = files[found->second];
-  info.file_name = progress.name;
-  info.file_size = progress.total;
+  receive_rate_samples_.try_emplace(info.file_id,
+      ReceiveRateSample{std::chrono::steady_clock::now(), 0});
+  if (!progress.name.empty()) info.file_name = progress.name;
+  if (progress.total || !info.file_size) info.file_size = progress.total;
   info.sent_bytes = progress.received;
   switch (progress.status) {
     case file_transfer::ReceiveStatus::Receiving: info.status = Status::Receiving; break;
@@ -420,9 +463,7 @@ void FileTransferManager::Cancel(PeerEventHandler* handler, const std::string& r
     std::lock_guard lock(browser_mutex_);
     for (auto it = browser_peers_.begin(); it != browser_peers_.end();) {
       if (it->second.get() == handler && (remote.empty() || it->first == remote)) {
-        browser_.Disconnect(it->first);
-        browser_opened_.erase(it->first);
-        browser_supported_.erase(it->first);
+        DisconnectBrowser(it->first);
         it = browser_peers_.erase(it);
       } else ++it;
     }
@@ -441,6 +482,19 @@ void FileTransferManager::Cancel(PeerEventHandler* handler, const std::string& r
     if (it->second.empty()) receivers_.erase(it);
   }
   wake_.notify_all();
+}
+
+void FileTransferManager::ArchiveSession(const std::shared_ptr<RemoteSession>& session) {
+  using Status = FileTransferState::FileTransferStatus;
+  auto& state = session->file_transfer_;
+  std::scoped_lock lock(state.file_transfer_list_mutex_, received_state_.file_transfer_list_mutex_);
+  for (const auto& file : state.file_transfer_list_) {
+    if (!file.parent_id) continue;
+    auto& saved = archived_uploads_[file.file_id];
+    saved = file;
+    if (saved.status != Status::Completed && saved.status != Status::Cancelled) saved.status = Status::Failed;
+    saved.rate_bps = 0;
+  }
 }
 
 void FileTransferManager::Poll() {
@@ -467,6 +521,30 @@ void FileTransferManager::Poll() {
   }
 }
 
+// Called with browser_mutex_ held, before the peer binding is removed or replaced.
+void FileTransferManager::DisconnectBrowser(const std::string& remote) {
+  browser_.Disconnect(remote);
+  browser_opened_.erase(remote);
+  browser_supported_.erase(remote);
+  std::lock_guard lock(received_state_.file_transfer_list_mutex_);
+  for (auto& [_, task] : batches_) {
+    if (task.remote_id != remote) continue;
+    task.batch->disconnected = true;
+    if (!task.batch->queued) {
+      task.batch->queued = true;
+      task.batch->error = "disconnected";
+    }
+  }
+  std::erase_if(legacy_downloads_, [&](const auto& file) { return file.first == remote; });
+  std::erase_if(reserved_rows_, [&](const auto& entry) {
+    if (entry.first.first != remote) return false;
+    auto& info = received_state_.file_transfer_list_[entry.second];
+    if (info.status == FileTransferState::FileTransferStatus::Queued)
+      info.status = FileTransferState::FileTransferStatus::Failed;
+    return true;
+  });
+}
+
 void FileTransferManager::SetBrowserSupport(PeerEventHandler* handler,
     const std::string& remote, bool supported) {
   const auto props = owner_.FindRemoteSession(remote);
@@ -475,8 +553,7 @@ void FileTransferManager::SetBrowserSupport(PeerEventHandler* handler,
   std::lock_guard lock(browser_mutex_);
   if (const auto previous = browser_peers_.find(remote);
       previous != browser_peers_.end() && previous->second != events) {
-    browser_.Disconnect(remote);
-    browser_opened_.erase(remote);
+    DisconnectBrowser(remote);
   }
   browser_peers_[remote] = events;
   if (supported) browser_supported_.insert(remote);
@@ -497,14 +574,208 @@ bool FileTransferManager::OpenBrowser(const std::string& remote) {
   std::lock_guard lock(browser_mutex_);
   if (const auto previous = browser_peers_.find(remote);
       previous != browser_peers_.end() && previous->second != events) {
-    browser_.Disconnect(remote);
-    browser_opened_.erase(remote);
-    browser_supported_.erase(remote);
+    DisconnectBrowser(remote);
   }
   browser_peers_[remote] = events;
   // Opening the legacy file picker authorizes a send, not disk browsing.
   if (browser_supported_.count(remote)) browser_opened_.insert(remote);
   return true;
+}
+
+std::string FileTransferManager::BeginBatch(const std::string& remote,
+    const std::vector<std::string>& paths, bool download) {
+  FileTransferState::FileTransferInfo task;
+  task.remote_id = remote;
+  task.receiving = download;
+  task.file_id = file_transfer::Session::NextFileId();
+  task.batch.emplace();
+  if (!paths.empty()) {
+    const auto& path = paths.front();
+    const bool windows = path.starts_with("\\\\") || (path.size() > 1 && path[1] == ':');
+    const auto slash = path.find_last_of(windows ? "/\\" : "/");
+    task.file_name = path.substr(slash == std::string::npos ? 0 : slash + 1);
+    if (paths.size() > 1) task.file_name += " +" + std::to_string(paths.size() - 1);
+  }
+  // Both peers can start their first copy simultaneously with the same local file ID.
+  static const auto prefix = [] {
+    std::random_device random;
+    return std::to_string(random()) + "-" + std::to_string(random()) + "-";
+  }();
+  const auto key = prefix + std::to_string(task.file_id);
+  std::lock_guard lock(received_state_.file_transfer_list_mutex_);
+  batches_.emplace(key, std::move(task));
+  return key;
+}
+
+bool FileTransferManager::Copy(const std::string& remote, const std::vector<std::string>& paths,
+    const std::string& destination, bool download) {
+  if (paths.empty()) return false;
+  const auto key = BeginBatch(remote, paths, download);
+  if (browser_.Copy(remote, paths, destination, download, key)) return true;
+  ObserveTransfer(remote, {{"transfer_id", key}, {"ok", false}, {"error", "busy"}});
+  return false;
+}
+
+
+
+void FileTransferManager::ObserveTransfer(const std::string& remote, const FileBrowser::Json& message) {
+  const auto key = message.find("transfer_id");
+  if (key == message.end() || !key->is_string()) return;
+  const auto& token = key->get_ref<const std::string&>();
+  const auto slash = token.find('/');
+  const auto op = message.value("op", FileBrowser::Json{});
+  std::lock_guard lock(received_state_.file_transfer_list_mutex_);
+  auto batch = batches_.find(token.substr(0, slash));
+  if (batch == batches_.end() || batch->second.remote_id != remote) return;
+  auto& task = batch->second;
+  auto& summary = *task.batch;
+  if (summary.disconnected) return;
+
+  if (op == "batches") {
+    const size_t count = message.at("count").get<size_t>();
+    if (task.receiving && count > 1 && count <= kMaxTransferTopLevelPaths)
+      summary.expected_batches = count;
+    return;
+  }
+
+  size_t sub_index = 0;
+  if (slash != std::string::npos) {
+    if (!task.receiving) return;
+    const char* first = token.data() + slash + 1;
+    const char* last = token.data() + token.size();
+    const auto result = std::from_chars(first, last, sub_index);
+    if (result.ec != std::errc{} || result.ptr != last || sub_index >= summary.expected_batches ||
+        (last - first > 1 && *first == '0')) return;
+  }
+
+  if (op == "notice" && !task.receiving) return;
+  if (op == "prepare" && task.receiving && !message.contains("file_count")) {
+    // 对端回显编号但未发送清单时，按实际收到的单个文件展示。
+    summary.legacy = true;
+    for (const auto& item : message.at("items")) {
+      if (const auto wire = item.at("file_id").get<uint32_t>()) legacy_downloads_.emplace(remote, wire);
+    }
+    return;
+  }
+  if (op == "legacy" || summary.legacy) {
+    batches_.erase(batch);
+    return;
+  }
+
+  if (op == "plan" || op == "prepare") {
+    if ((op == "prepare") != task.receiving) return;
+    const auto count = message.find("file_count");
+    const auto total = message.find("total_bytes");
+    if (count == message.end() || !count->is_number_unsigned() || *count > kMaxTransferFiles ||
+        total == message.end() || !total->is_number_unsigned()) return;
+    summary.scanned = true;
+    summary.sub_batch_totals.insert_or_assign(token,
+        std::pair{count->get<size_t>(), total->get<uint64_t>()});
+    summary.files = 0;
+    task.file_size = 0;
+    for (const auto& [_, totals] : summary.sub_batch_totals) {
+      summary.files += totals.first;
+      task.file_size += totals.second;
+    }
+    if (op == "plan") return;
+
+    auto& files = received_state_.file_transfer_list_;
+    for (const auto& item : message.at("items")) {
+      const auto wire = item.at("file_id").get<uint32_t>();
+      if (!wire || !batch_receive_rows_.try_emplace({token, wire}, files.size()).second) continue;
+      FileTransferState::FileTransferInfo info;
+      info.receiving = true;
+      info.notify_locally = false;
+      info.remote_id = remote;
+      info.parent_id = task.file_id;
+      info.file_id = file_transfer::Session::NextFileId();
+      info.wire_file_id = wire;
+      if (const auto name = item.find("name"); name != item.end() && name->is_string())
+        info.file_name = name->get<std::string>();
+      if (const auto size = item.find("size"); size != item.end() && size->is_number_unsigned())
+        info.file_size = size->get<uint64_t>();
+      reserved_rows_[{remote, wire}] = files.size();
+      files.push_back(std::move(info));
+    }
+    return;
+  }
+
+  if (op == "enqueue_failed" && !task.receiving) {
+    const auto id = message.at("file_id").get<uint32_t>();
+    auto& file = archived_uploads_[id];
+    file.file_id = id;
+    file.file_name = message.at("name").get<std::string>();
+    file.file_size = message.at("size").get<uint64_t>();
+    file.remote_id = remote;
+    file.parent_id = task.file_id;
+    file.status = FileTransferState::FileTransferStatus::Failed;
+    return;
+  }
+
+  const bool failed = message.value("ok", FileBrowser::Json{}) == false;
+  if (failed && summary.error.empty()) {
+    const auto error = message.find("error");
+    summary.error = error != message.end() && error->is_string()
+        ? error->get<std::string>() : "unknown";
+  }
+  if (!failed && message.value("message", FileBrowser::Json{}) != "queued") return;
+  if (slash != std::string::npos) {
+    // 仅本地请求失败才会停止提交后续分片，前面已受理的分片仍等待自己的通知。
+    if (op == "request_failed") summary.expected_batches = sub_index + 1;
+    summary.queued_sub_batches.insert(token);
+    summary.queued_batches = summary.queued_sub_batches.size();
+    summary.queued = summary.queued_batches >= summary.expected_batches;
+  } else if (summary.expected_batches == 1) {
+    summary.queued = true;
+  }
+}
+
+std::vector<FileTransferManager::FileTransferState::FileTransferInfo>
+FileTransferManager::TransferTasks(const std::string& remote) {
+  using Status = FileTransferState::FileTransferStatus;
+  auto files = BrowserTransfers(remote);
+  std::set<uint32_t> present;
+  for (const auto& file : files) if (file.parent_id && !file.receiving) present.insert(file.file_id);
+  std::map<uint32_t, FileTransferState::FileTransferInfo> groups;
+  {
+    std::lock_guard lock(received_state_.file_transfer_list_mutex_);
+    for (const auto& [id, file] : archived_uploads_)
+      if ((remote.empty() || file.remote_id == remote) && !present.count(id)) files.push_back(file);
+    for (const auto& [_, batch] : batches_)
+      if (!batch.batch->legacy && (remote.empty() || batch.remote_id == remote))
+        groups.emplace(batch.file_id, batch);
+  }
+  std::map<uint32_t, size_t> observed;
+  for (const auto& file : files) {
+    const auto found = groups.find(file.parent_id);
+    if (found == groups.end()) continue;
+    auto& group = found->second;
+    auto& progress = *group.batch;
+    ++observed[file.parent_id];
+    if (!progress.scanned) group.file_size += file.file_size;
+    group.sent_bytes += file.sent_bytes;
+    group.rate_bps = static_cast<uint32_t>(std::min<uint64_t>(UINT32_MAX,
+        uint64_t(group.rate_bps) + file.rate_bps));
+    progress.completed += file.status == Status::Completed;
+    progress.failed += file.status == Status::Failed;
+    progress.cancelled += file.status == Status::Cancelled;
+  }
+  for (auto& [id, group] : groups) {
+    auto& progress = *group.batch;
+    const auto count = observed[id];
+    progress.files = std::max(progress.files, count);
+    const auto finished = progress.completed + progress.failed + progress.cancelled;
+    if (progress.disconnected && count < progress.files && progress.error.empty())
+      progress.error = "disconnected";
+    if (progress.queued && finished == count &&
+        (finished == progress.files || !progress.error.empty())) {
+      progress.failed += progress.files - count;
+      group.status = !progress.error.empty() || progress.failed ? Status::Failed
+          : progress.cancelled ? Status::Cancelled : Status::Completed;
+    } else if (progress.scanned || count) group.status = group.receiving ? Status::Receiving : Status::Sending;
+    files.push_back(std::move(group));
+  }
+  return files;
 }
 
 void FileTransferManager::CancelBrowserTransfer(const std::string& remote, uint32_t file_id) {
@@ -527,20 +798,64 @@ bool FileTransferManager::BrowserConnected(const std::string& remote) {
   return it != browser_peers_.end() && it->second == events;
 }
 
-bool FileTransferManager::SendBrowser(const std::string& remote, const FileBrowser::Json& message) {
+bool FileTransferManager::SendBrowser(const std::string& remote, const FileBrowser::Json& message,
+    PeerEventHandler* expected) {
+  const auto data = message.dump(-1, ' ', false, FileBrowser::Json::error_handler_t::replace);
+  return data.size() <= 60000 && SendBrowserFrame(remote, data.data(), data.size(),
+      owner_.control_data_label_, expected);
+}
+
+bool FileTransferManager::SendBrowserFrame(const std::string& remote, const char* data, size_t size,
+    const std::string& label, PeerEventHandler* expected) {
   if (!BrowserConnected(remote)) return false;
   auto props = owner_.FindRemoteSession(remote);
   std::shared_ptr<PeerEventHandler> events;
-  { std::lock_guard lock(browser_mutex_); events = browser_peers_[remote]; }
-  if (!events) return false;
+  {
+    std::lock_guard lock(browser_mutex_);
+    const auto found = browser_peers_.find(remote);
+    if (found == browser_peers_.end()) return false;
+    events = found->second;
+  }
+  if (!events || (expected && expected != events.get())) return false;
   auto callback = events->EnterCallback();
   if (!callback || !events->DataAllowed()) return false;
   MiniRtcPeerPtr* peer = events->IsDirect() ? events->DirectPeer() : props ? props->peer_ : owner_.peer_;
-  const auto data = message.dump(-1, ' ', false, FileBrowser::Json::error_handler_t::replace);
-  if (!peer || data.size() > 60000) return false;
+  if (!peer) return false;
   const auto wire_id = events->WireId(remote);
-  return PeerSendReliableDataFrameToPeer(peer, data.data(), data.size(),
-      owner_.control_data_label_.c_str(), wire_id.data(), wire_id.size()) == 0;
+  return PeerSendReliableDataFrameToPeer(peer, data, size, label.c_str(), wire_id.data(), wire_id.size()) == 0;
+}
+
+void FileTransferManager::FinishRemoteFile(PeerEventHandler* handler, const std::string& remote,
+    const FileBrowser::Json& message) {
+  using Status = FileTransferState::FileTransferStatus;
+  const auto key = message.find("transfer_id");
+  const auto wire = message.find("file_id");
+  const auto status = message.value("status", FileBrowser::Json{});
+  if (key == message.end() || !key->is_string() || wire == message.end() ||
+      !wire->is_number_unsigned() || *wire > UINT32_MAX || *wire == 0 ||
+      (status != "failed" && status != "cancelled")) return;
+  const auto id = wire->get<uint32_t>();
+  size_t row;
+  {
+    std::lock_guard lock(received_state_.file_transfer_list_mutex_);
+    const auto& token = key->get_ref<const std::string&>();
+    const auto batch = batches_.find(token.substr(0, token.find('/')));
+    if (batch == batches_.end() || !batch->second.receiving || batch->second.remote_id != remote) return;
+    const auto found = batch_receive_rows_.find({token, id});
+    if (found == batch_receive_rows_.end()) return;
+    row = found->second;
+    const auto current = received_state_.file_transfer_list_[row].status;
+    if (current == Status::Completed || current == Status::Failed || current == Status::Cancelled) return;
+  }
+  // Cancelling the reserved receiver also removes any partially written file.
+  // Its synchronous progress callback acquires the receive list lock.
+  if (auto receiver = ReceiverFor(handler, remote)) receiver->CancelReceive(id);
+  std::lock_guard lock(received_state_.file_transfer_list_mutex_);
+  auto& file = received_state_.file_transfer_list_[row];
+  if (file.status != Status::Completed) {
+    file.status = status == "cancelled" ? Status::Cancelled : Status::Failed;
+    file.rate_bps = 0;
+  }
 }
 
 bool FileTransferManager::HandleBrowser(const char* data, size_t size,
@@ -557,6 +872,8 @@ bool FileTransferManager::HandleBrowser(const char* data, size_t size,
   bool opened;
   {
     std::lock_guard lock(browser_mutex_);
+    const auto previous = browser_peers_.find(remote);
+    if (previous != browser_peers_.end() && previous->second != events) DisconnectBrowser(remote);
     browser_peers_[remote] = events;
     if (message.value("op", FileBrowser::Json{}) == "presentation") {
       // Older browser builds synchronized window visibility. Ignore that
@@ -574,7 +891,8 @@ bool FileTransferManager::HandleBrowser(const char* data, size_t size,
          {"version", 1}, {"ok", false}, {"error", "browser_not_open"}});
     return true;
   }
-  browser_.Handle(remote, std::move(message));
+  if (op == "file_result") FinishRemoteFile(handler, remote, message);
+  else browser_.Handle(remote, std::move(message));
   return true;
 }
 
@@ -584,15 +902,27 @@ FileTransferManager::BrowserTransfers(const std::string& remote) {
   const auto collect = [&](auto& state) {
     std::lock_guard lock(state.file_transfer_list_mutex_);
     for (const auto& info : state.file_transfer_list_)
-      if (info.remote_id == remote) result.push_back(info);
+      if (remote.empty() || info.remote_id == remote) result.push_back(info);
   };
   collect(global_state_); collect(received_state_);
-  if (auto props = owner_.FindRemoteSession(remote)) collect(props->file_transfer_);
+  if (remote.empty()) {
+    std::shared_lock lock(owner_.remote_sessions_mutex_);
+    for (const auto& [_, props] : owner_.remote_sessions_)
+      if (props) collect(props->file_transfer_);
+  } else if (auto props = owner_.FindRemoteSession(remote)) {
+    collect(props->file_transfer_);
+  }
   return result;
 }
 
 bool FileTransferManager::HasActiveTransfersForPeer(const std::string& remote) {
   if (browser_.HasCopyPreparation(remote)) return true;
+  {
+    std::lock_guard lock(received_state_.file_transfer_list_mutex_);
+    for (const auto& [_, group] : batches_)
+      if (group.remote_id == remote && !group.batch->disconnected && !group.batch->queued)
+        return true;
+  }
   using Status = FileTransferState::FileTransferStatus;
   const auto has_active = [&](FileTransferState& state) {
     std::lock_guard lock(state.file_transfer_list_mutex_);

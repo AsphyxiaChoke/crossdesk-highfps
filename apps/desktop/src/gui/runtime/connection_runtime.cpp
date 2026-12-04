@@ -436,6 +436,7 @@ void GuiRuntime::CloseRemoteSession(std::shared_ptr<RemoteSession> props) {
     props->peer_events_->StopAccepting();
     transfers_.Cancel(props->peer_events_.get());
   }
+  transfers_.ArchiveSession(props);
   props->connection_established_ = false;
   props->connection_status_.store(MiniRtcConnectionStatus::MiniRtcConnectionClosed);
   std::shared_ptr<std::vector<unsigned char>> frame_snapshot;
@@ -736,13 +737,14 @@ bool GuiRuntime::InitializeViewerPeer(const std::shared_ptr<RemoteSession>& prop
   {
     std::unique_lock lock(remote_sessions_mutex_);
     std::memcpy(&props->params_, &params_, sizeof(MiniRtcParams));
+    props->params_.on_receive_video_frame = PeerEventHandler::OnReceiveVideoBuffer;
     props->params_.user_id = props->local_id_.c_str();
     props->peer_events_ = std::make_shared<PeerEventHandler>(*this);
     props->params_.user_data = props->peer_events_.get();
     peer = MiniRtcCreatePeerWithVideoCodec(
         &props->params_, dll_log_path_.c_str(), config_center_->GetPreferredVideoCodec());
     if (!peer) return false;
-    RegisterStreams(peer, devices_.display_info_list().size());
+    RegisterStreams(peer, 0);
     props->peer_ = peer;
   }
   return MiniRtcInit(peer) == 0;

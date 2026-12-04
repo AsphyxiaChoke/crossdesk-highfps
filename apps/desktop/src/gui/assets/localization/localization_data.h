@@ -601,6 +601,10 @@ inline constexpr TranslationRow kTranslationRows[] = {
   {"其他设备成功连接到本机后，会显示在这里。", {"其他设备成功连接到本机后，会显示在这里。", "Devices that connect to this computer appear here.", "Здесь появятся устройства, подключавшиеся к этому компьютеру.", "其他裝置成功連線到本機後，會顯示在這裡。", "このコンピューターに接続したデバイスがここに表示されます。", "이 컴퓨터에 연결한 기기가 여기에 표시됩니다.", "Hier erscheinen Geräte, die eine Verbindung zu diesem Computer hergestellt haben.", "Les appareils qui se sont connectés à cet ordinateur s’affichent ici.", "Aquí aparecerán los dispositivos que se conecten a este equipo.", "Os dispositivos que se conectarem a este computador aparecerão aqui.", "Bu bilgisayara bağlanan cihazlar burada görünür.", "כאן יופיעו מכשירים שהתחברו למחשב הזה."}},
   {"主控记录", {"主控记录", "Outgoing", "Исходящие", "主控記錄", "発信履歴", "보낸 연결", "Ausgehend", "Sortantes", "Salientes", "Iniciadas", "Giden", "יוצאים"}},
   {"暂无被控记录", {"暂无被控记录", "No incoming connections yet", "Входящих подключений пока нет", "暫無被控記錄", "着信履歴はまだありません", "아직 받은 연결이 없습니다", "Noch keine eingehenden Verbindungen", "Aucune connexion entrante pour le moment", "Aún no hay conexiones entrantes", "Ainda não há conexões recebidas", "Henüz gelen bağlantı yok", "עדיין אין חיבורים נכנסים"}},
+  {"远端 H.265 硬件编码超时。请在被控端切换为 AV1 后重新连接。", {"远端 H.265 硬件编码超时。请在被控端切换为 AV1 后重新连接。", "H.265 hardware encoding timed out on the remote device. Switch it to AV1 and reconnect.", "На удалённом устройстве истекло время ожидания аппаратного кодировщика H.265. Выберите AV1 на этом устройстве и подключитесь снова.", "遠端 H.265 硬體編碼逾時。請在被控端切換為 AV1 後重新連線。", "リモート端末の H.265 ハードウェアエンコードがタイムアウトしました。リモート端末で AV1 に切り替えて再接続してください。", "원격 기기의 H.265 하드웨어 인코딩 시간이 초과되었습니다. 원격 기기에서 AV1으로 전환한 후 다시 연결하세요.", "Zeitüberschreitung bei der H.265-Hardwarekodierung auf dem entfernten Gerät. Stellen Sie dort auf AV1 um und verbinden Sie sich erneut.", "Le délai d’encodage matériel H.265 a expiré sur l’appareil distant. Sélectionnez AV1 sur cet appareil et reconnectez-vous.", "Se agotó el tiempo de espera de la codificación H.265 por hardware en el dispositivo remoto. Cambie a AV1 en ese dispositivo y vuelva a conectarse.", "O tempo de espera da codificação H.265 por hardware no dispositivo remoto expirou. Selecione AV1 nesse dispositivo e reconecte-se.", "Uzak cihazda H.265 donanım kodlaması zaman aşımına uğradı. Uzak cihazda AV1’e geçip yeniden bağlanın.", "תם הזמן הקצוב לקידוד H.265 בחומרה במכשיר המרוחק. יש לבחור AV1 במכשיר המרוחק ולהתחבר מחדש."}},
+  {"Slint 渲染器", {"Slint 渲染器", "Slint renderer", "Рендерер Slint", "Slint 算繪器", "Slint レンダラー", "Slint 렌더러", "Slint-Renderer", "Moteur de rendu Slint", "Motor de renderizado Slint", "Renderizador Slint", "Slint işleyicisi", "מנוע הרינדור של Slint"}},
+  {"重启后生效。环境变量 SLINT_BACKEND 优先。", {"重启后生效。环境变量 SLINT_BACKEND 优先。", "Restart CrossDesk to apply. The SLINT_BACKEND environment variable takes priority if set at launch.", "Изменение вступит в силу после перезапуска CrossDesk. Переменная среды SLINT_BACKEND, заданная при запуске, имеет приоритет.", "重新啟動後生效。環境變數 SLINT_BACKEND 優先。", "CrossDesk の再起動後に適用されます。起動時に設定された環境変数 SLINT_BACKEND が優先されます。", "CrossDesk를 다시 시작하면 적용됩니다. 시작 시 설정된 SLINT_BACKEND 환경 변수가 우선합니다.", "Die Änderung wird nach einem Neustart von CrossDesk wirksam. Die beim Start gesetzte Umgebungsvariable SLINT_BACKEND hat Vorrang.", "Redémarrez CrossDesk pour appliquer ce choix. La variable d’environnement SLINT_BACKEND est prioritaire si elle est définie au lancement.", "Reinicia CrossDesk para aplicar el cambio. La variable de entorno SLINT_BACKEND tiene prioridad si se define al iniciar.", "Reinicie o CrossDesk para aplicar a alteração. A variável de ambiente SLINT_BACKEND tem prioridade se estiver definida na inicialização.", "Değişikliği uygulamak için CrossDesk’i yeniden başlatın. Başlangıçta ayarlanmışsa SLINT_BACKEND ortam değişkeni önceliklidir.", "השינוי ייכנס לתוקף לאחר הפעלה מחדש של CrossDesk. למשתנה הסביבה SLINT_BACKEND יש עדיפות אם הוא מוגדר בעת ההפעלה."}},
+  {"远端尚未信任本机。请在「管理可信设备」中复制本机配对信息，在远端添加后重试。", {"远端尚未信任本机。请在「管理可信设备」中复制本机配对信息，在远端添加后重试。", "The remote device does not trust this device yet. In Manage trusted devices, copy this device’s pairing info, add it on the remote device, then reconnect.", "Удалённое устройство пока не доверяет этому устройству. В разделе управления доверенными устройствами скопируйте данные сопряжения этого устройства, добавьте их на удалённом устройстве и подключитесь снова.", "遠端尚未信任本機。請在「管理可信裝置」中複製本機配對資訊，在遠端新增後再試一次。", "接続先にこの端末が登録されていません。「信頼済みデバイスの管理」でこの端末のペアリング情報をコピーし、接続先に追加してから再接続してください。", "원격 기기가 아직 이 기기를 신뢰하지 않습니다. 신뢰하는 기기 관리에서 이 기기의 페어링 정보를 복사해 원격 기기에 추가한 후 다시 연결하세요.", "Das entfernte Gerät vertraut diesem Gerät noch nicht. Kopieren Sie unter „Vertrauenswürdige Geräte verwalten“ die Kopplungsdaten dieses Geräts, fügen Sie sie auf dem entfernten Gerät hinzu und verbinden Sie sich erneut.", "Cet appareil ne figure pas parmi les appareils de confiance de l’appareil distant. Dans « Gérer les appareils de confiance », copiez ses informations d’appairage, ajoutez-les sur l’appareil distant, puis reconnectez-vous.", "El dispositivo remoto aún no confía en este dispositivo. En «Gestionar dispositivos de confianza», copie los datos de emparejamiento de este dispositivo, añádalos en el dispositivo remoto y vuelva a conectarse.", "O dispositivo remoto ainda não confia neste dispositivo. Em Gerenciar dispositivos confiáveis, copie os dados de pareamento deste dispositivo, adicione-os no dispositivo remoto e conecte-se novamente.", "Uzak cihaz henüz bu cihaza güvenmiyor. Güvenilen cihazları yönet bölümünde bu cihazın eşleştirme bilgilerini kopyalayın, uzak cihaza ekleyin ve yeniden bağlanın.", "המכשיר המרוחק עדיין לא נותן אמון במכשיר הזה. בניהול המכשירים המהימנים יש להעתיק את פרטי הצימוד של המכשיר הזה, להוסיף אותם במכשיר המרוחק ולהתחבר שוב."}},
 };
 
 struct NamedTranslation { const char* name; const char* literal; };
@@ -887,6 +891,10 @@ inline constexpr NamedTranslation kNamedTranslations[] = {
   {"swap_macos_ctrl_cmd", "控制 macOS 时互换 Ctrl 与 Command"},
   {"swap_macos_ctrl_cmd_hint", "控制 macOS 时，Ctrl 对应 Command，Win 或 Super 对应 Control。"},
   {"stream_swap_ctrl_cmd", "互换 Ctrl 与 Command"},
+  {"remote_hevc_timeout", "远端 H.265 硬件编码超时。请在被控端切换为 AV1 后重新连接。"},
+  {"slint_backend", "Slint 渲染器"},
+  {"slint_backend_hint", "重启后生效。环境变量 SLINT_BACKEND 优先。"},
+  {"trust_pairing_required", "远端尚未信任本机。请在「管理可信设备」中复制本机配对信息，在远端添加后重试。"},
 };
 inline constexpr const char* kSlintLiterals[] = {
   "此端口已被占用，",
@@ -1421,7 +1429,11 @@ inline constexpr const char* kSlintLiterals[] = {
   X(keyboard_settings) \
   X(swap_macos_ctrl_cmd) \
   X(swap_macos_ctrl_cmd_hint) \
-  X(stream_swap_ctrl_cmd)
+  X(stream_swap_ctrl_cmd) \
+  X(remote_hevc_timeout) \
+  X(slint_backend) \
+  X(slint_backend_hint) \
+  X(trust_pairing_required)
 
 }  // namespace localization
 }  // namespace crossdesk

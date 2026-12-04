@@ -23,6 +23,30 @@ bool Expect(bool condition, const char* message) {
 
 int main() {
   bool ok = true;
+  {
+    using crossdesk::ControlType;
+    using crossdesk::RemoteAction;
+    RemoteAction sender{};
+    sender.type = ControlType::video_codec_status;
+    std::memcpy(sender.vcs.encoder, "HEVC", sizeof("HEVC"));
+    auto legacy = sender.to_json();
+    RemoteAction received{};
+    ok &= Expect(legacy.find("hevc_timeout_stream") == std::string::npos &&
+                     received.from_json(legacy) && received.vcs.hevc_timeout_stream[0] == '\0',
+                 "legacy codec status without stream remains valid");
+    std::memcpy(sender.vcs.hevc_timeout_stream, "Display2", sizeof("Display2"));
+    const auto notice = sender.to_json();
+    ok &= Expect(received.from_json(notice) &&
+                     std::string(received.vcs.hevc_timeout_stream) == "Display2",
+                 "encoder timeout must round-trip its display stream");
+    ok &= Expect(received.from_json(legacy) && received.vcs.hevc_timeout_stream[0] == '\0',
+                 "a healthy legacy report clears the previous warning");
+    auto malformed = nlohmann::json::parse(notice);
+    malformed["video_codec"]["hevc_timeout_stream"] = std::string(128, 'x');
+    ok &= Expect(!received.from_json(malformed.dump()), "reject oversized codec stream");
+    malformed["video_codec"]["hevc_timeout_stream"] = std::string("Display2\0Display1", 17);
+    ok &= Expect(!received.from_json(malformed.dump()), "reject embedded NUL in codec stream");
+  }
 
   ok &= Expect(static_cast<int>(crossdesk::ControlType::invalid) == -1 &&
                    static_cast<int>(crossdesk::ControlType::mouse) == 0 &&

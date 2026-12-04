@@ -1,6 +1,13 @@
 #include "crossdesk_ui.h"
 #include "ui/model_update.h"
 
+#ifdef CROSSDESK_TEST_VIDEO_PRESENTER
+#include <filesystem>
+#include "platform/common/gui/opengl_video_renderer.h"
+#include "rd_log.h"
+#include "rendering/slint_video_presenter.h"
+#endif
+
 #include <slint-platform.h>
 
 #include <chrono>
@@ -46,6 +53,56 @@ int main() {
   slint::platform::set_platform(std::move(platform));
   auto stream = crossdesk::ui::StreamWindow::create();
   auto& adapter = *backend->adapter;
+#ifdef CROSSDESK_TEST_VIDEO_PRESENTER
+  {
+    crossdesk::InitLogger(std::filesystem::temp_directory_path().string(), "crossdesk-presenter-test");
+    auto detached = crossdesk::ui::StreamWindow::create();
+    crossdesk::SlintVideoPresenter first(
+        std::make_shared<crossdesk::OpenGlVideoRenderer>(), "first");
+    crossdesk::SlintVideoPresenter second(
+        std::make_shared<crossdesk::OpenGlVideoRenderer>(), "second");
+    int wakeups = 0;
+    bool dirty_at_wakeup = false;
+    first.PrepareWindow(stream, [&] {
+      ++wakeups;
+      dirty_at_wakeup = first.NeedsRedraw();
+    });
+    second.PrepareWindow(detached, [] {});
+    if (first.NeedsRedraw() || second.NeedsRedraw()) return 1;
+
+    // 离屏模拟渲染完成通知，无需显卡；两个窗口应独立唤醒。
+    first.AcknowledgeRenderingForTest();
+    if (!dirty_at_wakeup || !first.NeedsRedraw() || second.NeedsRedraw()) {
+      std::cerr << "first render did not wake its presenter independently\n";
+      return 1;
+    }
+    crossdesk::SlintVideoPresenter::Frame frame;
+    frame.nv12 = std::make_shared<std::vector<unsigned char>>(6, 128);
+    frame.width = 2;
+    frame.height = 2;
+    frame.sequence = 1;
+    first.Present(frame);
+    if (first.NeedsRedraw() || !stream->get_has_frame()) {
+      std::cerr << "present did not consume the wakeup and publish the frame\n";
+      return 1;
+    }
+    first.ResetFrame();
+    first.AcknowledgeRenderingForTest();
+    frame.sequence = 2;
+    if (!first.NeedsRedraw() || second.NeedsRedraw() || wakeups != 2 ||
+        first.Present(frame).new_frames != 1 || !stream->get_has_frame() ||
+        first.NeedsRedraw()) {
+      std::cerr << "second render did not publish a static frame after reset\n";
+      return 1;
+    }
+    first.AcknowledgeRenderingForTest();
+    first.Detach();
+    second.Detach();
+    if (first.NeedsRedraw()) return 1;
+    stream->set_has_frame(false);
+    stream->set_frame(slint::Image{});
+  }
+#endif
   stream->window().dispatch_resize_event(slint::LogicalSize({1280, 720}));
   stream->show();
   stream->set_secure_attention_supported(false);

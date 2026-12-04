@@ -79,7 +79,19 @@ int main() {
   const std::string application_state_h =
       ReadFile(repo_root / "apps/desktop/src/gui/application/application_state.h");
 
-  bool ok = true;
+  const auto viewer_start = connection_runtime_cpp.find("bool GuiRuntime::InitializeViewerPeer(");
+  const auto viewer_end = connection_runtime_cpp.find("void GuiRuntime::AdvanceAutoReconnect(", viewer_start);
+  if (viewer_start == std::string::npos || viewer_end == std::string::npos) {
+    std::cerr << "missing viewer peer initialization\n";
+    return 1;
+  }
+  const auto viewer = connection_runtime_cpp.substr(viewer_start, viewer_end - viewer_start);
+  const auto callback = viewer.find(
+      "props->params_.on_receive_video_frame = PeerEventHandler::OnReceiveVideoBuffer;");
+  const auto create_peer = viewer.find("MiniRtcCreatePeerWithVideoCodec(");
+  bool ok = callback < create_peer && create_peer != std::string::npos;
+  if (!ok) std::cerr << "viewer frame callback must be configured before peer creation\n";
+  ok &= ExpectContains("viewer peer", viewer, "RegisterStreams(peer, 0);");
   ok &= ExpectContains("minirtc.h", minirtc_api, "MiniRtcConnectionRemoteUnavailable");
   ok &= ExpectNotContains("minirtc.h", minirtc_api, "DeviceOffline");
   ok &= ExpectContains("peer_connection.cpp", peer_connection,

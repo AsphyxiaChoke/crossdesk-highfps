@@ -212,6 +212,15 @@ target("statistics")
     add_files("src/statistics/*.cpp")
     add_includedirs("src/statistics", {public = true})
 
+if os.isfile(path.join(os.scriptdir(), "tests", "io_statistics_bitrate_test.cpp")) then
+    target("io_statistics_bitrate_test")
+        set_kind("binary")
+        set_default(false)
+        add_deps("statistics")
+        add_files("tests/io_statistics_bitrate_test.cpp")
+    target_end()
+end
+
 target("ice")
     set_kind("object")
     add_deps("log", "common", "ws")

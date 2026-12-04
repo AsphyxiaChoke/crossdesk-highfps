@@ -19,6 +19,8 @@
 #include <string>
 #include <vector>
 
+#include "slint_backend_preference.h"
+
 
 namespace crossdesk {
 
@@ -82,6 +84,7 @@ class ConfigCenter {
 
   // write config
   int SetLanguage(LANGUAGE language);
+  int SetSlintBackend(SlintBackendPreference backend);
   int SetConnectionMode(CONNECTION_MODE mode);
   int SetIpDirectEnabled(bool enabled);
   int SetDesktopRealtimeRateControl(bool enabled);
@@ -120,6 +123,7 @@ class ConfigCenter {
   // read config
 
   LANGUAGE GetLanguage() const;
+  SlintBackendPreference GetSlintBackend() const;
   CONNECTION_MODE GetConnectionMode() const;
   bool IsIpDirectEnabled() const;
   VIDEO_ENCODE_FORMAT GetVideoEncodeFormat() const;

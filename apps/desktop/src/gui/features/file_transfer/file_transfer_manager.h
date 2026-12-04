@@ -33,7 +33,8 @@ class FileTransferManager {
   // 文件管理器用现有 ID 关联同一笔传输的进度。
   bool ProcessSelectedFile(const std::string& path, const std::shared_ptr<RemoteSession>& props,
                            const std::string& file_label, const std::string& remote_id = "",
-                           uint32_t file_id = 0);
+                           uint32_t file_id = 0, const std::string& transfer_id = {},
+                           bool requested_by_peer = false);
   void HandleAck(const char* data, size_t size, PeerEventHandler* handler, const std::string& remote);
   void Receive(const char* data, size_t size, PeerEventHandler* handler, const std::string& remote);
   void Connected(PeerEventHandler* handler, const std::string& remote);
@@ -49,6 +50,10 @@ class FileTransferManager {
   bool HandleBrowser(const char* data, size_t size, PeerEventHandler* handler,
                      const std::string& remote);
   std::vector<FileTransferState::FileTransferInfo> BrowserTransfers(const std::string& remote);
+  std::vector<FileTransferState::FileTransferInfo> TransferTasks(const std::string& remote = {});
+  bool Copy(const std::string& remote, const std::vector<std::string>& paths,
+            const std::string& destination, bool download);
+  void ArchiveSession(const std::shared_ptr<RemoteSession>& session);
   bool HasActiveTransfersForPeer(const std::string& remote);
   void CancelBrowserTransfer(const std::string& remote, uint32_t file_id);
 
@@ -67,7 +72,15 @@ class FileTransferManager {
   void SendQueuedFile(const std::shared_ptr<RemoteSession>& props,
                       const FileTransferState::QueuedFile& file);
   std::shared_ptr<FileReceiver> ReceiverFor(PeerEventHandler* handler, const std::string& remote);
-  bool SendBrowser(const std::string& remote, const FileBrowser::Json& message);
+  void DisconnectBrowser(const std::string& remote);
+  std::string BeginBatch(const std::string& remote, const std::vector<std::string>& paths, bool download);
+  void ObserveTransfer(const std::string& remote, const FileBrowser::Json& message);
+  void FinishRemoteFile(PeerEventHandler* handler, const std::string& remote,
+                        const FileBrowser::Json& message);
+  bool SendBrowser(const std::string& remote, const FileBrowser::Json& message,
+                   PeerEventHandler* expected = nullptr);
+  bool SendBrowserFrame(const std::string& remote, const char* data, size_t size,
+                        const std::string& label, PeerEventHandler* expected = nullptr);
   void UpdateReceiveProgress(const file_transfer::ReceiveState& progress,
                              std::unordered_map<uint32_t, size_t>& notifications,
                              const std::string& remote_id);
@@ -88,6 +101,12 @@ class FileTransferManager {
   FileTransferState received_state_;
   // Guarded by received_state_.file_transfer_list_mutex_.
   std::unordered_map<uint32_t, ReceiveRateSample> receive_rate_samples_;
+  // The batch headers and incoming reservations share the receive list lock.
+  std::map<std::string, FileTransferState::FileTransferInfo> batches_;
+  std::map<uint32_t, FileTransferState::FileTransferInfo> archived_uploads_;
+  std::map<std::pair<std::string, uint32_t>, size_t> batch_receive_rows_;
+  std::map<std::pair<std::string, uint32_t>, size_t> reserved_rows_;
+  std::set<std::pair<std::string, uint32_t>> legacy_downloads_;
   std::mutex browser_mutex_;
   std::map<std::string, std::shared_ptr<PeerEventHandler>> browser_peers_;
   std::set<std::string> browser_opened_;

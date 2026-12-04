@@ -19,7 +19,7 @@ class FileBrowserWindow {
   FileBrowserWindow(FileTransferManager& transfers, std::string remote,
                     bool controller, int language);
   ~FileBrowserWindow();
-  void Show();
+  void Show(bool expand_tasks = false);
   void SetPeerName(const std::string& name);
   void UpdateActionLabels(int language);
   // False means this connection ended; the UI owner should discard the window.
@@ -31,6 +31,9 @@ class FileBrowserWindow {
 
  private:
   using Operation = ui::BrowserOperation;
+  using FileInfo = FileTransferManager::FileTransferState::FileTransferInfo;
+  ui::BrowserTask TaskRow(const FileInfo& task) const;
+  void UpdateTasks(std::chrono::steady_clock::time_point now);
   enum class SortColumn { Name, Modified, Size };
   struct EntryOperation {
     Operation kind;
@@ -114,7 +117,7 @@ class FileBrowserWindow {
   std::shared_ptr<const std::vector<std::string>> drag_selection_[2];
   uint64_t drag_epoch_ = 0;
   std::map<uint32_t, Request> requests_;
-  std::set<uint32_t> dismissed_, completed_;
+  std::set<uint32_t> dismissed_, completed_, expanded_tasks_;
   std::map<uint32_t, FileTransferManager::FileTransferState::FileTransferInfo> history_;
   std::shared_ptr<slint::VectorModel<ui::BrowserTask>> tasks_ =
       std::make_shared<slint::VectorModel<ui::BrowserTask>>();

@@ -36,12 +36,11 @@ fs::path Home() {
   const auto error = _wdupenv_s(&value, &length, L"USERPROFILE");
   const std::unique_ptr<wchar_t, decltype(&std::free)> home(value, &std::free);
   if (!error && length > 1) return fs::path(home.get());
-#else
-#ifdef _WIN32
-  const auto* home = std::getenv("USERPROFILE");
+#elif defined(_WIN32)
+  const auto* home = _wgetenv(L"USERPROFILE");
+  if (home && *home) return fs::path(home);
 #else
   const auto* home = std::getenv("HOME");
-#endif
   if (home && *home) return PathFromUtf8(home);
 #endif
   return fs::current_path();
@@ -243,8 +242,12 @@ fs::path Destination(const fs::path& root, const std::string& relative) {
 }
 
 FileBrowser::FileBrowser(Send send, Enqueue enqueue, Reserve reserve, Cancel cancel)
+    : FileBrowser(std::move(send), std::move(enqueue), std::move(reserve), std::move(cancel), {}, {}) {}
+
+FileBrowser::FileBrowser(Send send, Enqueue enqueue, Reserve reserve, Cancel cancel,
+                         EnqueueTracked enqueue_tracked, Observe observe)
     : send_(std::move(send)), enqueue_(std::move(enqueue)), reserve_(std::move(reserve)), cancel_(std::move(cancel)),
-      worker_([this] { Run(); }) {}
+      enqueue_tracked_(std::move(enqueue_tracked)), observe_(std::move(observe)), worker_([this] { Run(); }) {}
 FileBrowser::~FileBrowser() { Stop(); }
 void FileBrowser::Stop() {
   { std::lock_guard lock(mutex_); stopping_ = true; jobs_.clear();
@@ -306,6 +309,7 @@ void FileBrowser::Report(const std::string& peer, Json result, bool notify_peer,
                          const std::string& transfer_id) {
   if (!transfer_id.empty()) result["transfer_id"] = transfer_id;
   if (!Current(peer, active_generation_)) return;
+  if (!notify_peer && observe_) observe_(peer, result);
   Publish(peer, 0, result);
   if (notify_peer) {
     result["op"] = "notice"; result["id"] = next_id_++;
@@ -461,32 +465,38 @@ void FileBrowser::ListPage(const std::shared_ptr<Listing>& listing) {
     }
   });
 }
-void FileBrowser::Copy(const std::string& peer, const std::vector<std::string>& paths,
-                       const std::string& destination, bool download) {
+bool FileBrowser::Copy(const std::string& peer, const std::vector<std::string>& paths,
+                       const std::string& destination, bool download, const std::string& transfer_id) {
   if (!download) {
     auto job = std::make_shared<UploadJob>();
-    Post(peer, [this, peer, paths, destination, job] {
+    job->transfer_id = transfer_id;
+    return Post(peer, [this, peer, paths, destination, job] {
       Upload(peer, paths, destination, job);
     }, job);
-    return;
   }
   auto job = std::make_shared<DownloadJob>();
-  Post(peer, [this, peer, paths, destination, job] {
+  job->transfer_id = transfer_id;
+  return Post(peer, [this, peer, paths, destination, job] {
     if (paths.empty() || paths.size() > kMaxTransferTopLevelPaths || destination.empty()) {
-      Publish(peer, 0, Failure("invalid_request"));
+      Report(peer, Failure("invalid_request"), false, job->transfer_id);
       return;
     }
     job->destination = destination;
     // 预算包含 JSON 转义、目标路径和最长的请求编号。
-    const auto overhead = Json{{"op", "copy"}, {"paths", Json::array()},
+    Json envelope{{"op", "copy"}, {"paths", Json::array()},
         {"destination", destination}, {"type", "file_browser"}, {"version", 1},
-        {"id", UINT32_MAX}}.dump(-1, ' ', false, Json::error_handler_t::replace).size();
+        {"id", UINT32_MAX}};
+    if (!job->transfer_id.empty()) {
+      envelope["transfer_id"] = job->transfer_id + "/" + std::to_string(kMaxTransferTopLevelPaths);
+      envelope["file_results"] = true;
+    }
+    const auto overhead = envelope.dump(-1, ' ', false, Json::error_handler_t::replace).size();
     auto batch = Json::array();
     size_t bytes = overhead;
     for (const auto& path : paths) {
       const auto path_bytes = Json(path).dump(-1, ' ', false, Json::error_handler_t::replace).size();
       if (overhead + path_bytes > kBrowserBatchBytes) {
-        Publish(peer, 0, Failure("invalid_request"));
+        Report(peer, Failure("invalid_request"), false, job->transfer_id);
         return;
       }
       if (batch.size() == kCopyBatchPaths ||
@@ -500,6 +510,10 @@ void FileBrowser::Copy(const std::string& peer, const std::vector<std::string>& 
       bytes += path_bytes;
     }
     job->batches.push_back(std::move(batch));
+    if (observe_ && !job->transfer_id.empty() && job->batches.size() > 1) {
+      observe_(peer, {{"op", "batches"}, {"transfer_id", job->transfer_id},
+                      {"count", job->batches.size()}});
+    }
     DownloadNext(peer, job);
   }, job);
 }
@@ -524,16 +538,28 @@ void FileBrowser::DownloadNext(const std::string& peer, const std::shared_ptr<Do
     ++preparation.downloads_awaiting_notice;
     preparation.download_deadline = Clock::now() + kDownloadPreparationIdle;
   }
-  Request(peer, {{"op", "copy"}, {"paths", std::move(job->batches[job->next++])},
-                 {"destination", job->destination}},
-      [this, peer, job](const Json& result) {
+  const auto index = job->batch_index++;
+  Json request{{"op", "copy"}, {"paths", std::move(job->batches[index])},
+               {"destination", job->destination}};
+  const auto token = job->transfer_id.empty() || job->batches.size() == 1
+      ? job->transfer_id : job->transfer_id + "/" + std::to_string(index);
+  if (!token.empty()) {
+    request["transfer_id"] = token;
+    request["file_results"] = true;
+  }
+  Request(peer, std::move(request), [this, peer, job, token](const Json& result) {
         if (!Current(peer, active_generation_)) return;
         if (!result.value("ok", false)) {
           FinishDownloadPreparation(peer);
-          Publish(peer, 0, result);
+          auto failure = result;
+          failure["op"] = "request_failed";
+          Report(peer, std::move(failure), false, token);
           return;
         }
-        if (job->next == job->batches.size()) {
+        if (observe_ && !job->transfer_id.empty() && !result.contains("transfer_id")) {
+          observe_(peer, {{"op", "legacy"}, {"transfer_id", job->transfer_id}});
+        }
+        if (job->batch_index == job->batches.size()) {
           Publish(peer, 0, result, job->batches.size());
           return;
         }
@@ -634,6 +660,7 @@ void FileBrowser::Handle(const std::string& peer, Json message) {
       if (message.value("op", "") == "notice") {
         if (message.at("ok").is_boolean()) {
           FinishDownloadPreparation(peer);
+          if (observe_) observe_(peer, message);
           Publish(peer, 0, message);
         }
         return;
@@ -794,6 +821,7 @@ void FileBrowser::Serve(const std::string& peer, const Json& message) {
         if (it != copy_preparations_.end() && it->second.downloads_awaiting_notice)
           it->second.download_deadline = Clock::now() + kDownloadPreparationIdle;
       }
+      if (observe_) observe_(peer, message);
       result = {{"ok", true}};
     } else if (op == "cancel") {
       const auto& id = message.at("file_id");
@@ -810,6 +838,7 @@ void FileBrowser::Serve(const std::string& peer, const Json& message) {
       auto job = std::make_shared<UploadJob>();
       job->notify_peer = true;
       if (message.contains("transfer_id")) job->transfer_id = Text(message, "transfer_id");
+      job->file_results = !job->transfer_id.empty() && message.value("file_results", Json{}) == true;
       Upload(peer, sources, Text(message, "destination"), job);
       result = {{"ok", true}, {"message", "queued"}};
     } else throw std::runtime_error("unsupported");
@@ -834,9 +863,11 @@ void FileBrowser::Upload(const std::string& peer, const std::vector<std::string>
       if (fs::is_directory(status)) files.push_back({0, "", Utf8(relative)});
       else if (fs::is_regular_file(status)) {
         std::error_code size_ec;
-        (void)fs::file_size(path, size_ec);
+        const auto file_size = fs::file_size(path, size_ec);
         if (size_ec) throw std::runtime_error("file_unreadable");
-        files.push_back({file_transfer::Session::NextFileId(), Utf8(path), Utf8(relative.parent_path())});
+        files.push_back({file_transfer::Session::NextFileId(), Utf8(path), Utf8(relative.parent_path()), file_size});
+        ++job->file_count;
+        job->total_bytes += file_size;
       } else throw std::runtime_error("unsupported_file");
     };
     // Validate the entire selection before creating remote folders or sending.
@@ -852,10 +883,14 @@ void FileBrowser::Upload(const std::string& peer, const std::vector<std::string>
       }
     }
     job->destination = destination;
+    if (!job->notify_peer && observe_ && !job->transfer_id.empty()) {
+      observe_(peer, {{"op", "plan"}, {"transfer_id", job->transfer_id},
+                      {"file_count", job->file_count}, {"total_bytes", job->total_bytes}});
+    }
     UploadNext(peer, job);
   } catch (const std::exception& error) {
-    Publish(peer, 0, Failure(error.what()));
-    throw;
+    if (job->notify_peer) throw;
+    Report(peer, Failure(error.what()), false, job->transfer_id);
   }
 }
 
@@ -871,6 +906,10 @@ void FileBrowser::UploadNext(const std::string& peer, const std::shared_ptr<Uplo
   while (job->next < job->files.size() && items.size() < 32) {
     const auto& file = job->files[job->next];
     Json item{{"file_id", file.id}, {"directory", file.directory}};
+    if (file.id && !job->transfer_id.empty()) {
+      item["name"] = Utf8(PathFromUtf8(file.path).filename());
+      item["size"] = file.size;
+    }
     const auto size = item.dump().size();
     if (!items.empty() && bytes + size > 44000) break;
     bytes += size; items.push_back(std::move(item)); ++job->next;
@@ -879,14 +918,28 @@ void FileBrowser::UploadNext(const std::string& peer, const std::shared_ptr<Uplo
   // Only one preparation batch per operation is in flight. Large folder
   // copies do not exhaust pending requests or reserve thousands of paths.
   Request(peer, {{"op", "prepare"}, {"destination", job->destination}, {"items", items},
-                 {"transfer_id", job->transfer_id}},
+                 {"transfer_id", job->transfer_id}, {"file_count", job->file_count},
+                 {"total_bytes", job->total_bytes}},
       [this, peer, job, start, end](const Json& reply) {
         if (!reply.value("ok", false)) { Report(peer, reply, job->notify_peer, job->transfer_id); return; }
         for (auto index = start; index < end; ++index) {
           if (!Current(peer, active_generation_)) return;
           const auto& file = job->files[index];
-          if (file.id && !enqueue_(peer, file.path, file.id)) {
-            Report(peer, Failure("file_unreadable"), job->notify_peer, job->transfer_id); return;
+          if (!file.id) continue;
+          const auto token = job->notify_peer && !job->file_results ? std::string{} : job->transfer_id;
+          const bool queued = enqueue_tracked_
+              ? enqueue_tracked_(peer, file.path, file.id, token, job->notify_peer)
+              : enqueue_(peer, file.path, file.id);
+          if (queued) continue;
+          if (job->file_results) {
+            SendMessage(peer, {{"op", "file_result"}, {"id", next_id_++}, {"file_id", file.id},
+                               {"transfer_id", token}, {"status", "failed"}});
+          } else if (!job->notify_peer && observe_ && !token.empty()) {
+            observe_(peer, {{"op", "enqueue_failed"}, {"transfer_id", token}, {"file_id", file.id},
+                            {"name", Utf8(PathFromUtf8(file.path).filename())}, {"size", file.size}});
+          } else {
+            Report(peer, Failure("file_unreadable"), job->notify_peer, job->transfer_id);
+            return;
           }
         }
         UploadNext(peer, job);

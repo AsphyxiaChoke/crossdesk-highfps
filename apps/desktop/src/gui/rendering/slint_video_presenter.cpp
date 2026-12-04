@@ -5,6 +5,7 @@
 #include <slint.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <mutex>
 #include <utility>
@@ -70,6 +71,7 @@ struct SlintVideoPresenter::Impl : std::enable_shared_from_this<Impl> {
   const std::string remote_id;
   slint::ComponentHandle<ui::StreamWindow>* stream = nullptr;
   DirtyCallback dirty_callback;
+  std::atomic<bool> dirty_{false};
   uint64_t displayed_frame_sequence = 0;
   uint64_t seeded_frame_sequence = 0;
   std::vector<uint8_t> scaled_video_frame;
@@ -95,7 +97,8 @@ struct SlintVideoPresenter::Impl : std::enable_shared_from_this<Impl> {
   int gl_presented_since_sync = 0;
 #endif
 
-  void MarkDirty() const {
+  void MarkDirty() {
+    dirty_.store(true, std::memory_order_release);
     if (dirty_callback) {
       dirty_callback();
     }
@@ -265,6 +268,12 @@ SlintVideoPresenter::SlintVideoPresenter(std::shared_ptr<VideoRenderer> renderer
 
 SlintVideoPresenter::~SlintVideoPresenter() = default;
 
+#ifdef CROSSDESK_TEST_VIDEO_PRESENTER
+void SlintVideoPresenter::AcknowledgeRenderingForTest() {
+  impl_->MarkDirty();
+}
+#endif
+
 void SlintVideoPresenter::PrepareWindow(
     slint::ComponentHandle<ui::StreamWindow>& stream,
     DirtyCallback dirty_callback) {
@@ -331,6 +340,9 @@ bool SlintVideoPresenter::EnsureAttached() {
 }
 
 bool SlintVideoPresenter::NeedsRedraw() const {
+  if (impl_->dirty_.load(std::memory_order_acquire)) {
+    return true;
+  }
 #if defined(__APPLE__)
   const auto* metal_renderer =
       dynamic_cast<const MacMetalVideoRenderer*>(impl_->renderer.get());
@@ -352,6 +364,8 @@ SlintVideoPresenter::PresentResult SlintVideoPresenter::Present(
   if (!impl_->stream) {
     return result;
   }
+
+  impl_->dirty_.store(false, std::memory_order_release);
 
   if (impl_->renderer->IsActive() && frame.nv12 && frame.width > 0 &&
       frame.height > 0 && frame.sequence > 0 &&
@@ -574,6 +588,7 @@ void SlintVideoPresenter::Detach() {
 #endif
   impl_->stream = nullptr;
   impl_->dirty_callback = {};
+  impl_->dirty_.store(false, std::memory_order_release);
 }
 
 }  // namespace crossdesk

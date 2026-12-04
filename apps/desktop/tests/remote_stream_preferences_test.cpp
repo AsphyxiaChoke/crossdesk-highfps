@@ -324,6 +324,12 @@ int main() {
   bool ok = CheckPreviewEncoder();
   {
     ConfigCenter config(ini.string(), ConfigCenter::LoadMode::ReadOnly);
+    ok &= Check(config.GetSlintBackend() == SlintBackendPreference::automatic,
+                "legacy configuration defaults to automatic renderer");
+    ok &= Check(config.SetSlintBackend(SlintBackendPreference::software) == 0,
+                "persist software renderer");
+    ok &= Check(config.SetSlintBackend(static_cast<SlintBackendPreference>(-1)) != 0,
+                "invalid renderer cannot replace the saved renderer");
     const auto fallback = config.GetStreamPreferences("legacy");
     const auto first = config.GetStreamPreferences("first");
     ok &= Check(fallback.audio && fallback.toolbar_position == 500 &&
@@ -360,6 +366,8 @@ int main() {
   }
   {
     ConfigCenter reload(ini.string(), ConfigCenter::LoadMode::ReadOnly);
+    ok &= Check(reload.GetSlintBackend() == SlintBackendPreference::software,
+                "renderer preference survives reload");
     const auto saved = reload.GetStreamPreferences("first");
     ok &= Check(saved.quality == 0 && saved.frame_rate == 120 && saved.video_preference == 2 &&
                 saved.chroma_444 && saved.bitrate_mbps == 28 && saved.game_mouse_mode == 1 &&
@@ -383,6 +391,17 @@ int main() {
     ok &= Check(text.find("keep-this") != std::string::npos &&
                 text.find("\"extension\":true") != std::string::npos,
                 "unrelated INI and JSON values must survive");
+  }
+
+  const auto invalid_ini = directory / "invalid-renderer.ini";
+  {
+    std::ofstream invalid(invalid_ini);
+    invalid << "[Settings]\nslint_backend=invalid\n";
+  }
+  {
+    ConfigCenter invalid(invalid_ini.string(), ConfigCenter::LoadMode::ReadOnly);
+    ok &= Check(invalid.GetSlintBackend() == SlintBackendPreference::automatic,
+                "unknown renderer safely falls back to automatic");
   }
 
   using Json = nlohmann::json;
@@ -440,6 +459,7 @@ int main() {
   fs::remove(history);
   fs::remove(resolutions);
   fs::remove(ini);
+  fs::remove(invalid_ini);
   const auto groups = directory / "deskhub.json";
   ok &= CheckLegacyGroups(groups);
   fs::remove(groups);

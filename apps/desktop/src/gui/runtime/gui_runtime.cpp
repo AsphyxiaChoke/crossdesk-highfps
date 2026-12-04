@@ -375,6 +375,7 @@ int GuiRuntime::CreateConnectionPeer() {
   params_.video_degradation_preference =
       MiniRtcVideoDegradationPreference::MaintainResolution;
   params_.on_receive_video_buffer = nullptr;
+  params_.on_receive_video_frame = nullptr;
   params_.on_receive_audio_buffer = PeerEventHandler::OnReceiveAudioBuffer;
   params_.on_receive_data_buffer = PeerEventHandler::OnReceiveDataBuffer;
 

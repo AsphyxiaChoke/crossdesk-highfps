@@ -385,6 +385,28 @@ function setup_targets()
         add_deps("crossdesk_ui")
         add_includedirs("apps/desktop/src/gui")
         add_files("apps/desktop/tests/slint_stream_render_test.cpp")
+        if is_os("windows") then
+            add_defines("CROSSDESK_TEST_VIDEO_PRESENTER", "FMT_CONSTEVAL=")
+            add_deps("rd_log")
+            add_packages("libyuv", "libsdl3")
+            add_files("apps/desktop/src/gui/rendering/slint_video_presenter.cpp",
+                "apps/desktop/src/common/nv12_scaler.cpp",
+                "apps/desktop/src/platform/common/gui/opengl_video_renderer.cpp",
+                "apps/desktop/src/platform/common/gui/cuda_driver.cpp",
+                "apps/desktop/src/platform/common/gui/cuda_opengl_interop.cpp",
+                "apps/desktop/src/platform/windows/gui/d3d11_opengl_video.cpp")
+            add_includedirs("apps/desktop/src", "apps/desktop/src/common",
+                "deps/submodules/minirtc/src/api")
+            if is_config("USE_CUDA", true) then
+                local cuda_dir = get_config("CUDA_DIR")
+                if not cuda_dir or cuda_dir == "" then
+                    cuda_dir = os.getenv("CUDA_PATH") or os.getenv("CUDA_HOME") or
+                        "C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6"
+                end
+                add_includedirs(path.join(cuda_dir, "include"))
+            end
+            add_syslinks("opengl32", "d3d11")
+        end
         add_rules("crossdesk.slint_runtime")
 
     target("slint_popup_render_test")
@@ -694,7 +716,7 @@ function setup_targets()
         set_kind("binary")
         set_default(false)
         set_languages("c++20")
-        add_deps("crossdesk_wire")
+        add_deps("crossdesk_wire", "crossdesk_file_browser")
         add_packages("nlohmann_json")
         add_includedirs("apps/desktop/src/common", "apps/desktop/src/tools",
             "apps/desktop/src/gui/features/clipboard", "libs/controller/include")
