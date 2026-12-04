@@ -340,6 +340,32 @@ int main() {
   crossdesk::FreeRemoteAction(parsed_host);
   crossdesk::FreeRemoteAction(advertised);
 
+  auto wayland_host = crossdesk::MakeHostInformation(
+      "Linux Host", {}, false, "1.7.8", crossdesk::HostPlatform::Linux);
+  const auto legacy_host_info = nlohmann::json::parse(wayland_host.to_json());
+  ok &= Expect(!wayland_host.i.uses_wayland_pointer &&
+                   !legacy_host_info.at("host_info").contains("uses_wayland_pointer") &&
+                   parsed_host.from_json(legacy_host_info.dump()) &&
+                   !parsed_host.i.uses_wayland_pointer,
+               "default Wayland pointer capability should be omitted and decode as false");
+
+  wayland_host.i.uses_wayland_pointer = true;
+  auto wayland_host_info = nlohmann::json::parse(wayland_host.to_json());
+  ok &= Expect(wayland_host_info.at("host_info").value("uses_wayland_pointer", false) &&
+                   parsed_host.from_json(wayland_host_info.dump()) &&
+                   parsed_host.i.uses_wayland_pointer &&
+                   parsed_host.to_json() == wayland_host.to_json(),
+               "Wayland pointer capability should survive host information re-encoding");
+
+  wayland_host_info["host_info"]["uses_wayland_pointer"] = "yes";
+  ok &= Expect(parsed_host.from_json(wayland_host_info.dump()) &&
+                   parsed_host.i.platform == crossdesk::HostPlatform::Linux &&
+                   !parsed_host.i.uses_wayland_pointer &&
+                   parsed_host.to_json() == legacy_host_info.dump(),
+               "non-boolean Wayland pointer capability should fall back to false");
+  crossdesk::FreeRemoteAction(parsed_host);
+  crossdesk::FreeRemoteAction(wayland_host);
+
   host.i.mac_address[0] = 'a';
   ok &= Expect(host.to_json().empty(),
                "lowercase host MAC should be rejected");

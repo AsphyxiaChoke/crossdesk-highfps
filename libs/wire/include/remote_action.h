@@ -177,6 +177,7 @@ struct HostInfo {
   bool supports_text_input;
   bool supports_relative_mouse;
   bool supports_native_touch;
+  bool uses_wayland_pointer;  // 只有活动鼠标控制器使用 Wayland 门户时才为真。
   bool supports_deskhub_preview;
   bool supports_deskhub_resolution;
   bool supports_deskhub_fps15;

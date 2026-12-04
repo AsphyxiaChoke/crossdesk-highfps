@@ -521,3 +521,55 @@
 - `progress.md`（修改）：在末尾追加本轮实施、验证与回滚记录。
 
 - 回滚点：`b20d62d8346a6ba0a6712f952905eb98758b31cd`。若批准撤销本轮且之后没有新增改动，先核对清单，按清单对每个「修改/删除」路径运行 `git restore --source=b20d62d8346a6ba0a6712f952905eb98758b31cd -- <路径>`，再按清单逐一移出八个「新增」文件。
+
+## 2026-12-04 - Task: 同步 Android 双指滚轮（PR #510）
+
+### What was done
+
+- 在 Android 的两种鼠标模式中接入双指四向滚轮，原始比例和放大后均可使用。双指捏合缩放本地画面，放大后可用三指平移。
+- 滚轮以当前光标或虚拟鼠标箭头尖端为落点，并适配 Linux X11、Wayland 的定位与方向约定。
+- 同步 12 种语言的 Android 手势提示，将自用版从 1.7.8 b8 递增到 1.7.8 b9，补充真机覆盖验收说明。
+
+### Testing
+
+- HEAD 为 `a4800a477ff937f89a8360c27a0a2ccf8387d861`；`git diff --check` 与全部保护路径的 `git diff --exit-code HEAD -- …` 退出 0。
+- `python -B localization/generate.py --check`、`python -B scripts/version.py check client` 均退出 0；确认 Android `1.7.8 / b9`，iOS b8、鸿蒙 b10003，桌面、iOS、鸿蒙生成产物零差异。
+- 在仓库外使用 MSVC 编译并运行 `wire_test`、`repository_structure_test`、`controller_protocol_test`、`video_pipeline_test`，均退出 0。Wire 用例验证可选字段缺失、真值重编码和非法类型降级。
+- 静态核对 9 个实现与测试 Java 文件、生成的资源映射及 27 组 Java/JNI 方法签名；两条新资源已进入 12 种语言，Android 净化审计未发现新增更新、公告或外链跳转。
+- 本机无可用 JDK/Android SDK。未运行 Gradle 或 Android 仪器测试，未生成或签名 APK；覆盖升级和真实远程会话仍待验收。
+
+### Notes
+
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/TwoFingerGesture.java`（新增）：区分双指滑动与捏合，并识别三指平移。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/TwoFingerScroll.java`（新增）：累计滚轮整格、保留余量并判定转轴。
+- `apps/android/test/android/java/cn/crossdesk/mobile/TwoFingerScrollTest.java`（新增）：覆盖手势判定、滚轮余量及转轴的 15 项上游用例。
+- `apps/android/test/android/java/cn/crossdesk/mobile/RemoteVideoMouseGestureTest.java`（新增）：覆盖合成触点路由和 X11/Wayland 滚轮落点、方向的 12 项用例。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/RemoteMouseInput.java`（修改）：统一滚轮发送并补充 Linux 的定位和方向处理。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/RemoteViewport.java`（修改）：在一次视口约束中处理捏合缩放和焦点平移。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/NativeSession.java`（修改）：从宿主信息读取滚轮后端。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/RemoteVideoView.java`（修改）：接入多指手势和滚轮落点，更新无障碍描述。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/MainActivity.java`（修改）：只更新三指平移提示。
+- `localization/catalog.json`（修改）：保留跨端旧提示，仅更新 Android 的两条提示及对应翻译。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/LocalizationKeys.java`（再生）：更新两个 Android 文案资源 ID。
+- `apps/android/app/src/main/res/values/strings.xml`（再生）：刷新默认英语的两条手势文案。
+- `apps/android/app/src/main/res/values-b+zh+Hans/strings.xml`（再生）：刷新简体中文的两条手势文案。
+- `apps/android/app/src/main/res/values-b+zh+Hant/strings.xml`（再生）：刷新繁体中文的两条手势文案。
+- `apps/android/app/src/main/res/values-de/strings.xml`（再生）：刷新德语的两条手势文案。
+- `apps/android/app/src/main/res/values-es/strings.xml`（再生）：刷新西班牙语的两条手势文案。
+- `apps/android/app/src/main/res/values-fr/strings.xml`（再生）：刷新法语的两条手势文案。
+- `apps/android/app/src/main/res/values-iw/strings.xml`（再生）：刷新希伯来语的两条手势文案。
+- `apps/android/app/src/main/res/values-ja/strings.xml`（再生）：刷新日语的两条手势文案。
+- `apps/android/app/src/main/res/values-ko/strings.xml`（再生）：刷新韩语的两条手势文案。
+- `apps/android/app/src/main/res/values-pt/strings.xml`（再生）：刷新巴西葡萄牙语的两条手势文案。
+- `apps/android/app/src/main/res/values-ru/strings.xml`（再生）：刷新俄语的两条手势文案。
+- `apps/android/app/src/main/res/values-tr/strings.xml`（再生）：刷新土耳其语的两条手势文案。
+- `libs/wire/include/remote_action.h`（修改）：为宿主信息增加可选 Wayland 鼠标能力。
+- `libs/wire/src/remote_action.cpp`（修改）：透传真值、默认省略并安全读取非布尔值。
+- `libs/wire/tests/wire_test.cpp`（修改）：验证默认省略、真值重编码和畸形值降级。
+- `apps/android/gradle.properties`（修改）：将 Android 安装序号从 8 增至 9。
+- `apps/android/README.md`（修改）：同步手势使用方法和测试范围。
+- `docs/USER_GUIDE.md`（修改）：同步 Android 的滚动、缩放与平移说明。
+- `docs/安卓自用版构建与交付.md`（修改）：补充四向滚动和 b8 到 b9 的真机覆盖验收。
+- `progress.md`（追加）：记录实施、验证及回滚点。
+
+- 回滚点：`a4800a477ff937f89a8360c27a0a2ccf8387d861`。需要回滚时，先核对清单和当前 diff，保存后续修改；对上述修改、再生和日志路径逐一执行 `git restore --source=a4800a477ff937f89a8360c27a0a2ccf8387d861 --worktree -- <路径>`，再对 4 个新增文件逐一执行 `Remove-Item -LiteralPath '<路径>'`。本轮保留工作区改动。

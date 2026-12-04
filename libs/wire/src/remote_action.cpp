@@ -155,6 +155,7 @@ void ResetHostInfo(HostInfo& info) {
   info.supports_video_codec_status = false;
   info.supports_text_input = false;
   info.supports_native_touch = false;
+  info.uses_wayland_pointer = false;
   info.supports_relative_mouse = false;
   info.supports_deskhub_preview = false;
   info.supports_deskhub_resolution = false;
@@ -481,6 +482,7 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
           {"supports_yuv444", action.i.supports_yuv444},
           {"supports_multi_display_stream", action.i.supports_multi_display_stream},
           {"supports_cursor_capture", action.i.supports_cursor_capture}};
+      if (action.i.uses_wayland_pointer) object["host_info"]["uses_wayland_pointer"] = true;
       if (!action.display_resolutions.empty())
         object["host_info"]["display_resolutions"] =
             DisplayResolutionsJson(action.display_resolutions);
@@ -874,6 +876,7 @@ bool RemoteAction::FromJson(const std::string& json_string,
         output.i.supports_multi_display_stream =
             read_optional_bool("supports_multi_display_stream");
         output.i.supports_cursor_capture = read_optional_bool("supports_cursor_capture");
+        output.i.uses_wayland_pointer = read_optional_bool("uses_wayland_pointer");
         const auto mac = host_info_object.find("mac_address");
         if (mac != host_info_object.end()) {
           if (!mac->is_string()) return false;
