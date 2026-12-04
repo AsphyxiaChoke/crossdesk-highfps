@@ -10,6 +10,20 @@
 !define UNINSTALL_REG_KEY "CrossDesk"
 !define PRODUCT_SERVICE_NAME "CrossDeskService"
 
+!ifndef BUILD_DIR
+    !define BUILD_DIR "..\..\..\..\build\windows\x64\release"
+!endif
+!ifndef OUTPUT_DIR
+    !define OUTPUT_DIR "."
+!endif
+!ifndef PACKAGE_TAG
+    !ifdef BUILD_ID
+        !error "BUILD_ID requires PACKAGE_TAG; use pkg_x64.ps1 to compute it."
+    !endif
+    !define PACKAGE_TAG "${PRODUCT_VERSION}"
+!endif
+Var OtaMode
+
 ; Installer icon path
 !define MUI_ICON "${__FILEDIR__}\..\..\resources\windows\crossdesk.ico"
 
@@ -38,17 +52,21 @@ RequestExecutionLevel admin
 
 ; Include LogicLib for process handling
 !include "LogicLib.nsh"
+!include "FileFunc.nsh"
 
 Name "${PRODUCT_DISPLAY_NAME} ${PRODUCT_VERSION}"
-OutFile "crossdesk-win-x64-${PRODUCT_VERSION}.exe"
+OutFile "${OUTPUT_DIR}\crossdesk-win-x64-${PACKAGE_TAG}.exe"
 VIProductVersion "${PRODUCT_VERSION_NUMERIC}"
 VIAddVersionKey /LANG=2052 "CompanyName" "CrossDesk"
 VIAddVersionKey /LANG=2052 "FileDescription" "${PRODUCT_DISPLAY_NAME} 安装程序"
 VIAddVersionKey /LANG=2052 "FileVersion" "${PRODUCT_VERSION}"
 VIAddVersionKey /LANG=2052 "LegalCopyright" "Copyright (C) CrossDesk contributors"
-VIAddVersionKey /LANG=2052 "OriginalFilename" "crossdesk-win-x64-${PRODUCT_VERSION}.exe"
+VIAddVersionKey /LANG=2052 "OriginalFilename" "crossdesk-win-x64-${PACKAGE_TAG}.exe"
 VIAddVersionKey /LANG=2052 "ProductName" "${PRODUCT_DISPLAY_NAME}"
 VIAddVersionKey /LANG=2052 "ProductVersion" "${PRODUCT_VERSION}"
+!ifdef BUILD_ID
+VIAddVersionKey /LANG=2052 "SpecialBuild" "${BUILD_ID}"
+!endif
 InstallDir "$PROGRAMFILES64\CrossDesk"
 InstallDirRegKey HKCU "Software\${PRODUCT_NAME}" "InstallDir"
 ShowInstDetails show
@@ -56,7 +74,19 @@ ShowInstDetails show
 Section "MainSection"
     ; Check if CrossDesk is running
     StrCpy $1 "CrossDesk.exe"
-    
+
+    ${If} $OtaMode = 1
+        ; 给客户端及后台守护进程留出正常退出的时间。
+        StrCpy $R1 40
+ota_wait:
+        nsProcess::_FindProcess "$1"
+        Pop $R0
+        StrCmp $R0 0 0 installApp
+        Sleep 250
+        IntOp $R1 $R1 - 1
+        StrCmp $R1 0 closeApp ota_wait
+    ${EndIf}
+
     nsProcess::_FindProcess "$1"
     Pop $R0
     ${If} $R0 = 0  ;
@@ -78,6 +108,13 @@ cancelInstall:
 
 installApp:
     Call StopInstalledService
+    ${If} $OtaMode = 1
+        Call WaitForOtaServiceStopped
+        ${If} ${Errors}
+            SetErrorLevel 1
+            Abort
+        ${EndIf}
+    ${EndIf}
 
     ; 覆盖安装时只清理旧版升级助手。
     Delete /REBOOTOK "$INSTDIR\crossdesk_updater.exe"
@@ -87,20 +124,20 @@ installApp:
     SetOverwrite on
 
     ; Main application executable path
-    File /oname=CrossDesk.exe "..\..\..\..\build\windows\x64\release\crossdesk.exe"
+    File /oname=CrossDesk.exe "${BUILD_DIR}\crossdesk.exe"
     ; Bundle service-side binaries required by the Windows service flow
-    File "..\..\..\..\build\windows\x64\release\crossdesk_service.exe"
-    File "..\..\..\..\build\windows\x64\release\crossdesk_session_helper.exe"
-    File "..\..\..\..\build\windows\x64\release\crossdesk_privacy_cursor_helper.exe"
-    File "..\..\..\..\build\windows\x64\release\crossdesk_privacy_window.dll"
+    File "${BUILD_DIR}\crossdesk_service.exe"
+    File "${BUILD_DIR}\crossdesk_session_helper.exe"
+    File "${BUILD_DIR}\crossdesk_privacy_cursor_helper.exe"
+    File "${BUILD_DIR}\crossdesk_privacy_window.dll"
     ; Require the Slint runtime so an incomplete build cannot be packaged.
-    File "..\..\..\..\build\windows\x64\release\slint_cpp.dll"
+    File "${BUILD_DIR}\slint_cpp.dll"
     ; Bundle the remaining runtime DLLs from the release output directory
-    File /x crossdesk_privacy_window.dll /x slint_cpp.dll "..\..\..\..\build\windows\x64\release\*.dll"
+    File /x crossdesk_privacy_window.dll /x slint_cpp.dll "${BUILD_DIR}\*.dll"
     ; Amyuni usbmmidd_v2 virtual display driver for headless hosts. xmake
     ; copies apps\desktop\resources\windows\usbmmidd_v2 into the release
     ; output directory after building crossdesk; its License.txt ships with it.
-    File /r "..\..\..\..\build\windows\x64\release\usbmmidd_v2"
+    File /r "${BUILD_DIR}\usbmmidd_v2"
 
     Call RegisterInstalledService
 
@@ -214,6 +251,29 @@ keepMachineProfile:
 SectionEnd
 
 ; ------ Functions ------
+Function .onInit
+    StrCpy $OtaMode 0
+    IfSilent 0 ota_init_done
+    ${GetParameters} $0
+    ${GetOptions} $0 "/CROSSDESK_OTA" $1
+    ${IfNot} ${Errors}
+        StrCpy $OtaMode 1
+    ${EndIf}
+ota_init_done:
+FunctionEnd
+
+Function .onInstSuccess
+    ${If} $OtaMode = 1
+        ; 安装器已提权，直接以安装版清单要求的管理员权限启动。
+        ClearErrors
+        SetOutPath "$INSTDIR"
+        Exec '"$INSTDIR\CrossDesk.exe"'
+        ${If} ${Errors}
+            SetErrorLevel 2
+        ${EndIf}
+    ${EndIf}
+FunctionEnd
+
 Function LaunchApp
     Exec "$INSTDIR\CrossDesk.exe"
 FunctionEnd
@@ -227,14 +287,20 @@ Function StopInstalledService
     IfFileExists "$INSTDIR\crossdesk_service.exe" 0 stop_with_sc
 
     DetailPrint "Stopping existing CrossDesk service"
+    ClearErrors
     ExecWait '"$INSTDIR\CrossDesk.exe" --service-stop' $0
-    ${If} $0 = 0
+    ${IfNot} ${Errors}
+    ${AndIf} $0 = 0
         Return
     ${EndIf}
 
 stop_with_sc:
     DetailPrint "Stopping existing CrossDesk service via Service Control Manager"
     ExecWait '"$SYSDIR\sc.exe" stop ${PRODUCT_SERVICE_NAME}' $0
+    ${If} $OtaMode = 1
+        ; 旧版服务可能正在停止，由 SCM 状态检查决定能否覆盖。
+        Return
+    ${EndIf}
     ${If} $0 != 0
     ${AndIf} $0 != 1060
     ${AndIf} $0 != 1062
@@ -244,17 +310,103 @@ stop_with_sc:
     Sleep 1500
 FunctionEnd
 
+Function WaitForOtaServiceStopped
+    System::Call 'advapi32::OpenSCManagerW(p 0, p 0, i 1) p.r6'
+    StrCmp $6 0 ota_service_failed
+    System::Call 'advapi32::OpenServiceW(p r6, w "${PRODUCT_SERVICE_NAME}", i 4) p.r7 ?e'
+    Pop $9
+    ${If} $7 = 0
+        System::Call 'advapi32::CloseServiceHandle(p r6)'
+        StrCmp $9 1060 ota_service_stopped ota_service_failed
+    ${EndIf}
+    ; SERVICE_STATUS 的第二个 DWORD 为当前状态，1 表示已停止。
+    System::Alloc 28
+    Pop $8
+    StrCpy $4 0
+    StrCpy $5 40
+ota_service_wait:
+    System::Call 'advapi32::QueryServiceStatus(p r7, p r8) i.r9'
+    StrCmp $9 0 ota_service_close
+    System::Call '*$8(i, i .r4)'
+    StrCmp $4 1 ota_service_close
+    Sleep 250
+    IntOp $5 $5 - 1
+    StrCmp $5 0 ota_service_close ota_service_wait
+ota_service_close:
+    System::Free $8
+    System::Call 'advapi32::CloseServiceHandle(p r7)'
+    System::Call 'advapi32::CloseServiceHandle(p r6)'
+    StrCmp $4 1 ota_service_stopped
+ota_service_failed:
+    DetailPrint "CrossDeskService did not stop; OTA cannot overwrite the files."
+    SetErrors
+    Return
+ota_service_stopped:
+    ClearErrors
+FunctionEnd
+
+Function WaitForOtaServiceRunning
+    StrCpy $4 0
+    System::Call 'advapi32::OpenSCManagerW(p 0, p 0, i 1) p.r6'
+    StrCmp $6 0 ota_service_not_ready
+    System::Call 'advapi32::OpenServiceW(p r6, w "${PRODUCT_SERVICE_NAME}", i 4) p.r7'
+    StrCmp $7 0 ota_service_close_manager
+    System::Alloc 28
+    Pop $8
+    StrCmp $8 0 ota_service_close_handle
+
+    ; 用单调时钟限制等待时间，避免每轮查询和调度的耗时累积。
+    System::Call 'kernel32::GetTickCount64() l.r5'
+ota_service_wait_running:
+    System::Call 'kernel32::GetTickCount64() l.r9'
+    System::Int64Op $9 - $5
+    Pop $9
+    IntCmp $9 30000 ota_service_free_status 0 ota_service_free_status
+    System::Call 'advapi32::QueryServiceStatus(p r7, p r8) i.r9'
+    StrCmp $9 0 ota_service_free_status
+    ; SERVICE_STATUS 偏移 4 的 DWORD 是当前状态，只在 START_PENDING（2）时等候。
+    System::Call '*$8(i, i .r4)'
+    StrCmp $4 2 0 ota_service_free_status
+    Sleep 250
+    Goto ota_service_wait_running
+
+ota_service_free_status:
+    System::Free $8
+ota_service_close_handle:
+    System::Call 'advapi32::CloseServiceHandle(p r7)'
+ota_service_close_manager:
+    System::Call 'advapi32::CloseServiceHandle(p r6)'
+    StrCmp $4 4 ota_service_running
+ota_service_not_ready:
+    SetErrors
+    Return
+ota_service_running:
+    ClearErrors
+FunctionEnd
+
 Function RegisterInstalledService
     IfFileExists "$INSTDIR\CrossDesk.exe" 0 missing_service_binary
     IfFileExists "$INSTDIR\crossdesk_service.exe" 0 missing_service_binary
     IfFileExists "$INSTDIR\crossdesk_session_helper.exe" 0 missing_service_binary
 
     DetailPrint "Registering CrossDesk service"
+    ${If} $OtaMode = 1
+        ; 在注册服务前检查无人值守设置，纳入对注册命令本身的检查。
+        SetRegView 64
+        ReadRegDWORD $1 HKLM "Software\CrossDesk\Unattended" "Enabled"
+        SetRegView 32
+        StrCmp $1 1 restore_ota_service
+    ${EndIf}
     ExecWait '"$INSTDIR\CrossDesk.exe" --service-install' $0
     ${If} $0 != 0
+        IfSilent +2
         MessageBox MB_ICONSTOP|MB_OK "Failed to register the CrossDesk service. The installation will be aborted."
+        SetErrorLevel 1
         Abort
     ${EndIf}
+
+    ; 静默 OTA 只使用注册前读取到的无人值守设置。
+    StrCmp $OtaMode 1 service_registered
 
     ; Preserve an existing unattended opt-in and resume it after upgrades.
     ; A fresh install still registers the ordinary on-demand lock-screen service.
@@ -267,12 +419,35 @@ Function RegisterInstalledService
             MessageBox MB_ICONEXCLAMATION|MB_OK "Could not restart the unattended host. Run CrossDesk.exe --service-start from an administrator terminal."
         ${EndIf}
     ${EndIf}
+service_registered:
     DetailPrint "CrossDesk service registered"
 
     Return
 
+restore_ota_service:
+    ClearErrors
+    ExecWait '"$INSTDIR\CrossDesk.exe" --service-install' $0
+    IfErrors ota_service_restore_failed
+    StrCmp $0 0 0 ota_service_restore_failed
+
+    ClearErrors
+    ExecWait '"$INSTDIR\CrossDesk.exe" --service-start' $0
+    IfErrors ota_service_restore_failed
+    StrCmp $0 0 0 ota_service_restore_failed
+
+    Call WaitForOtaServiceRunning
+    IfErrors ota_service_restore_failed
+    Goto service_registered
+
+ota_service_restore_failed:
+    DetailPrint "CrossDeskService could not be restored. OTA will not restart CrossDesk."
+    SetErrorLevel 1
+    Abort
+
 missing_service_binary:
+    IfSilent +2
     MessageBox MB_ICONSTOP|MB_OK "CrossDesk service files are missing from the installer package. The installation will be aborted."
+    SetErrorLevel 1
     Abort
 FunctionEnd
 

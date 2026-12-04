@@ -635,3 +635,78 @@
 - `docs/自用纯净版使用与验收.md`：补充安装目录、显示和输入、分组传输及实机验证步骤。
 - `progress.md`：在末尾追加本轮六条记录与回滚点。
 - 回滚点为 `b20d62d8346a6ba0a6712f952905eb98758b31cd`；先执行 `git apply --reverse --check "D:\cd1204\rollback-1204.patch"`，退出 0 后去掉 --check 撤回本轮源码和文档。保留进度日志历史。
+
+## 2026-12-04 - Task: 自用版客户端内 OTA 推送更新系统（阶段 2A：Windows 端 + 本地原子发布脚本）
+
+### What was done
+
+- 新增独立 `personal_updater` 模块（`apps/desktop/src/gui/features/updater/` + `apps/desktop/src/platform/windows/gui/personal_update_platform.cpp`），固定接入自建 HTTPS 更新源 `https://8.138.201.116/crossdesk-releases/version.json`，使用 Windows 原生 WinHTTP（Schannel 严校 TLS 1.2/1.3、禁重定向、禁证书忽略标志）与 OpenSSL `EVP_sha256` + 精确字节数双校验（不匹配立即删除临时 `.part` 文件）。
+- 区分 Windows 安装版（`windows_installer`）与便携版（`windows_portable`）通道：启动静默检查一次（失败不弹窗不亮红点），有新版时在主窗口菜单按钮和「关于」项展示轻量小红点，并在「关于」页提供手动检查、进度/取消与一键操作；安装版通过 `/S /CROSSDESK_OTA /D=<当前目录>` 原位静默覆盖并由桌面 Shell 重拉起（保留 `crossdesk.manifest` 管理员清单兼容无人值守共享身份），便携版仅校验 `.zip` 后高亮打开文件位置并提示退出覆盖。
+- 扩展 `CROSSDESK_BUILD_ID` 注入二进制宏、PE `SpecialBuild` 资源、`pkg_x64.ps1` 与 `.github/workflows/build-windows.yml`，落地 `scripts/publish_ota_release.py` + `scripts/publish_ota_release.ps1` 本地一键原子发布与回滚脚本（无硬编码私钥，支持 Windows PE/ZIP 与 Android AXML+APK 签名块预演和远端 `flock`+`mv -Tf` 原子切换）。
+
+### Testing
+
+- `git rev-parse HEAD` = `6d6a6f6cad66662b00348dfbaea5f87396d19b1e`；`git diff --check` 退出 0；受保护路径（`deps/submodules/minirtc`、`apps/android`、`apps/ios`、`apps/harmony`、`.github/workflows/build-android.yml`、`PRIVACY.md`）零差异（退出 0）；`python -B localization/generate.py --check` 退出 0（1060 条文案，12 语种）。
+- Windows x64 Release 四套变体（标准安装、标准便携、CUDA 安装、CUDA 便携）整机编译与制包均退出 0；标准安装与 CUDA 安装各 22 项测试目标（含新增 `personal_updater_test`、更新后的 `repository_structure_test`、`windows_manifest_resource_test`、`slint_ui_smoke_test`、`slint_popup_render_test`、`slint_stream_render_test`、`path_manager_portable_test` 等）均构建并运行退出 0；两版便携变体 `path_manager_portable_test` 与 `personal_updater_test` 均退出 0。
+- `personal_updater_test --live`（标准安装通道与标准便携通道）针对真实线上 `https://8.138.201.116/crossdesk-releases/version.json` 均返回 WinHTTP HTTP 200 / `code=0` 并判定 `UpToDate`（退出 0）；`scripts/publish_ota_release.ps1 --auto-latest --dry-run` 及对本次新构建安装/便携包的预演均退出 0；四版 `wgc_plugin.dll` 5 个导出（序号 1~5）与 `ScreenCapturer` 17 槽虚表保持一致。
+- 实机 UAC 覆盖升级、无人值守服务停启及 `8.138.201.116` 真实发布推包按流程留待终审与主人指令。
+
+### Notes
+
+- `apps/desktop/src/gui/features/updater/personal_update_core.{h,cpp}`：清单 v1 严格解析、Origin/URL/文件名白名单、Windows 六元版本比较与 `EVP_sha256` 校验。
+- `apps/desktop/src/gui/features/updater/personal_update_platform.h` & `apps/desktop/src/platform/windows/gui/personal_update_platform.cpp`：WinHTTP 严校 TLS 异步传输、安装器提权拉起、Explorer 桌面壳重拉起与过期更新文件清理。
+- `apps/desktop/src/gui/features/updater/personal_update_controller.{h,cpp}`：异步状态机控制器与安全取消/线程回收。
+- `apps/desktop/src/app/main.cpp`、`apps/desktop/src/gui/application/gui_application.{h,cpp}`、`apps/desktop/src/gui/ui/main_window.slint`、`apps/desktop/src/gui/ui/ui_localization.h`：接入 `--ota-relaunch`、主窗红点与关于页极简更新卡片。
+- `localization/catalog.json`、`apps/desktop/src/gui/assets/localization/localization_data.h`：仅桌面端新增 17 条 12 语种 OTA 文案，不动 `GalleryStrings` 与移动端。
+- `apps/desktop/resources/windows/version_info.rcinc`、`apps/desktop/scripts/windows/nsis_script.nsi`、`apps/desktop/scripts/windows/pkg_x64.ps1`、`apps/desktop/xmake/options.lua`、`apps/desktop/xmake/targets.lua`、`.github/workflows/build-windows.yml`：接入 `CROSSDESK_BUILD_ID` / `SpecialBuild`、`/CROSSDESK_OTA` 原位静默升级与 `personal_updater_test` CI 门禁。
+- `apps/desktop/tests/personal_updater_test.cpp`、`apps/desktop/tests/repository_structure_test.cpp`、`apps/desktop/tests/windows_manifest_resource_test.cpp`：补齐 OTA 单元/线上联调测试与自用源安全守卫。
+- `scripts/publish_ota_release.py`、`scripts/publish_ota_release.ps1`、`docs/自用纯净版使用与验收.md`、`progress.md`：落地原子发布/回滚脚本并更新使用与验收文档。
+- 回滚点：`6d6a6f6cad66662b00348dfbaea5f87396d19b1e`（当前改动均保留在工作区未提交，供阶段 3 独立只读终审）。
+
+## 2026-12-05 - Task: 修补并复验自用 OTA 阶段 3A 第 1 轮 B1、M1 至 M4
+
+### What was done
+
+- 安装版静默升级成功并恢复服务后，由已提权的安装器从安装目录直接启动新版；安装版沿用管理员清单，便携版按独立 ZIP 流程使用普通权限。
+- 同一发布日的 Windows 安装包和便携包均按构建号生成独立文件名，历史包名仍可离线解析。
+- 安卓发布前验证 v2/v3 签名、APK 内容摘要及证书指纹；限制单份 Manifest 解压大小，无验签环境即停止。Windows 的 SDK 备用路径仅启动原生 Java。
+- 新上传包先在远端暂存目录完成大小和哈希校验，再上传临时清单；保留持锁复验与正式清单原子切换。
+
+### Testing
+
+- HEAD 为 `6d6a6f6cad66662b00348dfbaea5f87396d19b1e`；Git 空白和保护路径检查通过；本地化检查通过（1060 条、12 语种）。
+- 仓外 Windows x64 Release 四套变体复建、制包和归档校验均为 0；两套安装版各 11 项核心测试、两套便携版各 2 项测试的构建与运行均为 0。源清单、WGC 5 导出及基类和 WGC 派生类的 17 槽虚表无变化。
+- 发布脚本 10 项单测通过。真实 b10 的 v2/v3 密码学验签证书 SHA-256 为 `4b9a248a171d39fa4683d19b11c7efc612104cde87e45d10328eb5b054ec9cfa`；篡改内容及签名、伪造 ZIP、重复或超限 Manifest 均拒绝。缺件、大小或哈希不符时，暂存校验清理且不上传临时清单。
+- 实际 Windows `20261204.1`、`20261204.2`、同目录自动选择及历史 Windows 包和 Android b10 的离线预演均为 0。证据在 `D:\cd-ota3a`；实机安装、服务恢复及真实推包留待后续验收。
+
+### Notes
+
+- `.github/workflows/build-windows.yml`：安装和便携统一使用带序号的包标签和上传路径。
+- `apps/desktop/scripts/windows/pkg_x64.ps1`：根据构建号生成默认包标签并核对显式传入值。
+- `apps/desktop/scripts/windows/nsis_script.nsi`：按包标签输出安装器，由安装器在升级成功时直接启动新版。
+- `apps/desktop/src/app/main.cpp`：移除阶段 2A 的桌面壳重启维护入口，此文件恢复到 HEAD 内容。
+- `apps/desktop/src/gui/features/updater/personal_update_platform.h`：移除旧重启接口声明。
+- `apps/desktop/src/platform/windows/gui/personal_update_platform.cpp`：移除旧重启实现，保留提权安装入口与便携包文件定位。
+- `scripts/publish_ota_release.py`：新增 APK 密码学验签、证书指纹校验、原生 Java 备用路径和远端暂存前置校验。
+- `scripts/test_publish_ota_release.py`：新增包名、APK、原生命令及远端暂存顺序的离线回归。
+- `docs/自用纯净版使用与验收.md`：同步安装版重启权限、包名、安卓验签和发布验收口径。
+- `progress.md`：追加本轮修补与复验证据。
+- 回滚：先运行 `pwsh -NoProfile -File D:\cd-ota3a\rollback.ps1` 检查范围和文件哈希；需要撤回本轮时加 `-Apply`。保留阶段 2A 改动和进度历史。
+
+## 2026-12-05 - Task: 修补静默 OTA 无人值守服务就绪检查（M5）
+
+### What was done
+
+- 已启用无人值守的静默 OTA 分别检查服务注册和启动命令的执行错误及退出码，再通过 Windows 服务管理器每 250 ms 查询一次状态，以单调时钟限制 30 秒等待。仅确认 SERVICE_RUNNING 才继续；失败或超时以 1 中止，不触发成功回调。普通安装与按需服务沿用原流程。
+
+### Testing
+
+- NSIS 3.11 以 /WX 预处理并重打标准安装包（20261204.1）和 CUDA 安装包（20261204.2），均退出 0、零警告和错误；两包的 7-Zip 归档检查与各自的 repository_structure_test 均为 0。
+- 仓外 NSIS 夹具复用实际分支：START_PENDING → RUNNING 退出 0 并触发成功回调；START_PENDING → STOPPED、超时、查询失败、意外状态，以及两个服务命令无法执行或返回非零，均退出 1 且只触发失败回调。按需和常规路径均退出 0、不轮询。证据：D:\cd-ota3a-m5-54af3442\fixture-results.tsv；未运行实际安装包或改动本机服务。
+- git diff --check 与受保护路径对 HEAD 的差异检查退出 0；对照施工前哈希，C++ 和发布脚本无本轮变化。
+
+### Notes
+
+- `apps/desktop/scripts/windows/nsis_script.nsi`：仅在静默 OTA 且无人值守已启用时严格校验服务恢复，退出前释放状态缓冲和 SCM 句柄。
+- `progress.md`：追加 M5 修补和验证记录。
+- 回滚：在工作区根目录运行 `git apply --reverse --check D:\cd-ota3a-m5-54af3442\M5-only.patch`，退出 0 后去掉 `--check` 撤回本轮 NSIS 修改，保留进度日志。

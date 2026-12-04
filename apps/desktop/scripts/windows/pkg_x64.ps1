@@ -1,6 +1,10 @@
 param(
   [Parameter(Mandatory = $true)]
-  [string]$Version
+  [string]$Version,
+  [string]$BuildId = "",
+  [string]$BuildDir = "",
+  [string]$OutputDir = "",
+  [string]$PackageTag = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -59,7 +63,45 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 Push-Location $scriptDir
 try {
-  & makensis /INPUTCHARSET UTF8 "/DVERSION=$normalizedVersion" "/DVERSION_NUMERIC=$windowsVersion" "nsis_script.nsi"
+  $nsisArgs = @(
+    "/INPUTCHARSET", "UTF8",
+    "/DVERSION=$normalizedVersion",
+    "/DVERSION_NUMERIC=$windowsVersion"
+  )
+  if ($BuildId) {
+    if ($BuildId -notmatch '^[0-9]{8}(\.[0-9]+)?$') {
+      throw "Invalid BuildId: $BuildId (expected YYYYMMDD or YYYYMMDD.N)"
+    }
+    # 包名包含构建号，版本资源仍使用原应用版本。
+    $versionBase = $normalizedVersion -replace '^v', ''
+    $buildDate = $BuildId.Split('.')[0]
+    if ($versionBase -match '-([0-9]{8})$') {
+      if ($Matches[1] -ne $buildDate) {
+        throw "Version date does not match BuildId: $Version / $BuildId"
+      }
+      $versionBase = $versionBase.Substring(0, $versionBase.Length - 9)
+    }
+    $buildTag = "v$versionBase-$BuildId"
+    if ($PackageTag -and $PackageTag -cne $buildTag) {
+      throw "PackageTag must match the version and BuildId: $buildTag"
+    }
+    $PackageTag = $buildTag
+    $nsisArgs += "/DBUILD_ID=$BuildId"
+  }
+  if ($BuildDir) {
+    $nsisArgs += "/DBUILD_DIR=$BuildDir"
+  }
+  if ($OutputDir) {
+    $nsisArgs += "/DOUTPUT_DIR=$OutputDir"
+  }
+  if ($PackageTag) {
+    if ($PackageTag -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$' -or $PackageTag.Contains('..')) {
+      throw "Invalid PackageTag: $PackageTag"
+    }
+    $nsisArgs += "/DPACKAGE_TAG=$PackageTag"
+  }
+  $nsisArgs += "nsis_script.nsi"
+  & makensis @nsisArgs
   if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
   }

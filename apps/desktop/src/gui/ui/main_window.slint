@@ -108,7 +108,32 @@ component CopyButton inherits WorkbenchButton {
     }
 }
 
+export enum PersonalUpdateState { idle, checking, current, available, downloading, verifying, install-ready, portable-ready, launching, failed }
+
+component PersonalUpdateDot inherits Rectangle {
+    width: 6px; height: 6px; border-radius: 3px;
+    border-width: 1px; border-color: white; background: #e53935;
+    accessible-role: none;
+}
+
 export global UiStrings {
+    in-out property <string> update-source: "Personal updates";
+    in-out property <string> update-check: "Check for updates";
+    in-out property <string> update-checking: "Checking for updates…";
+    in-out property <string> update-current: "You are up to date";
+    in-out property <string> update-found: "Update available";
+    in-out property <string> update-install: "Update now";
+    in-out property <string> update-download-zip: "Download portable ZIP";
+    in-out property <string> update-downloading: "Downloading…";
+    in-out property <string> update-verify: "Verifying SHA-256…";
+    in-out property <string> update-ready-install: "Installer verified. Administrator approval is required.";
+    in-out property <string> update-install-confirm: "Install now";
+    in-out property <string> update-ready-zip: "Portable ZIP verified. Exit CrossDesk and replace the program files, keeping data and logs.";
+    in-out property <string> update-open-file: "Open file location";
+    in-out property <string> update-session: "Installing will disconnect your active remote sessions and close CrossDesk.";
+    in-out property <string> update-launching: "Preparing the installer and administrator approval…";
+    in-out property <string> update-failed: "Could not complete the update";
+    in-out property <string> update-retry: "Retry";
     in-out property <string> slint-backend: "Slint renderer";
     in-out property <string> slint-backend-hint;
     in-out property <string> window-minimize: "Minimize";
@@ -834,6 +859,25 @@ export component MainWindow inherits Window {
     }
     in-out property <bool> about-open: false;
     in-out property <AboutPage> about-page: overview;
+    in property <bool> personal-update-enabled: false;
+    in property <bool> update-available: false;
+    in property <PersonalUpdateState> update-state: idle;
+    in property <string> update-version;
+    in property <string> update-notes;
+    in property <string> update-size-text;
+    in property <string> update-progress-text;
+    in property <float> update-progress: 0;
+    in property <string> update-error;
+    in property <bool> update-is-portable: false;
+    in property <bool> update-has-active-session: false;
+    private property <bool> update-busy: root.update-state == PersonalUpdateState.checking
+        || root.update-state == PersonalUpdateState.downloading || root.update-state == PersonalUpdateState.verifying
+        || root.update-state == PersonalUpdateState.launching;
+    callback check-for-updates();
+    callback start-update-download();
+    callback cancel-update-download();
+    callback install-downloaded-update();
+    callback reveal-downloaded-update();
     private property <length> about-scroll-y: 0px;
     in-out property <int> about-component-index: 0;
     in property <[AboutComponent]> about-components;
@@ -1309,6 +1353,7 @@ export component MainWindow inherits Window {
             tooltip: GalleryStrings.texts[68];
             z: 8;
             clicked => { root.menu-open = !root.menu-open; }
+            if root.update-available: PersonalUpdateDot { x: parent.width - 10px; y: 4px; }
         }
         Rectangle {
             y: 0px; height: parent.height - 28px;
@@ -2279,7 +2324,7 @@ export component MainWindow inherits Window {
                 border-radius: UiRadius.control;
                 animate background { duration: 120ms; }
                 accessible-role: button;
-                accessible-label: UiStrings.about;
+                accessible-label: root.update-available ? UiStrings.about + ", " + UiStrings.update-found : UiStrings.about;
                 accessible-action-default => { about-touch.clicked(); }
                 menu-about-label := Text {
                     x: 8px;
@@ -2289,6 +2334,7 @@ export component MainWindow inherits Window {
                     vertical-alignment: center;
                     accessible-role: none;
                 }
+                if root.update-available: PersonalUpdateDot { x: parent.width - 12px; y: 12px; }
                 about-touch := TouchArea {
                     mouse-cursor: pointer;
                     clicked => { root.menu-open = false; root.about-open = true; }
@@ -3326,6 +3372,92 @@ export component MainWindow inherits Window {
                                 text: UiStrings.version + " " + root.current-version;
                                 color: WorkbenchStyle.muted; font-size: 12px; wrap: word-wrap;
                                 horizontal-stretch: 1; vertical-alignment: center;
+                            }
+                        }
+                    }
+                    if root.personal-update-enabled: FlatSurface {
+                        height: update-content.preferred-height + 20px;
+                        background: WorkbenchStyle.surface;
+                        border-radius: UiRadius.surface;
+                        outline-color: UiSurface.edge;
+                        update-content := VerticalLayout {
+                            x: 12px; y: 10px; width: parent.width - 24px;
+                            height: self.preferred-height; spacing: 7px;
+                            HorizontalLayout {
+                                spacing: 7px;
+                                if root.update-available: PersonalUpdateDot { y: (parent.height - self.height) / 2; }
+                                Text {
+                                    text: root.update-state == PersonalUpdateState.checking ? UiStrings.update-checking
+                                        : root.update-state == PersonalUpdateState.current ? UiStrings.update-current
+                                        : root.update-state == PersonalUpdateState.available ? UiStrings.update-found
+                                        : root.update-state == PersonalUpdateState.downloading ? UiStrings.update-downloading
+                                        : root.update-state == PersonalUpdateState.verifying ? UiStrings.update-verify
+                                        : root.update-state == PersonalUpdateState.install-ready ? UiStrings.update-ready-install
+                                        : root.update-state == PersonalUpdateState.portable-ready ? UiStrings.update-ready-zip
+                                        : root.update-state == PersonalUpdateState.launching ? UiStrings.update-launching
+                                        : root.update-state == PersonalUpdateState.failed ? UiStrings.update-failed
+                                        : UiStrings.update-source;
+                                    wrap: word-wrap; horizontal-stretch: 1;
+                                    color: WorkbenchStyle.text; font-size: 13px; font-weight: 600;
+                                }
+                            }
+                            if root.update-version != "": Text {
+                                text: root.update-version + "  ·  " + root.update-size-text;
+                                wrap: char-wrap; color: WorkbenchStyle.muted; font-size: 12px;
+                            }
+                            if root.update-state == PersonalUpdateState.downloading: VerticalLayout {
+                                spacing: 4px;
+                                Rectangle {
+                                    height: 4px; border-radius: 2px; background: UiSurface.separator;
+                                    Rectangle {
+                                        width: parent.width * root.update-progress; height: parent.height;
+                                        border-radius: 2px; background: #3275dc;
+                                    }
+                                }
+                                Text { text: root.update-progress-text; color: WorkbenchStyle.muted; font-size: 11px; }
+                            }
+                            if root.update-has-active-session && !root.update-is-portable
+                                && (root.update-state == PersonalUpdateState.available || root.update-state == PersonalUpdateState.install-ready): Text {
+                                text: UiStrings.update-session; wrap: word-wrap; color: #674416; font-size: 12px;
+                            }
+                            if root.update-error != "": Text {
+                                text: root.update-error; wrap: word-wrap; color: #b42318; font-size: 12px;
+                            }
+                            HorizontalLayout {
+                                spacing: 8px; alignment: start;
+                                if root.update-state == PersonalUpdateState.downloading: SettingsButton {
+                                    text: UiStrings.cancel; width: self.label-width; height: 28px;
+                                    clicked => { root.cancel-update-download(); }
+                                }
+                                if !root.update-busy: SettingsButton {
+                                    text: UiStrings.update-check; width: self.label-width; height: 28px;
+                                    clicked => { root.check-for-updates(); }
+                                }
+                                if root.update-state == PersonalUpdateState.available
+                                    || (root.update-state == PersonalUpdateState.failed && root.update-available): SettingsButton {
+                                    text: root.update-state == PersonalUpdateState.failed ? UiStrings.update-retry
+                                        : root.update-is-portable ? UiStrings.update-download-zip : UiStrings.update-install;
+                                    primary: true; width: self.label-width; height: 28px;
+                                    clicked => { root.start-update-download(); }
+                                }
+                                if root.update-state == PersonalUpdateState.install-ready: SettingsButton {
+                                    text: UiStrings.update-install-confirm; primary: true;
+                                    width: self.label-width; height: 28px;
+                                    clicked => { root.install-downloaded-update(); }
+                                }
+                                if root.update-state == PersonalUpdateState.portable-ready: SettingsButton {
+                                    text: UiStrings.update-open-file; primary: true;
+                                    width: self.label-width; height: 28px;
+                                    clicked => { root.reveal-downloaded-update(); }
+                                }
+                            }
+                            if root.update-state == PersonalUpdateState.install-ready: SettingsButton {
+                                text: UiStrings.update-open-file; width: self.label-width; height: 28px;
+                                clicked => { root.reveal-downloaded-update(); }
+                            }
+                            if root.update-notes != "": Text {
+                                text: root.update-notes; wrap: char-wrap;
+                                color: WorkbenchStyle.muted; font-size: 12px;
                             }
                         }
                     }

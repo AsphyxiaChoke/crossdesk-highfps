@@ -31,8 +31,12 @@ jobs:
           BASE_VER="$(python3 scripts/version.py show desktop --field version)"
           BUILD_DATE="$(TZ=Asia/Shanghai date +%Y%m%d)"
           VERSION_NUM="v${BASE_VER}-${BUILD_DATE}"
+          BUILD_ID="${BUILD_DATE}.${GITHUB_RUN_NUMBER}"
+          PACKAGE_TAG="v${BASE_VER}-${BUILD_ID}"
           echo "VERSION_NUM=${VERSION_NUM}" >> "$GITHUB_ENV"
-          echo "Resolved VERSION_NUM=${VERSION_NUM}"
+          echo "BUILD_ID=${BUILD_ID}" >> "$GITHUB_ENV"
+          echo "PACKAGE_TAG=${PACKAGE_TAG}" >> "$GITHUB_ENV"
+          echo "Resolved VERSION_NUM=${VERSION_NUM}, BUILD_ID=${BUILD_ID}, PACKAGE_TAG=${PACKAGE_TAG}"
 
       - name: Restore xmake dependencies cache
         id: xmake-cache
@@ -94,7 +98,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          xmake f -p windows -a x64 -m release --CROSSDESK_VERSION=${{ env.VERSION_NUM }} --USE_CUDA=true --CROSSDESK_PORTABLE=false -y
+          xmake f -p windows -a x64 -m release --CROSSDESK_VERSION=${{ env.VERSION_NUM }} --CROSSDESK_BUILD_ID=${{ env.BUILD_ID }} --USE_CUDA=true --CROSSDESK_PORTABLE=false -y
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           xmake b -vy crossdesk_wire_test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -140,6 +144,7 @@ jobs:
             'windows_sas_guard_test',
             'windows_manifest_resource_test',
             'path_manager_portable_test',
+            'personal_updater_test',
             'repository_structure_test',
             'clipboard_file_sync_test'
           )) {
@@ -176,14 +181,14 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          & "${{ github.workspace }}\apps\desktop\scripts\windows\pkg_x64.ps1" $env:VERSION_NUM
+          & "${{ github.workspace }}\apps\desktop\scripts\windows\pkg_x64.ps1" -Version $env:VERSION_NUM -BuildId $env:BUILD_ID -PackageTag $env:PACKAGE_TAG
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build & Package Portable CrossDesk
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          xmake f -p windows -a x64 -m release --CROSSDESK_VERSION=${{ env.VERSION_NUM }} --USE_CUDA=true --CROSSDESK_PORTABLE=true -y
+          xmake f -p windows -a x64 -m release --CROSSDESK_VERSION=${{ env.VERSION_NUM }} --CROSSDESK_BUILD_ID=${{ env.BUILD_ID }} --USE_CUDA=true --CROSSDESK_PORTABLE=true -y
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           xmake b -vy crossdesk
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -217,18 +222,18 @@ jobs:
           }
           Copy-Item $driverDir (Join-Path $portableDir "usbmmidd_v2") -Recurse -Force
 
-          Compress-Archive -Path "$portableDir\*" -DestinationPath "${{ github.workspace }}\crossdesk-win-x64-portable-${{ env.VERSION_NUM }}.zip" -Force
+          Compress-Archive -Path "$portableDir\*" -DestinationPath "${{ github.workspace }}\crossdesk-win-x64-portable-${{ env.PACKAGE_TAG }}.zip" -Force
 
       - name: Upload Windows Installer Artifact
         uses: actions/upload-artifact@v4
         with:
           name: crossdesk-win-x64-installer
-          path: ${{ github.workspace }}/apps/desktop/scripts/windows/crossdesk-win-x64-${{ env.VERSION_NUM }}.exe
+          path: ${{ github.workspace }}/apps/desktop/scripts/windows/crossdesk-win-x64-${{ env.PACKAGE_TAG }}.exe
           if-no-files-found: error
 
       - name: Upload Windows Portable Artifact
         uses: actions/upload-artifact@v4
         with:
           name: crossdesk-win-x64-portable
-          path: ${{ github.workspace }}/crossdesk-win-x64-portable-${{ env.VERSION_NUM }}.zip
+          path: ${{ github.workspace }}/crossdesk-win-x64-portable-${{ env.PACKAGE_TAG }}.zip
           if-no-files-found: error

@@ -126,6 +126,7 @@ int main() {
                        "ProductVersion");
   ok &= ExpectContains("version_info.rcinc", version_info,
                        "OriginalFilename");
+  ok &= ExpectContains("version_info.rcinc", version_info, "SpecialBuild");
   ok &= ExpectContains("apps/desktop/xmake/targets.lua", targets,
                        "apps/desktop/resources/windows/crossdesk_portable.rc");
   ok &= ExpectContains("apps/desktop/xmake/targets.lua", targets,

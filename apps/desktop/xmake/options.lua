@@ -10,6 +10,12 @@ function setup_options_and_dependencies(enable_dependencies)
         set_description("Set CROSSDESK_VERSION for build")
     option_end()
 
+    option("CROSSDESK_BUILD_ID")
+        set_default("")
+        set_showmenu(true)
+        set_description("Windows OTA build ID (YYYYMMDD or YYYYMMDD.N)")
+    option_end()
+
     option("USE_CUDA")
         set_default(false)
         set_showmenu(true)

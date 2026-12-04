@@ -176,6 +176,65 @@ bool CheckDesktopProductSurface(const std::filesystem::path& repo_root) {
   return ok;
 }
 
+bool CheckPersonalUpdaterSecurity(const std::filesystem::path& repo_root) {
+  const auto desktop = repo_root / "apps/desktop";
+  bool ok = true;
+  constexpr std::array<std::string_view, 6> kForbiddenUpdaterMarkers = {
+      "crossdesk.cn",
+      "SECURITY_FLAG_IGNORE_",
+      "WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS",
+      "SSL_VERIFY_NONE",
+      "http://",
+      "crossdesk_updater"};
+
+  const auto check_file = [&](const std::filesystem::path& path) {
+    const auto source = ReadFile(path);
+    if (source.empty()) {
+      std::cerr << "failed to read personal updater source: "
+                << path.lexically_relative(repo_root).string() << '\n';
+      ok = false;
+      return;
+    }
+    for (const auto marker : kForbiddenUpdaterMarkers) {
+      if (source.find(marker) == std::string::npos) continue;
+      std::cerr << path.lexically_relative(repo_root).string()
+                << " violates personal OTA security guard: " << marker << '\n';
+      ok = false;
+    }
+  };
+
+  const auto updater_dir = desktop / "src/gui/features/updater";
+  if (!std::filesystem::exists(updater_dir)) {
+    std::cerr << "missing personal updater directory\n";
+    return false;
+  }
+  for (const auto& entry :
+       std::filesystem::recursive_directory_iterator(updater_dir)) {
+    if (!entry.is_regular_file() || !IsCheckedWireFile(entry.path())) continue;
+    check_file(entry.path());
+  }
+
+  const auto platform_path =
+      desktop / "src/platform/windows/gui/personal_update_platform.cpp";
+  check_file(platform_path);
+
+  const auto core_header = ReadFile(updater_dir / "personal_update_core.h");
+  if (core_header.find("\"https://8.138.201.116\"") == std::string::npos ||
+      core_header.find("\"/crossdesk-releases/\"") == std::string::npos) {
+    std::cerr << "personal_update_core.h must pin https://8.138.201.116/crossdesk-releases/\n";
+    ok = false;
+  }
+  const auto platform_source = ReadFile(platform_path);
+  if (platform_source.find("WINHTTP_OPTION_REDIRECT_POLICY_NEVER") ==
+          std::string::npos ||
+      platform_source.find("WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2") ==
+          std::string::npos) {
+    std::cerr << "personal_update_platform.cpp must enforce TLS 1.2+ and disable redirects\n";
+    ok = false;
+  }
+  return ok;
+}
+
 }  // namespace
 
 int main() {
@@ -201,5 +260,6 @@ int main() {
   ok &= CheckPlatformIncludesArePrivate(repo_root);
   ok &= CheckWireLayout(repo_root);
   ok &= CheckDesktopProductSurface(repo_root);
+  ok &= CheckPersonalUpdaterSecurity(repo_root);
   return ok ? 0 : 1;
 }

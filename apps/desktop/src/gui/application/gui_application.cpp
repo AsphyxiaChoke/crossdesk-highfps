@@ -66,6 +66,7 @@
 #if _WIN32
 #include <windows.h>
 
+#include "features/updater/personal_update_controller.h"
 #include "platform/windows/gui/folder_dialog.h"
 #include "platform/windows/gui/game_mouse_capture.h"
 #include "platform/windows/gui/slint_backend.h"
@@ -1661,6 +1662,13 @@ void GuiApplication::InitializeUi() {
   InitializeSystemTray();
   UpdateLocalization();
   SyncMainWindow();
+#ifdef _WIN32
+  personal_updater_ = std::make_unique<personal_update::Controller>(
+      personal_update::LocalVersion(CROSSDESK_VERSION, CROSSDESK_BUILD_ID));
+  ui_->main->set_personal_update_enabled(true);
+  ui_->main->set_update_is_portable(personal_update::kCurrentChannel == personal_update::Channel::Portable);
+  personal_updater_->Check(true);
+#endif
 }
 
 void GuiApplication::PresentInitialMainWindow() {
@@ -1847,6 +1855,13 @@ void GuiApplication::ResetSettingsUi() {
 
 void GuiApplication::BindMainCallbacks() {
   auto* main = ui_->main.operator->();
+#ifdef _WIN32
+  main->on_check_for_updates([this] { personal_updater_->Check(false); });
+  main->on_start_update_download([this] { personal_updater_->Download(); });
+  main->on_cancel_update_download([this] { personal_updater_->Cancel(); });
+  main->on_install_downloaded_update([this] { personal_updater_->Install(); });
+  main->on_reveal_downloaded_update([this] { personal_updater_->Reveal(); });
+#endif
   main->on_toggle_server_mode([this, main] {
     if (main->get_lan_mode() || main->get_settings_open()) return;
     const bool target = !config_center_->IsSelfHosted();
@@ -2957,6 +2972,8 @@ void GuiApplication::Tick() {
   }
   PollDiagnosticExport();
 #ifdef _WIN32
+  PollPersonalUpdate();
+  if (exit_) return;
   PollReceiveFolderDialog();
   TickLocalHost();
 #endif
@@ -7157,7 +7174,87 @@ void GuiApplication::SyncVideoSubscriptions() {
   }
 }
 
+#ifdef _WIN32
+void GuiApplication::PollPersonalUpdate() {
+  if (!personal_updater_) return;
+  using personal_update::Error;
+  using personal_update::State;
+  const auto before = personal_updater_->state();
+  const bool completed = personal_updater_->Poll();
+  const auto result = personal_updater_->error();
+  auto state = personal_updater_->state();
+  auto& main = ui_->main;
+  const bool active = (main->get_about_open() || completed) &&
+                      (state == State::Available || state == State::ReadyToInstall) &&
+                      HasActiveSession();
+  if (completed && result.error != Error::None)
+    LOG_WARN("Personal OTA ended: error={}, win32={}, http={}", static_cast<int>(result.error),
+             result.native_error, result.http_status);
+  if (state == State::ExitForInstall) {
+    exit_ = true;
+    return;
+  }
+  if (completed && state == State::PortableReady) personal_updater_->Reveal();
+  if (completed && state == State::ReadyToInstall && !active &&
+      (before == State::Downloading || before == State::Verifying)) {
+    personal_updater_->Install();
+    state = personal_updater_->state();
+  }
+
+  using UiState = ui::PersonalUpdateState;
+  constexpr UiState states[] = {UiState::Idle, UiState::Checking, UiState::Current,
+      UiState::Available, UiState::Downloading, UiState::Verifying, UiState::InstallReady,
+      UiState::PortableReady, UiState::Launching, UiState::Failed};
+  const auto& artifact = personal_updater_->artifact();
+  main->set_update_state(states[static_cast<int>(state)]);
+  main->set_update_available(artifact.has_value());
+  if (!main->get_about_open()) return;
+  main->set_update_has_active_session(active);
+
+  const auto format_size = [](uint64_t bytes) {
+    return fmt::format("{:.1f} MiB", static_cast<double>(bytes) / (1024 * 1024));
+  };
+  if (artifact) {
+    std::string version = artifact->version;
+    if (version.front() != 'v' && version.front() != 'V') version.insert(0, "v");
+    main->set_update_version(UiText(version + " (" + artifact->build_id + ")"));
+    main->set_update_size_text(UiText(format_size(artifact->size)));
+    main->set_update_notes(UiText(artifact->notes));
+    if (state == State::Downloading) {
+      const auto received = personal_updater_->received();
+      const auto percent = received * 100 / artifact->size;
+      main->set_update_progress(static_cast<float>(received) / artifact->size);
+      main->set_update_progress_text(UiText(std::to_string(percent) + "%  ·  " +
+          format_size(received) + " / " + format_size(artifact->size)));
+    }
+  } else {
+    main->set_update_version("");
+    main->set_update_size_text("");
+    main->set_update_notes("");
+  }
+  const char* error = nullptr;
+  if (state != State::Idle) {
+    switch (personal_updater_->error().error) {
+      case Error::Network: error = "无法连接更新源。"; break;
+      case Error::Manifest: error = "更新清单无效。"; break;
+      case Error::Storage: error = "无法保存或打开更新文件。"; break;
+      case Error::Integrity: error = "完整性校验失败，已删除更新文件。"; break;
+      case Error::Launch: error = "无法启动安装程序。"; break;
+      default: break;
+    }
+  }
+  if (error) {
+    main->set_update_error(UiText(localization::Literal(error, localization_language_index_)));
+  } else {
+    main->set_update_error("");
+  }
+}
+#endif
+
 void GuiApplication::Cleanup() {
+#ifdef _WIN32
+  if (personal_updater_) personal_updater_->Stop();
+#endif
   // Deactivate queued presentation work before sessions/renderers are released.
   // This covers every platform: the wakeup may be invoked from a decoder thread
   // that outlives the window.

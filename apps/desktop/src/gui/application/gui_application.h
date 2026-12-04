@@ -25,6 +25,10 @@
 
 namespace crossdesk {
 
+#ifdef _WIN32
+namespace personal_update { class Controller; }
+#endif
+
 // Slint application shell. GuiRuntime remains the owner of transport, media,
 // device, clipboard, transfer and settings behavior.
 class GuiApplication final : private GuiRuntime {
@@ -80,6 +84,8 @@ private:
   void UpdateTickInterval();
 #ifdef _WIN32
   void TickLocalHost();
+  void PollPersonalUpdate();
+  std::unique_ptr<personal_update::Controller> personal_updater_;
   void PollHostPresence(uint64_t now);
   std::unique_ptr<ServiceQueryWorker> host_presence_worker_;
   uint64_t next_host_presence_query_ = 0;

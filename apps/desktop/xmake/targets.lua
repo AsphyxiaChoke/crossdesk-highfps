@@ -1,6 +1,14 @@
 function setup_targets()
     local crossdesk_version = get_config("CROSSDESK_VERSION") or "0.0.0"
     local version_define = "CROSSDESK_VERSION=\"" .. crossdesk_version .. "\""
+    local build_id = get_config("CROSSDESK_BUILD_ID") or ""
+    if build_id ~= "" then
+        local date, sequence = build_id:match("^(%d%d%d%d%d%d%d%d)%.?(%d*)$")
+        if not date or (build_id ~= date and (sequence == "" or build_id ~= date .. "." .. sequence)) then
+            raise("CROSSDESK_BUILD_ID must be YYYYMMDD or YYYYMMDD.N")
+        end
+    end
+    local build_id_define = "CROSSDESK_BUILD_ID=\"" .. build_id .. "\""
     local windows_resource_defines = {
         "CROSSDESK_VERSION_STRING=\"" .. crossdesk_version .. "\""
     }
@@ -239,6 +247,28 @@ function setup_targets()
         set_kind("binary")
         set_default(false)
         add_files("apps/desktop/tests/repository_structure_test.cpp")
+
+    if is_os("windows") then
+        target("personal_updater")
+            set_kind("static")
+            set_default(false)
+            add_includedirs("apps/desktop/src")
+            add_packages("openssl3", "nlohmann_json")
+            add_files("apps/desktop/src/gui/features/updater/*.cpp",
+                "apps/desktop/src/platform/windows/gui/personal_update_platform.cpp")
+            add_syslinks("Winhttp", "Shell32", "Ole32", "OleAut32", "Uuid", "Advapi32", "User32")
+            if is_config("CROSSDESK_PORTABLE", true) then
+                add_defines("CROSSDESK_PORTABLE=1", {public = true})
+            end
+
+        target("personal_updater_test")
+            set_kind("binary")
+            set_default(false)
+            add_deps("personal_updater")
+            add_includedirs("apps/desktop/src")
+            add_packages("nlohmann_json")
+            add_files("apps/desktop/tests/personal_updater_test.cpp")
+    end
 
     target("connection_status_protocol_test")
         set_rundir(os.projectdir())
@@ -834,13 +864,14 @@ function setup_targets()
         -- Only these translation units consume the application version. Keep
         -- version changes out of the flags for media and the rest of the GUI.
         add_files("apps/desktop/src/gui/application/gui_application.cpp",
-            "apps/desktop/src/gui/runtime/peer_event_handler.cpp",
+            {defines = {version_define, build_id_define}})
+        add_files("apps/desktop/src/gui/runtime/peer_event_handler.cpp",
             {defines = version_define})
         add_includedirs("apps/desktop/src", "apps/desktop/src/gui", {public = true})
         add_includedirs("apps/desktop/src/platform/common/input")
         if is_os("windows") then
             add_cxxflags("/bigobj")
-            add_deps("windows_unattended_config")
+            add_deps("windows_unattended_config", "personal_updater")
             add_files("apps/desktop/src/platform/windows/gui/application/unattended_application.cpp")
             add_files("apps/desktop/src/platform/windows/gui/application/local_host_application.cpp",
                 "apps/desktop/src/platform/windows/service/local_host_channel.cpp")
@@ -971,7 +1002,11 @@ function setup_targets()
                 "apps/desktop/src/platform/windows/screen_capturer")
             add_links("Advapi32", "Wtsapi32", "Ole32", "Userenv")
             add_deps("wgc_plugin", "crossdesk_service", "crossdesk_session_helper")
-            add_files(crossdesk_windows_resource, {defines = windows_resource_defines})
+            local app_resource_defines = table.join(windows_resource_defines)
+            if build_id ~= "" then
+                table.insert(app_resource_defines, "CROSSDESK_BUILD_ID_STRING=\"" .. build_id .. "\"")
+            end
+            add_files(crossdesk_windows_resource, {defines = app_resource_defines})
         elseif is_os("linux") then
             add_files("apps/desktop/src/platform/linux/headless/headless_session.cpp")
         end
