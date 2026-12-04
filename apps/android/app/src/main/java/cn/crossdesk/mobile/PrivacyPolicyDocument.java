@@ -8,7 +8,7 @@ import java.io.IOException;
 
 import static cn.crossdesk.mobile.MobileUi.*;
 
-/** The same bundled policy as iOS, readable before any network consent. */
+/** 联网授权前可离线阅读的 Android 隐私政策。 */
 final class PrivacyPolicyDocument {
     final boolean available;
     final String text;
@@ -30,7 +30,7 @@ final class PrivacyPolicyDocument {
         LinearLayout content=ui.column();content.setPadding(ui.dp(20),ui.dp(20),ui.dp(20),ui.dp(20));scroll.addView(content);
         for(String paragraph:text.split("\n\n")){
             paragraph=paragraph.trim();if(paragraph.isEmpty()||paragraph.equals("---"))continue;
-            boolean heading=paragraph.startsWith("#"),date=paragraph.startsWith("更新日期：")||paragraph.startsWith("Last updated:");
+            boolean heading=paragraph.startsWith("#"),date=paragraph.startsWith("更新日期：")||paragraph.startsWith("Last updated:")||paragraph.startsWith("Updated:");
             String value=heading?paragraph.replaceFirst("^#+\\s*",""):paragraph.replace("**","");
             TextView label=ui.text(value,date?12:16,heading);label.setTextIsSelectable(true);label.setLineSpacing(ui.dp(4),1);
             if(date)label.setTextColor(SECONDARY);

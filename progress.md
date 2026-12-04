@@ -452,3 +452,72 @@
 - `progress.md`：追加五批次实施、验证与回滚记录。
 - 回滚点为批次 5 开始前。先撤回更晚的批次，再在仓库根运行 `git apply --reverse --check "D:\CrossDesk-stage2-verify\rollback-batch5.patch"`；退出 0 后运行 `git apply --reverse "D:\CrossDesk-stage2-verify\rollback-batch5.patch"`。
 - 全部回滚可使用 `D:\CrossDesk-stage2-verify\rollback-stage2.patch`，同样先做反向检查。源码补丁不触及真实安装和用户资料。
+
+## 2026-12-04 - Task: Android 自用版与独立 APK 工作流（阶段 2）
+
+### What was done
+
+- 自用版采用独立包名和中英文名称，安卓安装序号为 8。设置中的关于页与隐私政策可离线阅读，更新查询、升级提示、公告入口与公告注册已退役。
+- 保留默认及自建 ID 信令、最近设备在线、LAN 直连、TURN、可信设备、预览、文件和剪贴板及后台会话；悬浮球在屏边半隐藏时可继续触摸，虚拟鼠标选择可跨会话记忆，电脑键盘支持长按连删。
+- Android Actions 单独构建 arm64、验证源码和离线资料，并在指定环境签名后交付 APK 和 SHA-256。
+
+### Testing
+
+- HEAD 核对为 `b20d62d8346a6ba0a6712f952905eb98758b31cd`；`git diff --check`、MiniRTC、Windows 工作流、公共隐私政策及其他平台产物的零差异检查通过。
+- 本地化生成及 `--check`、客户端版本一致性检查通过；Windows 用仓库外时区夹具运行版本入口输出 `1.7.8 / 8 / v1.7.8-20261204`。4 个 Android Python 入口语法检查通过；4 项原生工具选择逻辑测试、分支来源干跑和 APK 正反例通过。
+- Android workflow YAML、9 段 `bash -n`、16 项分支/模式条件和缺签名配置的失败分支通过离线检查。40 个生产 Java 类、9 个仪器测试类、12 种资源、27 个 Java/JNI 声明与实现通过静态核对。
+- 在本机用既有 MSVC 工具链重新编译并运行仓库结构和 Android C++ 画面流水线测试，均退出 0。未运行 Gradle、Android 仪器测试、GitHub Actions、真实 APK 签名或真机远程会话。
+
+### Notes
+
+- `.github/workflows/build-android.yml`（新增）：新增两个指定分支的 Android 构建、独立验签及 APK/SHA-256 制品交付。
+- `apps/android/README.md`（修改）：更新自用版安装、交互、离线隐私说明、构建签名与设备测试方法。
+- `apps/android/app/build.gradle`（修改）：为自用版设置独立 applicationId，保留 Java 命名空间及工具链配置。
+- `apps/android/app/src/main/AndroidManifest.xml`（修改）：从应用名资源读取桌面显示名称。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/AboutPages.java`（修改）：展示可复制的完整提交和源码出处，保留离线许可与构建说明。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/AnnouncementInbox.java`（删除）：退役公告请求和本地公告读取状态逻辑。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/AnnouncementText.java`（删除）：退役公告正文解析和网址跳转。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/AnnouncementView.java`（删除）：退役公告详情和列表界面。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/AppUpdateChecker.java`（删除）：退役本机的版本查询。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/BackgroundSession.java`（修改）：移除仅用于公告的后台回调。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/LocalizationKeys.java`（修改）：再生 Android 语言资源索引。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/MainActivity.java`（修改）：移除更新与公告入口，接入虚拟鼠标显隐设置和分组标签。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/MobileUi.java`（修改）：移除孤立的公告信封和刷新图标。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/NativeSession.java`（修改）：退役更新和公告的 Java JNI 声明及回调，保留设备在线查询。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/PrivacyPolicyDocument.java`（修改）：为 Android 离线政策保留中英选择并识别英文日期标题。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/RemoteKeyboard.java`（修改）：支持软键盘 Backspace/Delete 连删和结束条件。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/RemoteSessionService.java`（修改）：用同一应用名资源显示前台通知标题。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/RemoteVersionCheck.java`（删除）：退役远端旧版检查和升级提示。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/SessionControls.java`（修改）：修复悬浮球触区并共享虚拟鼠标显隐设置。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/VirtualMousePreference.java`（新增）：实现默认可见、跨会话记忆、临时隐藏与偏好分离。
+- `apps/android/app/src/main/res/values-b+zh+Hans/app_branding.xml`（新增）：独立保存该语言的自用版应用名称。
+- `apps/android/app/src/main/res/values-b+zh+Hans/strings.xml`（修改）：由目录再生该语言的 Android 文案。
+- `apps/android/app/src/main/res/values-b+zh+Hant/app_branding.xml`（新增）：独立保存该语言的自用版应用名称。
+- `apps/android/app/src/main/res/values-b+zh+Hant/strings.xml`（修改）：由目录再生该语言的 Android 文案。
+- `apps/android/app/src/main/res/values-de/strings.xml`（修改）：由目录再生该语言的 Android 文案。
+- `apps/android/app/src/main/res/values-es/strings.xml`（修改）：由目录再生该语言的 Android 文案。
+- `apps/android/app/src/main/res/values-fr/strings.xml`（修改）：由目录再生该语言的 Android 文案。
+- `apps/android/app/src/main/res/values-iw/strings.xml`（修改）：由目录再生该语言的 Android 文案。
+- `apps/android/app/src/main/res/values-ja/strings.xml`（修改）：由目录再生该语言的 Android 文案。
+- `apps/android/app/src/main/res/values-ko/strings.xml`（修改）：由目录再生该语言的 Android 文案。
+- `apps/android/app/src/main/res/values-pt/strings.xml`（修改）：由目录再生该语言的 Android 文案。
+- `apps/android/app/src/main/res/values-ru/strings.xml`（修改）：由目录再生该语言的 Android 文案。
+- `apps/android/app/src/main/res/values-tr/strings.xml`（修改）：由目录再生该语言的 Android 文案。
+- `apps/android/app/src/main/res/values/app_branding.xml`（新增）：独立保存该语言的自用版应用名称。
+- `apps/android/app/src/main/res/values/strings.xml`（修改）：由目录再生该语言的 Android 文案。
+- `apps/android/gradle.properties`（修改）：将 Android 安装序号从 7 增至 8。
+- `apps/android/licenses/OPEN_SOURCE_NOTICE.txt`（修改）：说明可离线查阅应用源码出处和仓库内 MiniRTC 源码树。
+- `apps/android/native/rtc_bridge.cpp`（修改）：移除版本检查及公告 JNI、公告注册与事件 8，保留设备在线事件 9。
+- `apps/android/native/xmake.lua`（修改）：移除 Android 不再调用的版本检查实现链接。
+- `apps/android/scripts/generate_notices.py`（修改）：打包 Android 隐私政策和当次构建的 fork 提交、MiniRTC 树及配方出处。
+- `apps/android/test/android/java/cn/crossdesk/mobile/AnnouncementInboxTest.java`（删除）：退役已删除公告逻辑的用例。
+- `apps/android/test/android/java/cn/crossdesk/mobile/AppUpdateCheckerTest.java`（删除）：退役已删除本机更新检查的用例。
+- `apps/android/test/android/java/cn/crossdesk/mobile/RemoteVersionCheckTest.java`（删除）：退役已删除远端旧版检查的用例。
+- `apps/android/test/android/java/cn/crossdesk/mobile/VirtualMousePreferenceTest.java`（新增）：恢复默认显隐、设置与会话共用偏好、临时隐藏的仪器测试。
+- `apps/android/test/verify_apk.py`（修改）：增加包名和源码核对参数，按规范化换行比较完整的 Android 隐私正文。
+- `apps/android/隐私政策.md`（新增）：新增中英离线隐私政策，说明默认和自建信令、本地数据与隐私授权。
+- `docs/安卓自用版构建与交付.md`（新增）：说明 CI 触发、证书保管、下载复验、续版与真机验收。
+- `localization/catalog.json`（修改）：仅调整 Android 平台的废弃和新增入口文案映射，保留跨端条目与顺序。
+- `progress.md`（修改）：在末尾追加本轮实施、验证与回滚记录。
+
+- 回滚点：`b20d62d8346a6ba0a6712f952905eb98758b31cd`。若批准撤销本轮且之后没有新增改动，先核对清单，按清单对每个「修改/删除」路径运行 `git restore --source=b20d62d8346a6ba0a6712f952905eb98758b31cd -- <路径>`，再按清单逐一移出八个「新增」文件。

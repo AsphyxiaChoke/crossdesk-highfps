@@ -114,12 +114,9 @@ final class MobileUi {
                         }
                     }
                     gear.close();c.drawPath(gear,paint);c.drawCircle(12,12,3.2f,paint);break;
-                case "envelope":
-                    c.drawRoundRect(2,5,22,19,2,2,paint);path(c,3,6,12,13,21,6);break;
                 case "history":
                     c.drawArc(4,4,21,21,215,315,false,paint);path(c,3,4,3,10,9,10);path(c,12,7,12,13,16,15);break;
                 case "back":path(c,15,4,7,12,15,20);break;
-                case "refresh":c.drawArc(4,4,20,20,35,310,false,paint);path(c,20,3,20,9,14,9);break;
                 case "close":path(c,6,6,18,18);path(c,18,6,6,18);break;
                 case "arrow":path(c,4,12,20,12);path(c,14,6,20,12,14,18);break;
                 case "keyboard_hide":

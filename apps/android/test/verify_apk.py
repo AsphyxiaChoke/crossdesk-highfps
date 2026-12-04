@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the shipped native ABI, ELF load alignment and APK zip alignment."""
+"""检查 APK 包身份、原生库对齐和离线构建资料。"""
 from pathlib import Path
 import argparse
 import json
@@ -9,16 +9,29 @@ import subprocess
 import zipfile
 
 
-def verify_package_version(badging, version_name, version_code):
+ANDROID = Path(__file__).resolve().parents[1]
+FORK = 'https://github.com/AsphyxiaChoke/crossdesk-highfps'
+
+
+def verify_package_version(badging, version_name, version_code, application_id='cn.crossdesk.mobile'):
     package = next((line for line in badging.splitlines() if line.startswith('package: ')), '')
     attributes = dict(re.findall(r"(\w+)='([^']*)'", package))
-    expected = {'name': 'cn.crossdesk.mobile', 'versionName': version_name, 'versionCode': str(version_code)}
+    expected = {'name': application_id, 'versionName': version_name, 'versionCode': str(version_code)}
     for key, value in expected.items():
         if attributes.get(key) != value:
             raise ValueError(f'Unexpected APK {key}: expected {value!r}, got {attributes.get(key)!r}')
 
 
-def verify(path):
+def verify_notice_asset(archive, asset, notices_dir):
+    content = archive.read(f'assets/{asset}').decode('utf-8').replace('\r\n', '\n').replace('\r', '\n')
+    if not content.strip():
+        raise ValueError(f'Empty bundled notice: {asset}')
+    if notices_dir is not None and content != (notices_dir / asset).read_text(encoding='utf-8'):
+        raise ValueError(f'Bundled notice differs from generated content: {asset}')
+    return content
+
+
+def verify(path, source_revision=None, minirtc_tree=None, notices_dir=None):
     with zipfile.ZipFile(path) as archive, open(path, 'rb') as raw:
         libraries = [i for i in archive.infolist() if i.filename.endswith('.so')]
         if [i.filename for i in libraries] != ['lib/arm64-v8a/libcrossdesk_android.so']:
@@ -39,15 +52,46 @@ def verify(path):
         name, extra = struct.unpack('<HH', raw.read(4))
         if (library.header_offset + 30 + name + extra) % 16384:
             raise ValueError('APK native library entry is not 16 KB aligned')
-        if archive.read('assets/PRIVACY.md') != (Path(__file__).resolve().parents[3] / 'PRIVACY.md').read_bytes():
-            raise ValueError('Missing or outdated bundled privacy policy')
-        source = json.loads(archive.read('assets/SourceMetadata.json'))
-        if source['schemaVersion'] != 1 or len(source['revision']) != 40:
+        # 只统一换行符，仍逐字符比较整份隐私政策。
+        policy = archive.read('assets/PRIVACY.md').decode('utf-8').replace('\r\n', '\n').replace('\r', '\n')
+        if policy != (ANDROID / '隐私政策.md').read_text(encoding='utf-8'):
+            raise ValueError('Missing or outdated bundled Android privacy policy')
+        source = json.loads(verify_notice_asset(archive, 'SourceMetadata.json', notices_dir))
+        revision = source['revision']
+        if source['schemaVersion'] != 1 or not re.fullmatch(r'[0-9a-f]{40}', revision):
             raise ValueError('Missing source revision')
-        for document in source['buildDocuments']:
-            if not archive.read('assets/'+document['asset']):
-                raise ValueError('Missing source build instructions')
-    print(f'PASS: {Path(path).name}: arm64, 16 KB ELF/ZIP alignment, privacy policy and source metadata')
+        if source_revision is not None or minirtc_tree is not None:
+            if source.get('isModified') is not False:
+                raise ValueError('APK source must be from a clean checkout')
+            if (source.get('sourceURL') != f'{FORK}/tree/{revision}' or
+                    source.get('buildInstructionsURL') != f'{FORK}/blob/{revision}/apps/android/README.md'):
+                raise ValueError('APK source URLs do not point to the fork revision')
+        if source_revision is not None and revision != source_revision:
+            raise ValueError(f'Unexpected APK source revision: expected {source_revision}, got {revision}')
+        if minirtc_tree is not None:
+            tree = source.get('miniRTCRevision')
+            if tree != minirtc_tree or not re.fullmatch(r'[0-9a-f]{40}', tree):
+                raise ValueError(f'Unexpected APK MiniRTC tree: expected {minirtc_tree}, got {tree}')
+            if source.get('miniRTCSourceURL') != f'{FORK}/tree/{revision}/deps/submodules/minirtc':
+                raise ValueError('APK MiniRTC source URL does not point to the vendored fork tree')
+        build_documents = source['buildDocuments']
+        if not build_documents:
+            raise ValueError('Missing source build instructions')
+        if notices_dir is not None and len({document['asset'] for document in build_documents}) < 6:
+            raise ValueError('APK must contain at least six distinct build documents')
+        for document in build_documents:
+            verify_notice_asset(archive, document['asset'], notices_dir)
+        components = json.loads(verify_notice_asset(archive, 'ThirdPartyLicenses.json', notices_dir))['components']
+        verify_notice_asset(archive, 'THIRD_PARTY_NOTICES.txt', notices_dir)
+        if not components:
+            raise ValueError('Missing components in bundled license index')
+        for component in components:
+            documents = component['documents']
+            if not documents:
+                raise ValueError(f"Missing license documents for {component['id']}")
+            for document in documents:
+                verify_notice_asset(archive, document['asset'], notices_dir)
+    print(f'PASS: {Path(path).name}: arm64, 16 KB ELF/ZIP alignment, privacy policy, source metadata and offline notices')
 
 
 if __name__ == '__main__':
@@ -56,11 +100,15 @@ if __name__ == '__main__':
     parser.add_argument('--aapt2', type=Path)
     parser.add_argument('--version-name')
     parser.add_argument('--version-code', type=int)
+    parser.add_argument('--application-id', help='Package expected in aapt2 badging (default: cn.crossdesk.mobile)')
+    parser.add_argument('--source-revision', help='Expected full Git commit of a clean build')
+    parser.add_argument('--minirtc-tree', help='Expected full Git tree of the vendored MiniRTC')
+    parser.add_argument('--notices-dir', type=Path, help='Generated notices directory for exact content validation')
     args = parser.parse_args()
-    if any(value is not None for value in (args.aapt2, args.version_name, args.version_code)):
+    if any(value is not None for value in (args.aapt2, args.version_name, args.version_code, args.application_id)):
         if any(value is None for value in (args.aapt2, args.version_name, args.version_code)):
             parser.error('--aapt2, --version-name and --version-code must be supplied together')
-        badging = subprocess.check_output([str(args.aapt2), 'dump', 'badging', str(args.apk)], text=True)
-        verify_package_version(badging, args.version_name, args.version_code)
+        badging = subprocess.check_output([str(args.aapt2), 'dump', 'badging', str(args.apk)], encoding='utf-8')
+        verify_package_version(badging, args.version_name, args.version_code, args.application_id or 'cn.crossdesk.mobile')
         print(f'PASS: {args.apk.name}: versionName={args.version_name}, versionCode={args.version_code}')
-    verify(args.apk)
+    verify(args.apk, args.source_revision, args.minirtc_tree, args.notices_dir)
