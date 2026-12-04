@@ -20,7 +20,9 @@ std::filesystem::path FindRepoRoot() {
             current / "apps/desktop/xmake/targets.lua")) {
       return current;
     }
-    current = current.parent_path();
+    const auto parent = current.parent_path();
+    if (parent == current) break;
+    current = parent;
   }
   return {};
 }
@@ -134,6 +136,46 @@ bool CheckWireLayout(const std::filesystem::path& repo_root) {
   return ok;
 }
 
+bool CheckDesktopProductSurface(const std::filesystem::path& repo_root) {
+  const auto desktop = repo_root / "apps/desktop";
+  constexpr std::array<std::string_view, 11> removed = {
+      "version.crossdesk.cn", "downloads.crossdesk.cn", "hualongai", "zhenapi",
+      "afdian", "kofi", "MiniRtcSetAnnouncementCacheDirectory", "announcements_list",
+      "gallery_view.slint", "gallery_presence_ids_", "ui_->wall"};
+  bool ok = true;
+  for (const auto& root : {desktop / "src/app", desktop / "src/gui", desktop / "src/platform"}) {
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(root)) {
+      if (!entry.is_regular_file() ||
+          (!IsCheckedWireFile(entry.path()) && entry.path().extension() != ".slint")) continue;
+      const auto source = ReadFile(entry.path());
+      for (const auto marker : removed) {
+        if (source.find(marker) == std::string::npos) continue;
+        std::cerr << entry.path().lexically_relative(repo_root).string()
+                  << " still references a removed desktop feature: " << marker << '\n';
+        ok = false;
+      }
+    }
+  }
+  const auto ui = desktop / "src/gui/ui";
+  for (const auto* path : {"gallery_view.slint", "gallery_settings.slint",
+                          "gallery_network_dialog.slint", "message_panel.slint",
+                          "sponsor_strip.slint", "icons/sponsors"}) {
+    if (!std::filesystem::exists(ui / path)) continue;
+    std::cerr << "Removed desktop resource still exists: " << path << '\n';
+    ok = false;
+  }
+  const auto nsis = ReadFile(desktop / "scripts/windows/nsis_script.nsi");
+  std::istringstream lines(nsis);
+  for (std::string line; std::getline(lines, line);) {
+    const auto op = line.find_first_not_of(" \t");
+    if (op == std::string::npos || line.compare(op, 5, "File ") != 0 ||
+        line.find("crossdesk_updater") == std::string::npos) continue;
+    std::cerr << "Installer still bundles the legacy updater\n";
+    ok = false;
+  }
+  return ok;
+}
+
 }  // namespace
 
 int main() {
@@ -158,5 +200,6 @@ int main() {
   ok &= CheckWireBoundary(repo_root);
   ok &= CheckPlatformIncludesArePrivate(repo_root);
   ok &= CheckWireLayout(repo_root);
+  ok &= CheckDesktopProductSurface(repo_root);
   return ok ? 0 : 1;
 }

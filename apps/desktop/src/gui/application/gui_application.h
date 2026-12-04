@@ -25,9 +25,6 @@
 
 namespace crossdesk {
 
-class UpdateChecker;
-namespace updater { class Controller; }
-
 // Slint application shell. GuiRuntime remains the owner of transport, media,
 // device, clipboard, transfer and settings behavior.
 class GuiApplication final : private GuiRuntime {
@@ -73,8 +70,8 @@ private:
   void PresentInitialMainWindow();
   void ShowMainWindow(const std::string& activation_token = {});
   bool MinimizeMainWindowToTray();
-  void BindMainCallbacks(bool gallery_window = false);
-  void BindTrustedDeviceCallbacks(bool gallery_window = false);
+  void BindMainCallbacks();
+  void BindTrustedDeviceCallbacks();
   void BindStreamCallbacks(StreamView& view);
   bool SaveStreamPreferences(const RemoteSession& session,
       const std::function<void(ConfigCenter::StreamPreferences&)>& update);
@@ -89,7 +86,6 @@ private:
   std::optional<bool> service_host_online_;
   bool service_host_in_other_session_ = false;
 #endif
-  void PollUpdateCheck();
   void ExportDiagnosticLogs();
   void PollDiagnosticExport();
   void ShareLocalCursorState();
@@ -97,30 +93,19 @@ private:
   void HandlePasswordChangeResult();
   void HandleCredentialRecovery();
   void SyncMainWindow();
-  void ShowGalleryWindow();
-  void CloseGalleryWindow();
-  void SyncWindowGeometry(bool gallery_window);
-  void ToggleGalleryFullscreen();
-  void RestoreWindowGeometry(bool before_show = false,
-                             bool gallery_window = false);
-  void SyncGallery();
-  void GalleryAction(const std::string& action, const std::string& value,
-                     bool gallery_window = true);
-  bool AddGalleryDevice(const std::string& id, const std::string& password,
-                        const std::string& group, bool remember_password, bool direct = false);
-  bool ImportGalleryRecent(const std::string& group);
-  void DeviceGroupAction(const std::string& action, const std::string& value,
-                         bool gallery_window);
-  bool SaveDeviceGroups(const std::string& new_group, bool gallery_window);
-  bool RenameGroup(const std::string& old_name, const std::string& new_name,
-                   bool gallery_window);
+  void RestoreWindowGeometry(bool before_show = false);
+  void SyncWindowGeometry();
+  void SyncPresentation();
+  void SyncVideoSubscriptions();
+  void DeviceGroupAction(const std::string& action, const std::string& value);
+  bool SaveDeviceGroups(const std::string& new_group);
+  bool RenameGroup(const std::string& old_name, const std::string& new_name);
   bool DeleteGroup(const std::string& name);
   void ReleasePressedInput(bool preserve_local_ui = false);
   void ReleasePressedMouseButtons();
   void ReleaseControl(bool preserve_local_ui = false);
   void SyncAudioPlayback();
-  void SaveGalleryWindowState();
-  void SyncAnnouncements();
+  void SaveConnectionWindowPosition();
   void SyncConnectionDialog();
   void SyncPlatformDialogs();
   void SyncStreamWindows();
@@ -162,11 +147,11 @@ private:
   void SyncXWaylandWindowActivation();
 #endif
   void UpdateLocalization();
-  void ResetSettingsUi(bool gallery_window = false);
+  void ResetSettingsUi();
   void SyncMacosModifierSwapSetting();
-  bool ValidateSelfHostedSettingsFromUi(bool gallery_window = false);
-  bool SaveSettingsFromUi(bool gallery_window = false);
-  bool PersistSettingsFromUi(bool gallery_window);
+  bool ValidateSelfHostedSettingsFromUi();
+  bool SaveSettingsFromUi();
+  bool PersistSettingsFromUi();
   void ApplySettingsFromConfig(bool reconnect);
 #if _WIN32 && CROSSDESK_PORTABLE
   void CheckPortableWindowsService();
@@ -177,7 +162,7 @@ private:
   void DisconnectSession(const std::string &remote_id);
   void CloseDisconnectedSessions();
   void ResetPointerMotion();
-  std::optional<VideoPoint> MapRemotePointer(RemoteSession& session, float x, float y);
+  std::optional<VideoPoint> MapRemotePointer(float x, float y);
   void SyncPointerShift(bool shift);
   void SendPointerInput(int button, int kind, float x, float y, bool shift,
                         bool relative = false);
@@ -193,14 +178,9 @@ private:
   void PollReceiveFolderDialog();
   void CancelReceiveFolderDialog();
 #endif
-  bool OpenUrl(const std::string &url);
 
   std::unique_ptr<SlintUi> ui_;
   std::string controlled_view_key_;
-  std::unique_ptr<UpdateChecker> update_checker_;
-#if CROSSDESK_HAS_UPDATER
-  std::unique_ptr<updater::Controller> updater_;
-#endif
   CursorStateProvider cursor_state_provider_;
   std::unordered_map<std::string, CursorDeliveryState>
       cursor_delivery_states_;

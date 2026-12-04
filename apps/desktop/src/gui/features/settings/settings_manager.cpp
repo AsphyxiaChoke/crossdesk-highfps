@@ -746,27 +746,24 @@ bool SettingsManager::MoveLegacyHistory(const std::filesystem::path& directory) 
     }
   }
 
-  const auto wall = root / "deskhub.json";
-  if (std::filesystem::exists(wall)) {
+  const auto legacy_groups = root / "deskhub.json";
+  if (std::filesystem::exists(legacy_groups)) {
     gallery::Workspace legacy;
-    if (!legacy.Load(wall)) return false;
+    if (!legacy.Load(legacy_groups)) return false;
     const auto target = directory / "deskhub.json";
     if (!std::filesystem::exists(target)) {
-      if (!legacy.Save(target)) return false;
+      std::filesystem::copy_file(legacy_groups, target);
     } else if (!legacy.members.empty()) {
       gallery::Workspace existing;
       if (!existing.Load(target)) return false;
       std::map<std::string, std::vector<std::string>> groups;
       for (const auto& member : legacy.members) groups[member.id].push_back(member.group);
-      for (const auto& [id, names] : groups)
-        if (!existing.HasAssignments(id)) existing.SetGroups(id, names);
-      existing.lan_endpoints.merge(legacy.lan_endpoints);
-      for (const auto& id : legacy.Ids()) existing.Add(id);
-      if (!existing.Save(target)) return false;
+      bool changed = false;
+      for (const auto& [id, names] : groups) {
+        if (!existing.HasAssignments(id) && existing.SetGroups(id, names)) changed = true;
+      }
+      if (changed && !existing.Save(target)) return false;
     }
-    gallery::Workspace preferences;
-    preferences.stream_settings = legacy.stream_settings;
-    if (!preferences.Save(wall)) return false;
   }
   return true;
 }

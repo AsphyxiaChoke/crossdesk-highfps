@@ -11,7 +11,6 @@
 #include <array>
 #include <filesystem>
 #include <fstream>
-#include <map>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <set>
@@ -20,8 +19,6 @@
 #include <vector>
 
 #include "gallery_storage.h"
-#include "gallery_stream_settings.h"
-#include "network/lan/lan_identity.h"
 #include "thumbnail.h"
 
 namespace crossdesk::gallery {
@@ -30,18 +27,10 @@ struct Member {
   std::string group;
 };
 
-// Layout contains no credentials and never reconnects devices when loaded.
+// 历史分组沿用 deskhub.json。旧版布局元数据按原样保留。
 struct Workspace {
-  // Group assignments are shared by history and the wall. Wall enrollment is
-  // independent, so assigning a group alone must never add a device to it.
   std::vector<Member> members;
   std::vector<std::string> groups;
-  std::set<std::string> selected;
-  int page = 0;
-  int capacity = 6;
-  StreamSettings stream_settings;
-  // Persist dialable endpoints only. Passwords and fingerprints belong to history.
-  std::map<std::string, std::string> lan_endpoints;
 
   static std::string NormalizeId(const std::string &input) {
     std::string result;
@@ -69,74 +58,13 @@ struct Workspace {
            std::all_of(id.begin(), id.end(),
                        [](unsigned char c) { return c >= '0' && c <= '9'; });
   }
-  std::string RegisterLanEndpoint(const std::string &input) {
-    const auto [address, port] = lan::ParseEndpoint(input, 52888);
-    auto id = Thumbnail::LanRecordId(address, port);
-    lan_endpoints[id] = lan::FormatEndpoint(address, port);
-    return id;
-  }
   static bool ValidMemberId(const std::string &id) {
     return ValidId(id) || Thumbnail::IsLanRecordId(id);
   }
   bool Contains(const std::string &id) const {
     return wall_ids_.count(id) != 0;
   }
-  bool Add(const std::string &id, const std::string &group = {}) {
-    if (!ValidId(id) && !lan_endpoints.contains(id))
-      return false;
-    const bool joined = wall_ids_.insert(id).second;
-    // A device grouped earlier in history joins at the end when explicitly
-    // added, while retaining its existing group assignments.
-    if (joined)
-      std::stable_partition(members.begin(), members.end(),
-                            [&](const auto &m) { return m.id != id; });
-    if (group.empty() && HasAssignments(id))
-      return joined;
-    return AddAssignment(id, group) || joined;
-  }
-  std::vector<std::string> Ids(const std::string &group = {}) const {
-    std::vector<std::string> ids;
-    std::set<std::string> seen;
-    for (const auto &m : members)
-      if (wall_ids_.count(m.id) && (group.empty() || m.group == group) &&
-          seen.insert(m.id).second)
-        ids.push_back(m.id);
-    return OrderIds(ids);
-  }
-  // Order is independent of membership, group assignments and live sessions.
-  std::vector<std::string> OrderIds(const std::vector<std::string> &ids) const {
-    if (device_order_.empty())
-      return ids;
-    std::set<std::string> remaining(ids.begin(), ids.end());
-    std::vector<std::string> ordered;
-    ordered.reserve(ids.size());
-    for (const auto &id : device_order_)
-      if (remaining.erase(id)) ordered.push_back(id);
-    for (const auto &id : ids)
-      if (remaining.erase(id)) ordered.push_back(id);
-    return ordered;
-  }
-  bool SwapPositions(const std::string &source, const std::string &target,
-                     const std::vector<std::string> &visible_ids) {
-    if (source == target || !ValidMemberId(source) || !ValidMemberId(target) ||
-        std::find(visible_ids.begin(), visible_ids.end(), source) == visible_ids.end() ||
-        std::find(visible_ids.begin(), visible_ids.end(), target) == visible_ids.end())
-      return false;
-    auto ordered = device_order_;
-    std::set<std::string> known(ordered.begin(), ordered.end());
-    // Include hidden groups before applying a swap in a filtered view.
-    for (const auto &id : Ids())
-      if (known.insert(id).second) ordered.push_back(id);
-    // Active-only devices can be arranged without enrolling them in the wall.
-    for (const auto &id : visible_ids)
-      if (ValidMemberId(id) && known.insert(id).second) ordered.push_back(id);
-    std::iter_swap(std::find(ordered.begin(), ordered.end(), source),
-                   std::find(ordered.begin(), ordered.end(), target));
-    device_order_ = std::move(ordered);
-    return true;
-  }
-  // History filtering uses group assignments, independently of wall enrollment.
-  // nullopt means all devices; an empty name means no named group.
+  // nullopt 表示全部设备，空字符串表示未分组。
   bool MatchesGroup(const std::string &id,
                     const std::optional<std::string> &group) const {
     if (!group)
@@ -149,21 +77,7 @@ struct Workspace {
       return m.id == id && m.group == *group;
     });
   }
-  size_t AddMany(const std::vector<std::string> &ids,
-                 const std::string &group = {}) {
-    size_t added = 0;
-    for (const auto &id : ids) {
-      // Without a target group, an existing membership already puts the device
-      // on the wall. An explicit group may reuse that same device/session.
-      if (group.empty() && wall_ids_.count(id))
-        continue;
-      if (Add(id, group))
-        ++added;
-    }
-    return added;
-  }
-  // Both editors replace the same group assignments without changing wall
-  // enrollment. Keep the position of devices already on the wall untouched.
+  // 更新分组时沿用该设备在 members 中的原始位置。
   bool SetGroups(const std::string &id, const std::vector<std::string> &names) {
     if (!ValidMemberId(id))
       return false;
@@ -312,8 +226,7 @@ struct Workspace {
   }
   bool DeleteGroup(std::string name) {
     if (name.empty() || !std::erase(groups, name)) return false;
-    // The first assignment determines the default wall order. Keep its slot
-    // even if the device's remaining named assignments occur further down.
+    // 保留设备第一条分组记录的位置，兼容旧版的排序方式。
     std::vector<Member> remaining;
     std::set<std::string> seen, empty_assignments;
     for (auto &member : members) {
@@ -329,109 +242,53 @@ struct Workspace {
     return true;
   }
   void Forget(const std::string& id) {
-    Remove(id);
     std::erase_if(members, [&](const auto& member) { return member.id == id; });
     PruneGroups();
   }
-  void Remove(const std::string &id, const std::string &group = {}) {
-    if (group.empty()) {
-      // Removing from the wall leaves history's group assignments intact.
-      wall_ids_.erase(id);
-      lan_endpoints.erase(id);
-      std::erase(device_order_, id);
-    } else if (MatchesGroup(id, group)) {
-      // Removing the last named group leaves an ungrouped wall member.
-      // Reuse the editor path so enrollment and card order stay unchanged.
-      std::vector<std::string> remaining;
-      for (const auto &member : members)
-        if (member.id == id && member.group != group)
-          remaining.push_back(member.group);
-      SetGroups(id, remaining);
-    }
-    selected.erase(id);
-  }
-  void ResizePage(int new_capacity, int count) {
-    const int first = page * capacity;
-    capacity = std::max(1, new_capacity);
-    page = std::clamp(first / capacity, 0, std::max(0, (count - 1) / capacity));
-  }
-  // The caller supplies every ID in the current filter, across all pages.
-  void ToggleSelectAll(const std::vector<std::string> &ids) {
-    std::set<std::string> targets(ids.begin(), ids.end());
-    if (selected == targets)
-      selected.clear();
-    else
-      selected = std::move(targets);
-  }
   bool Load(const std::filesystem::path &path) {
+    *this = {};
     try {
-      if (!std::filesystem::exists(path))
-        return true;
+      if (!std::filesystem::exists(path)) return true;
       std::ifstream file(path);
-      const auto doc = nlohmann::json::parse(file);
+      auto doc = nlohmann::json::parse(file);
       const int version = doc.at("version").get<int>();
       if ((version != 1 && version != 2) || !doc.at("members").is_array())
         return false;
       if (version == 2 && !doc.at("wall_ids").is_array())
         return false;
       Workspace loaded;
-      if (doc.contains("lan_endpoints") && doc["lan_endpoints"].is_array()) {
-        for (const auto &endpoint : doc["lan_endpoints"]) {
-          if (!endpoint.is_string()) continue;
-          try {
-            loaded.RegisterLanEndpoint(endpoint.get<std::string>());
-          } catch (const std::runtime_error &) {
-            continue;
-          }
-        }
-      }
-      if (doc.contains("stream_settings"))
-        loaded.stream_settings = StreamSettings::FromJson(doc["stream_settings"]);
       for (const auto &member : doc.at("members")) {
         const auto id = member.at("id").get<std::string>();
         loaded.AddAssignment(id, member.value("group", ""));
-        // Every saved member in the old format was already on the wall.
-        if (version == 1 && ValidId(id))
-          loaded.wall_ids_.insert(id);
+        if (version == 1 && ValidId(id)) loaded.wall_ids_.insert(id);
       }
       if (version == 2)
-        for (const auto &value : doc.at("wall_ids")) {
-          const auto id = value.get<std::string>();
-          if ((ValidId(id) || loaded.lan_endpoints.contains(id)) && loaded.HasAssignments(id))
-            loaded.wall_ids_.insert(id);
-        }
-      if (doc.contains("device_order") && doc["device_order"].is_array()) {
-        std::set<std::string> seen;
-        for (const auto &value : doc["device_order"]) {
-          if (!value.is_string()) continue;
-          const auto id = value.get<std::string>();
-          if (ValidMemberId(id) && seen.insert(id).second)
-            loaded.device_order_.push_back(id);
-        }
-      }
-      members = std::move(loaded.members);
-      groups = std::move(loaded.groups);
-      lan_endpoints = std::move(loaded.lan_endpoints);
-      wall_ids_ = std::move(loaded.wall_ids_);
-      device_order_ = std::move(loaded.device_order_);
-      stream_settings = loaded.stream_settings;
+        for (const auto &id : doc.at("wall_ids"))
+          loaded.wall_ids_.insert(id.get<std::string>());
+      loaded.original_ = std::move(doc);
+      *this = std::move(loaded);
       return true;
     } catch (...) {
       return false;
     }
   }
-  bool Save(const std::filesystem::path &path) const {
+
+  bool Save(const std::filesystem::path &path) {
     try {
-      nlohmann::json doc{{"version", 2},
-                         {"members", nlohmann::json::array()},
-                         {"wall_ids", wall_ids_},
-                         {"device_order", device_order_},
-                         {"stream_settings", stream_settings.ToJson()}};
-      for (const auto &[id, endpoint] : lan_endpoints)
-        if (Contains(id)) doc["lan_endpoints"].push_back(endpoint);
+      // 读取失败时不允许用空的工作区覆盖用户现有文件。
+      if (original_.is_null() && std::filesystem::exists(path)) return false;
+      auto doc = original_;
+      if (doc.is_null() || doc.at("version") == 1) {
+        // 旧格式把所有成员隐式加入墙，转为显式列表后新增分组不会改变它。
+        doc["version"] = 2;
+        doc["wall_ids"] = wall_ids_;
+      }
+      doc["members"] = nlohmann::json::array();
       for (const auto &m : members)
         doc["members"].push_back({{"id", m.id}, {"group", m.group}});
-      return WriteAtomically(path, doc.dump(2));
+      if (!WriteAtomically(path, doc.dump(2))) return false;
+      original_ = std::move(doc);
+      return true;
     } catch (...) {
       return false;
     }
@@ -439,7 +296,7 @@ struct Workspace {
 
 private:
   std::set<std::string> wall_ids_;
-  std::vector<std::string> device_order_;
+  nlohmann::json original_;
 
   bool AddAssignment(const std::string &id, const std::string &group) {
     if (!ValidMemberId(id))

@@ -149,8 +149,7 @@ void PeerEventHandler::OnSignalMessage(const char* message, size_t size,
   std::string type = j["type"].get<std::string>();
 #ifdef _WIN32
   if (runtime->unattended_host_ && runtime->local_host_ &&
-      (type == "presence" || type == "presence_update" ||
-       type == "announcements" || type == "announcements_changed"))
+      (type == "presence" || type == "presence_update"))
     runtime->local_host_->Send({{"op", "signal"}, {"message", s}});
 #endif
   if (type == "join_delivery") {
@@ -168,10 +167,6 @@ void PeerEventHandler::OnSignalMessage(const char* message, size_t size,
         found->second->peer_events_.get() == handler) {
       found->second->connection_auth_.Rejected(j);
     }
-  } else if (type == "announcements_changed") {
-    runtime->announcements_.Refresh(j.contains("reset_pages") && j["reset_pages"] == true);
-  } else if (type == "announcements") {
-    runtime->announcements_.Receive(j);
   } else if (type == "presence") {
     if (j.contains("devices") && j["devices"].is_array()) {
       for (auto& dev : j["devices"]) {
@@ -264,7 +259,6 @@ void PeerEventHandler::OnSignalStatus(MiniRtcSignalStatus status, const char* us
 
   std::string client_id(user_id, user_id_size);
   if (client_id == runtime->client_id_) {
-    runtime->announcements_.SetConnected(status == MiniRtcSignalStatus::MiniRtcSignalConnected);
     runtime->signal_status_ = status;
     runtime->device_presence_cache_.SetSignalConnected(
         status == MiniRtcSignalStatus::MiniRtcSignalConnected);
@@ -473,19 +467,12 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
           props->remote_mac_address_.clear();
           props->remote_platform_ = HostPlatform::Unknown;
           props->modifier_swap_ = {};
-          props->remote_update_dismissed_ = false;
         }
         props->net_traffic_stats_.Reset();
-        {
-          std::lock_guard lock(props->gallery_frame_mutex_);
-          props->gallery_video_latency_->Reset();
-          props->gallery_frame_timing_ = {};
-        }
         props->traversal_mode_ = MiniRtcTraversalMode::MiniRtcTraversalUnknown;
         props->enable_mouse_control_ = false;
         props->preview_subscription_supported_ = false;
         props->preview_resolution_supported_ = false;
-        props->preview_fps15_supported_ = false;
         props->high_frame_rate_supported_ = false;
         props->preview_bandwidth_supported_ = false;
         props->preview_needs_sync_ = true;

@@ -261,3 +261,194 @@
 - `libs/wire/tests/wire_test.cpp`：覆盖新旧请求和物理尺寸校验，保持显示器列表严格上限。
 - `progress.md`：追加本轮修补、验证和回滚记录。
 - 回滚点：本轮开工前的工作树。令 $patch 指向 %LOCALAPPDATA%\CrossDesk-Codex-482027a\修补-task_41623dac0991\本轮修补.patch，在仓库根运行 git apply --reverse --check -p2 $patch；检查通过后运行 git apply --reverse -p2 $patch。补丁覆盖本轮改动，保留先前改动和暂存区。
+
+## 2026-12-04 - Task: CrossDesk 自用版批次 1：剥离普通视频订阅与主窗几何
+
+### What was done
+
+- 把普通远控的视频订阅、音频和主窗几何拆离墙面轮询。保留 200 ms 节流、请求去重、超过 5 秒未确认重试、多屏与仅文件偏好。
+
+### Testing
+
+- 发包基线为 `fdaf1945fb3cf793d145ca39cf9780e6e16bb1eb`。批次 1 补丁可正反向检查；从原代码核对普通订阅观察、去重、确认与重试顺序。
+- 基线与净化前置夹具的 Slint 流渲染均退出 0。普通会话与窗口可见性回归结果见批次 5。
+
+### Notes
+
+- `apps/desktop/src/gui/application/gui_application.cpp`：把音频、主窗几何与普通会话订阅从共用墙面轮询中提取，保留调用顺序和节流。
+- `apps/desktop/src/gui/application/gui_application.h`：声明提取后的音频、几何和视频订阅函数。
+- 回滚点为批次 1 开始前。先撤回更晚的批次，再在仓库根运行 `git apply --reverse --check "D:\CrossDesk-stage2-verify\rollback-batch1.patch"`；退出 0 后运行 `git apply --reverse "D:\CrossDesk-stage2-verify\rollback-batch1.patch"`。
+
+## 2026-12-04 - Task: CrossDesk 自用版批次 2：移除桌面墙及其后台会话
+
+### What was done
+
+- 移除第二主窗、墙面入口和后台探测，以及墙面实时预览、群控和专属档位。继续读写原分组，保留最近连接、文件管理、历史截图和旧端普通控制的兼容协议。
+
+### Testing
+
+- Slint 生成文件和无墙引用检查确认保留共用分组菜单；最终测试验证可见、隐藏与仅文件的订阅。独立的旧分组往返样本保留既有条目和墙面历史字段。
+- 普通远控双机与旧宿主实机互通尚未验收。
+
+### Notes
+
+- `apps/desktop/src/gui/application/connection_window_state.h`：单列连接窗口的位置、尺寸与恢复状态。
+- `apps/desktop/src/gui/application/gui_application.cpp`：删除第二主窗、墙面探测和布局切换，保留普通窗口、分组、文件窗和多显示器同步。
+- `apps/desktop/src/gui/application/gui_application.h`：删除墙面专属入口与状态声明，保留共用连接能力。
+- `apps/desktop/src/gui/application/window_presentation.h`：删除墙面特有的前后台模式判断。
+- `apps/desktop/src/gui/features/clipboard/clipboard_controller.cpp`：移除墙面输入目标分支，保留普通剪贴板。
+- `apps/desktop/src/gui/features/file_transfer/file_transfer_manager.h`：保留普通远控与文件管理器的传输上下文。
+- `apps/desktop/src/gui/features/gallery/gallery_fullscreen_transition.h`：删除墙面全屏过渡。
+- `apps/desktop/src/gui/features/gallery/gallery_stream_settings.h`：删除墙面帧率和分辨率档位。
+- `apps/desktop/src/gui/features/gallery/gallery_window_state.h`：删除第二主窗和墙面恢复状态。
+- `apps/desktop/src/gui/features/gallery/gallery_workspace.h`：保留历史分组的读取与合并写入，移除墙面工作区设置。
+- `apps/desktop/src/gui/features/gallery/preview_bandwidth.h`：删除墙面预览带宽分配。
+- `apps/desktop/src/gui/features/settings/settings_manager.cpp`：保持普通主窗和最近连接分组的存档。
+- `apps/desktop/src/gui/runtime/connection_runtime.cpp`：去掉墙面预览建链与复用分支，保留 ID、普通和仅文件会话。
+- `apps/desktop/src/gui/runtime/device_presence_request.h`：保留近期在线查询，删除墙面 ID 合并。
+- `apps/desktop/src/gui/runtime/gui_runtime.cpp`：移除墙面组控与跟随输入，普通会话仍接收经过原有能力判断的输入。
+- `apps/desktop/src/gui/runtime/gui_runtime.h`：删除组控和墙面运行入口声明。
+- `apps/desktop/src/gui/runtime/lan_runtime.cpp`：去掉 LAN 的墙面预览参数，保留配对、连接与文件会话。
+- `apps/desktop/src/gui/runtime/peer_data_callbacks.cpp`：移除墙面恢复分支，保留预览订阅协商与状态确认。
+- `apps/desktop/src/gui/runtime/peer_event_handler.cpp`：去掉墙面建链所用状态，保留对端能力上报。
+- `apps/desktop/src/gui/runtime/peer_media_callbacks.cpp`：移除墙面缩略图转换，保留普通画面与历史截图。
+- `apps/desktop/src/gui/runtime/received_video_stats.h`：调整统计状态注释为普通视频用途。
+- `apps/desktop/src/gui/runtime/remote_session.h`：删除墙面独占会话标志和恢复档状态。
+- `apps/desktop/src/gui/runtime/runtime_state.h`：删除墙面相关全局状态。
+- `apps/desktop/src/gui/runtime/stream_video_preferences.h`：保留普通偏好与协商降级、将窗口可见性结合到订阅需求。
+- `apps/desktop/src/gui/ui/crossdesk_ui.slint`：取消墙面独占组件导出。
+- `apps/desktop/src/gui/ui/gallery_network_dialog.slint`：删除墙面网络设置弹窗。
+- `apps/desktop/src/gui/ui/gallery_settings.slint`：删除墙面专属设置。
+- `apps/desktop/src/gui/ui/gallery_view.slint`：删除墙面组件。
+- `apps/desktop/src/gui/ui/main_window.slint`：移除墙面入口、管理与群控弹窗并重排共用导航。
+- `apps/desktop/src/platform/macos/gui/window_drag_mac.mm`：移除第二主窗的原生拖动交接，保留普通窗口拖动。
+- `apps/desktop/src/platform/window_drag.h`：删除墙面专用跨窗拖动声明。
+- 回滚点为批次 2 开始前。先撤回更晚的批次，再在仓库根运行 `git apply --reverse --check "D:\CrossDesk-stage2-verify\rollback-batch2.patch"`；退出 0 后运行 `git apply --reverse "D:\CrossDesk-stage2-verify\rollback-batch2.patch"`。
+
+## 2026-12-04 - Task: CrossDesk 自用版批次 3：净化更新、公告与推广并同步包装
+
+### What was done
+
+- 移除桌面更新、公告和推广入口。关于页显示本机版本、构建标识、离线许可和诊断 ZIP。Windows 安装展示名为 CrossDesk 自用版，安装、服务、卸载和设备身份仍沿用原值。
+
+### Testing
+
+- 移植前标准 Windows x64 Release 整机增量构建退出 0；当时的 Slint 流框架检查通过。初次关于页点击探针退出 2，最终调整测试坐标后两版实测通过。
+- 静态净化和最终包清单见批次 5。用合成日志验证离线 ZIP 条目、CRC 与本机构建信息通过；覆盖安装及联网抓包尚未验收。
+
+### Notes
+
+- `.github/FUNDING.yml`：移除仓库赞助入口。
+- `.github/ISSUE_TEMPLATE/config.yml`：移除 Issue 模板的官网与推广联系入口。
+- `.github/workflows/build-windows.yml`：移除旧升级器的产物核对。
+- `README.md`：调整英文项目入口，保留连接和本地构建说明。
+- `README_JA.md`：调整日文使用入口，移除推广和墙面内容。
+- `README_RU.md`：调整俄文使用入口，移除推广和墙面内容。
+- `README_ZH.md`：调整中文主入口与自用版说明。
+- `apps/desktop/scripts/linux/package_deb.sh`：不再分发旧升级器，并清除已暂存的旧升级器文件。
+- `apps/desktop/scripts/macos/pkg_arm64.sh`：不随 macOS arm64 包复制旧升级器。
+- `apps/desktop/scripts/macos/pkg_x64.sh`：不随 macOS x64 包复制旧升级器。
+- `apps/desktop/scripts/macos/sign_app.sh`：去掉旧升级器的签名处理。
+- `apps/desktop/scripts/macos/verify_app.sh`：去掉旧升级器的校验处理。
+- `apps/desktop/scripts/windows/nsis_script.nsi`：采用独立展示名，在覆盖流程定点清理旧升级器和 URLInfoAbout。
+- `apps/desktop/scripts/windows/pkg_x64.ps1`：用独立 Windows 安装展示名输出打包信息。
+- `apps/desktop/src/app/main.cpp`：拔除桌面内触发自更新的启动入口。
+- `apps/desktop/src/config_center/config_center.cpp`：不再读写首启版本标记。
+- `apps/desktop/src/config_center/config_center.h`：删除首启版本标记的配置接口。
+- `apps/desktop/src/gui/application/application_state.h`：删除联网更新与版本提示的状态。
+- `apps/desktop/src/gui/application/gui_application.cpp`：断开版本轮询、欢迎、公告和外链，接入关于页本机信息和离线导出。
+- `apps/desktop/src/gui/application/gui_application.h`：删除更新、公告和外链回调声明。
+- `apps/desktop/src/gui/application/signal_connection_indicator.h`：保留连接状态展示，删除更新徽标相关参数。
+- `apps/desktop/src/gui/assets/localization/localization_data.h`：更新生成文案，保留共用字符串的索引。
+- `apps/desktop/src/gui/features/about/about_catalog.cpp`：关于目录仅返回本地组件与许可证信息。
+- `apps/desktop/src/gui/features/about/about_catalog.h`：移除许可证组件模型的外链字段。
+- `apps/desktop/src/gui/features/feedback/diagnostic_export.cpp`：删除 ZIP 内的 GitHub Issue 引导。
+- `apps/desktop/src/gui/runtime/announcement_inbox.cpp`：删除桌面公告收件箱和缓存实现。
+- `apps/desktop/src/gui/runtime/announcement_inbox.h`：删除桌面公告收件箱接口。
+- `apps/desktop/src/gui/runtime/connection_runtime.cpp`：移除远端升级提示和公告请求入口。
+- `apps/desktop/src/gui/runtime/gui_runtime.cpp`：不向 MiniRTC 注册公告目录，也不再申请公告列表。
+- `apps/desktop/src/gui/runtime/gui_runtime.h`：移除公告能力和列表请求声明。
+- `apps/desktop/src/gui/runtime/peer_event_handler.cpp`：删除公告专用事件分流，保留近期在线消息。
+- `apps/desktop/src/gui/runtime/remote_session.h`：删除远端升级提示记录，保留普通连接能力。
+- `apps/desktop/src/gui/ui/about_panel.slint`：保留离线许可证面板，移除源码和官网跳转。
+- `apps/desktop/src/gui/ui/announcement_text.h`：删除公告专属文案。
+- `apps/desktop/src/gui/ui/crossdesk_ui.slint`：取消公告与推广等下线界面的导出。
+- `apps/desktop/src/gui/ui/feedback_panel.slint`：删除带外链引导的独立反馈弹窗。
+- `apps/desktop/src/gui/ui/icons/sponsors/SOURCES.md`：删除已下线赞助图标的来源条目。
+- `apps/desktop/src/gui/ui/icons/sponsors/afdian.png`：删除爱发电推广图标。
+- `apps/desktop/src/gui/ui/icons/sponsors/github.svg`：删除 GitHub 赞助图标。
+- `apps/desktop/src/gui/ui/icons/sponsors/hualongai.png`：删除华龙算力赞助图片。
+- `apps/desktop/src/gui/ui/icons/sponsors/kofi.png`：删除 Ko-fi 打赏图片。
+- `apps/desktop/src/gui/ui/icons/sponsors/zhenapi.png`：删除真 API 赞助图片。
+- `apps/desktop/src/gui/ui/main_window.slint`：更换主窗口及关于展示名，删除公告红点、升级入口、首启和推广组件。
+- `apps/desktop/src/gui/ui/message_panel.slint`：删除公告列表面板。
+- `apps/desktop/src/gui/ui/sponsor_strip.slint`：删除商业推广和打赏卡片组件。
+- `apps/desktop/src/gui/ui/stream_window.slint`：移除远端旧版升级提示条，保持正常视频输入区域。
+- `apps/desktop/src/gui/ui/ui_localization.h`：解绑下线 UI 的文案并保留共用索引。
+- `apps/desktop/src/platform/windows/gui/application/local_host_application.cpp`：移除 GUI 到服务宿主的公告专用请求转发。
+- `apps/desktop/src/platform/windows/gui/application/unattended_application.cpp`：不在 Windows 常驻服务宿主启用公告缓存。
+- `apps/desktop/xmake/rules/about_resources.lua`：停止嵌入版本欢迎资料，保留第三方许可。
+- `apps/desktop/xmake/targets.lua`：从桌面产品依赖解除升级相关模块和助手，保留独立测试目标。
+- `apps/harmony/desktop-port/CMakeLists.txt`：同步 Harmony 桌面目标的升级和公告引用。
+- `apps/harmony/scripts/build_desktop.py`：从 Harmony 桌面构建移除版本欢迎资源步骤。
+- `docs/BUILD.md`：更新中文打包组件和手动换包说明。
+- `docs/BUILD_EN.md`：同步英文构建与打包说明。
+- `docs/CONNECTIONS.md`：更新连接指南中的纯净版使用入口。
+- `docs/FAQ.md`：去除公告、升级和商业推广引导。
+- `docs/README.md`：调整英文项目入口，保留连接和本地构建说明。
+- `docs/UPDATER.md`：改为手动换包说明。
+- `docs/USER_GUIDE.md`：更新中文桌面使用说明及近期连接入口。
+- `docs/USER_GUIDE_EN.md`：同步英文使用说明及保留功能。
+- `docs/VERSIONING.md`：区分发版版本信息与自用版运行行为。
+- `docs/connection-architecture.md`：注明保留的信令和会话兼容边界。
+- `docs/deskhub.md`：改为分组存档和协议兼容说明。
+- `docs/gui-architecture.md`：更新普通主窗和会话职责。
+- `localization/catalog.json`：移除公告、版本推送与推广文案并保留索引。
+- 回滚点为批次 3 开始前。先撤回更晚的批次，再在仓库根运行 `git apply --reverse --check "D:\CrossDesk-stage2-verify\rollback-batch3.patch"`；退出 0 后运行 `git apply --reverse "D:\CrossDesk-stage2-verify\rollback-batch3.patch"`。
+
+## 2026-12-04 - Task: CrossDesk 自用版批次 4：逐项移植两笔 Windows 上游优化
+
+### What was done
+
+- 在净化代码上依次移植 D3D11 私有纹理提交和全屏快捷键的初始化调整。MiniRTC 与 WGC ABI 沿用发包基线。
+
+### Testing
+
+- 两笔补丁逐项执行 `xmake b -y -j 8 crossdesk`，各退出 0。Windows 标准和 CUDA 实际 WGC 产物的 5 个导出及 17 槽虚表顺序相同。
+- 源码复核保留 AMD 回读、独显与软件回退、尺寸重建、服务结束观察器重试和前台输入。GPU 表现及真实全屏快捷键尚未验收。
+
+### Notes
+
+- `apps/desktop/src/gui/application/gui_application.cpp`：移植 82b56a0，移除 Tick 的全屏注册，保留初始化回调及服务结束观察器重试。
+- `apps/desktop/src/platform/windows/gui/d3d11_opengl_video.cpp`：移植 8662afa，在私有纹理转换整帧后复制并提交给 WGL。
+- 回滚点为批次 4 开始前。先撤回更晚的批次，再在仓库根运行 `git apply --reverse --check "D:\CrossDesk-stage2-verify\rollback-batch4.patch"`；退出 0 后运行 `git apply --reverse "D:\CrossDesk-stage2-verify\rollback-batch4.patch"`。
+
+## 2026-12-04 - Task: CrossDesk 自用版批次 5：补齐回归、构建与交付门禁
+
+### What was done
+
+- 按阶段 1 裁剪墙面专属用例，保留普通行为回归并检查旧端降级、仅文件与分组兼容性。补齐本地 Windows 构建和包检查，记录测试机验收边界。
+
+### Testing
+
+- Windows x64 Release 标准与 CUDA 的安装和便携共四种配置全部构建、制包并核查清单，退出 0。标准和 CUDA 安装配置各 29 项保留测试全部构建并运行成功。
+- 初次仓库结构测试在盘根循环，指定源码目录后复现原基线的 HDR 头文件外露；收窄 include 范围后复跑通过。旧端订阅测试将码率 0 修正为 wire 字段省略；两版复跑通过。
+- `git diff --check`、`git diff --exit-code HEAD -- deps/submodules/minirtc` 均退出 0，绝对路径产物及退出码见 `D:\CrossDesk-stage2-verify`。Linux/macOS/Harmony 仅静态核查，未实机编译。双机、GPU、实机安装、网络抓包和 Actions 尚未验收。
+
+### Notes
+
+- `.github/workflows/build-windows.yml`：补入 manifest、便携路径和仓库结构门禁。
+- `apps/desktop/src/gui/ui/release_notes_text.h`：移除已下线欢迎页的文本加载适配。
+- `apps/desktop/tests/remote_stream_preferences_test.cpp`：保留普通编码、分辨率和存档检查，新增可见、暂停、旧端能力及旧分组。
+- `apps/desktop/tests/repository_structure_test.cpp`：在盘根结束定位，新增产品净化边界检查，保留私有头文件检查。
+- `apps/desktop/tests/slint_popup_render_test.cpp`：改验本机关于与许可，保留 UU、显示器和输入交叠验证。
+- `apps/desktop/tests/slint_ui_smoke_test.cpp`：从现有入口验证设置与菜单，保留普通控制动作，并启用 Release 的界面断言。
+- `apps/desktop/xmake/targets.lua`：源文件扫描测试从仓库根运行，并收紧 Windows HDR 私有头文件范围。
+- `apps/harmony/desktop-port/CMakeLists.txt`：同步最终删除的 Harmony 桌面源码和生成资源引用。
+- `docs/USER_GUIDE.md`：补上自用版的使用与验收链接。
+- `docs/自用纯净版使用与验收.md`：新增手动更换程序、联网边界和测试机验收说明。
+- `docs/远控多显示器便签与独立窗口.md`：更新多显示器和独立窗口的可见与暂停行为。
+- `docs/远控窗口操作与偏好.md`：更新普通、仅文件及暂停时的偏好规则。
+- `progress.md`：追加五批次实施、验证与回滚记录。
+- 回滚点为批次 5 开始前。先撤回更晚的批次，再在仓库根运行 `git apply --reverse --check "D:\CrossDesk-stage2-verify\rollback-batch5.patch"`；退出 0 后运行 `git apply --reverse "D:\CrossDesk-stage2-verify\rollback-batch5.patch"`。
+- 全部回滚可使用 `D:\CrossDesk-stage2-verify\rollback-stage2.patch`，同样先做反向检查。源码补丁不触及真实安装和用户资料。

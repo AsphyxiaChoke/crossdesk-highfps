@@ -30,7 +30,6 @@
 #include "platform.h"
 #include "rd_log.h"
 #include "runtime/gui_runtime.h"
-#include "runtime/stream_video_preferences.h"
 #include "screen_capturer.h"
 #include "web_clipboard_protocol.h"
 #include "tools/host_capabilities.h"
@@ -347,8 +346,6 @@ void PeerEventHandler::OnReceiveDataBuffer(
       if (remote_action.vs.accepted) {
         props->video_settings_ = remote_action.vs;
         props->applied_video_settings_ = remote_action.vs;
-        if (props->UsesWallPreview() && SameEncoderSettings(remote_action.vs, kWallPreviewVideoSettings))
-          props->stream_video_settings_need_sync_ = false;
       } else {
         if (props->stream_window_open_ && !props->stream_video_safe_fallback_ &&
             (props->video_settings_.frame_rate > 60 || props->video_settings_.chroma_444)) {
@@ -571,7 +568,6 @@ void PeerEventHandler::OnReceiveDataBuffer(
         props->preview_resolution_supported_ =
             remote_action.i.supports_deskhub_resolution;
         props->high_frame_rate_supported_ = remote_action.i.supports_high_frame_rate;
-        props->preview_fps15_supported_ = remote_action.i.supports_deskhub_fps15;
         props->preview_bandwidth_supported_ = remote_action.i.supports_deskhub_bandwidth;
         props->video_settings_supported_ =
             remote_action.i.supports_video_settings;

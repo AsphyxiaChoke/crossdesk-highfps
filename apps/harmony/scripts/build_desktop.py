@@ -68,8 +68,7 @@ def write_about_resources(output, version):
         {'id': 'slint', 'name': 'Slint', 'version': '1.17.1', 'license': 'GPL-3.0-only',
          'sourceURL': 'https://github.com/slint-ui/slint/tree/v1.17.1',
          'documents': [{'title': 'Slint license', 'text': (SOURCE / 'LICENSE.md').read_text()}, gpl]},
-        {'id': 'cpp-httplib', 'name': 'cpp-httplib', 'version': 'v0.26.0', 'license': 'MIT',
-         'sourceURL': 'https://github.com/yhirose/cpp-httplib/tree/v0.26.0', 'documents': []}]
+    ]
     shared = json.loads((ROOT / 'apps/ios/CrossDeskMobile/Resources/ThirdPartyLicenses.json').read_text())['components']
     shared += json.loads((ROOT / 'apps/android/licenses/additional-notices.json').read_text())
     seen = {item['id'] for item in components}
@@ -82,9 +81,7 @@ def write_about_resources(output, version):
             components.append(item)
             seen.add(name)
     components.sort(key=lambda item: (item['id'] != 'crossdesk', item['name'].lower()))
-    data = json.dumps({'components': components, 'revision': revision[:12],
-                       'sourceURL': source,
-                       'buildURL': f'{repository}/blob/{revision or "main"}/apps/harmony/README.md'},
+    data = json.dumps({'components': components, 'revision': revision[:12]},
                       ensure_ascii=False, sort_keys=True).encode()
     body = '\n'.join(','.join(str(byte) for byte in data[i:i + 32]) + ','
                      for i in range(0, len(data), 32))
@@ -205,11 +202,6 @@ def main():
         write(stamp, signature)
     deps = CACHE / 'desktop-deps'
     deps.mkdir(exist_ok=True)
-    header = deps / 'httplib.h'
-    if not header.exists():
-        urllib.request.urlretrieve('https://raw.githubusercontent.com/yhirose/cpp-httplib/v0.26.0/httplib.h', header)
-    if hashlib.sha256(header.read_bytes()).hexdigest() != '4a42da28ce477d06f53942c172197d3b83b4fe42b7e37b8af78c70e063c06da7':
-        raise SystemExit('cpp-httplib source checksum mismatch')
     write_about_resources(generated / 'about_resources.h', args.version)
     legacy_types = PROJECT / 'entry/src/main/cpp/types/libslint_probe'
     if legacy_types.exists():

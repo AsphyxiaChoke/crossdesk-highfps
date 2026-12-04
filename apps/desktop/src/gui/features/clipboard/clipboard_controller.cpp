@@ -525,9 +525,7 @@ int ClipboardController::SendToPeers(const std::string &text) {
       continue;
     }
     if (!props->clipboard_allowed_.load()) {
-      // Copying in another local app temporarily releases keyboard control.
-      // Keep this copy for the same selected stream, without sharing it with
-      // background windows or DeskHub previews.
+      // 在本机应用复制时暂时释放键盘；复焦后只发给原远控会话。
       if (props->stream_window_open_ && props->last_focused_stream_ && props->control_mouse_) {
         deferred_local_session_ = props;
       }

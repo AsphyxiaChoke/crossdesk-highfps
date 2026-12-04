@@ -2,17 +2,15 @@
 #define CROSSDESK_STREAM_VIDEO_PREFERENCES_H
 
 #include <algorithm>
+#include <optional>
 #include <remote_action.h>
 
 #include "config_center.h"
-#include "features/gallery/gallery_stream_settings.h"
 #include "runtime/remote_session.h"
 
 namespace crossdesk {
 
-inline constexpr VideoSettings kWallPreviewVideoSettings{2, 60, 1, 0, false, false};
-
-// 预览也允许主动接管剪贴板；交互窗口的偏好要等到开窗才算加载。
+// 仅文件会话不覆盖普通窗口的偏好；普通窗口打开后才算加载。
 inline void ApplyStreamPreferences(gui_detail::RemoteSession& session,
                                    const ConfigCenter::StreamPreferences& preferences) {
   if (session.stream_preferences_loaded_ || session.file_only_) return;
@@ -33,41 +31,22 @@ inline void ApplyStreamPreferences(gui_detail::RemoteSession& session,
   session.stream_video_settings_need_sync_ = true;
 }
 
-inline void ReturnToWallPreview(gui_detail::RemoteSession& session) {
-  session.stream_window_open_ = false;
-  session.stream_preferences_loaded_ = false;
-  session.control_mouse_ = false;
-  session.enable_mouse_control_ = false;
-  session.audio_capture_button_pressed_ = session.wall_preview_audio_;
-  session.preferred_stream_display_ = -1;
-  session.selected_display_ = session.wall_preview_display_;
-  session.preview_needs_sync_ = true;
-  std::lock_guard lock(session.video_settings_mutex_);
-  // 暂停或订阅尚未更新时，仍须明确切回墙面编码档。
-  session.stream_video_safe_fallback_ = false;
-  session.stream_video_settings_need_sync_ = true;
-  session.video_settings_pending_ = false;
-  session.video_settings_failed_ = false;
-}
-
-// 调用者持有 video_settings_mutex_。等宿主确认，发送成功本身不结束恢复。
-inline bool WallPreviewEncoderRestoreDue(const gui_detail::RemoteSession& session, uint64_t tick) {
-  const auto delay = session.video_settings_pending_ || session.video_settings_failed_ ? 5000u : 250u;
-  return session.UsesWallPreview() && session.video_settings_supported_ &&
-      session.stream_video_settings_need_sync_ && tick - session.video_settings_request_tick_ >= delay;
-}
-
-// 调用者持有 video_settings_mutex_。墙面只读取自己的策略。
-inline PreviewSubscription StreamPreviewDemand(const gui_detail::RemoteSession& session,
-                                               const gallery::StreamSettings& wall) {
-  const bool wall_preview = session.UsesWallPreview();
-  const auto& video = wall_preview ? kWallPreviewVideoSettings : session.applied_video_settings_;
+// 调用者持有 video_settings_mutex_。旧端继续使用原有的视频通路。
+inline std::optional<PreviewSubscription> StreamPreviewDemand(
+    const gui_detail::RemoteSession& session, bool has_view, bool visible,
+    bool pause_when_minimized) {
+  if (session.closing_ || !session.preview_subscription_supported_ ||
+      session.connection_status_ != MiniRtcConnectionStatus::MiniRtcConnectionConnected)
+    return std::nullopt;
+  const auto& video = session.applied_video_settings_;
   auto demand = PreviewSubscription::Interactive(
       video.quality, video.frame_rate, video.preference, session.audio_allowed_.load());
-  if (wall_preview) wall.ApplyFrameRate(demand, session.preview_fps15_supported_);
   if (!session.high_frame_rate_supported_) demand.frame_rate = std::min(demand.frame_rate, 60);
   if (session.preview_bandwidth_supported_)
-    demand.max_bitrate_bps = wall_preview ? 0 : session.stream_bitrate_mbps_ * 1'000'000;
+    demand.max_bitrate_bps = session.stream_bitrate_mbps_ * 1'000'000;
+  if (session.preview_resolution_supported_) demand.version = 2;
+  if (!has_view || !session.stream_window_open_ || (!visible && pause_when_minimized))
+    demand.fps = 0;
   return demand;
 }
 

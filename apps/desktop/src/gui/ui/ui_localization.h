@@ -76,16 +76,11 @@ inline int ApplyMainWindowStrings(
   trust.set_trust(Text(localization::Literal("信任此设备", language)));
   trust.set_remove(Text(localization::Literal("移除信任", language)));
   trust.set_close(Text(localization::message_close[language]));
-  auto& feedback = window->global<ui::FeedbackStrings>();
-  feedback.set_title(Text(localization::Literal("反馈与建议", language)));
-  feedback.set_github(Text(localization::Literal("前往 GitHub 反馈", language)));
-  feedback.set_github_hint(Text(localization::Literal("报告问题或提出功能建议。", language)));
-  feedback.set_export(Text(localization::Literal("导出诊断日志", language)));
-  feedback.set_export_hint(Text(localization::Literal("将 CrossDesk、MiniRTC 日志和基本版本信息保存为 ZIP 文件。", language)));
-  feedback.set_exporting(Text(localization::Literal("正在导出…", language)));
-  feedback.set_attachment_hint(Text(localization::Literal("请在 GitHub Issue 中附上导出的 ZIP 日志包，便于排查问题。", language)));
-  feedback.set_close(Text(localization::message_close[language]));
   auto& strings = window->global<ui::UiStrings>();
+  strings.set_close(Text(localization::message_close[language]));
+  strings.set_export_logs(Text(localization::Literal("导出诊断日志", language)));
+  strings.set_export_logs_hint(Text(localization::Literal("将 CrossDesk、MiniRTC 日志和基本版本信息保存为 ZIP 文件。", language)));
+  strings.set_exporting_logs(Text(localization::Literal("正在导出…", language)));
   strings.set_system_permissions(Text(localization::system_permissions[language]));
   strings.set_manage_system_permissions(Text(localization::manage_system_permissions[language]));
   strings.set_permission_migration_running(Text(localization::permission_migration_running[language]));
@@ -97,23 +92,6 @@ inline int ApplyMainWindowStrings(
   strings.set_save(Text(localization::save[language]));
   strings.set_copyright(Text(localization::copyright_notice[language]));
   strings.set_license(Text(localization::license_notice[language]));
-  auto& messages = window->global<ui::MessageStrings>();
-  messages.set_messages(Text(localization::messages[language]));
-  messages.set_unread(Text(localization::message_unread[language]));
-  messages.set_read(Text(localization::message_read[language]));
-  messages.set_read_all(Text(localization::message_read_all[language]));
-  messages.set_empty(Text(localization::message_empty[language]));
-  messages.set_select_message(Text(localization::message_select[language]));
-  messages.set_retry(Text(localization::Literal("重试", language)));
-  messages.set_loading(Text(localization::message_loading[language]));
-  messages.set_read_save_error(Text(localization::message_read_save_error[language]));
-  messages.set_close(Text(localization::message_close[language]));
-  messages.set_delete_message(Text(localization::message_delete[language]));
-  messages.set_delete_title(Text(localization::message_delete_title[language]));
-  messages.set_delete_confirmation(Text(localization::message_delete_confirmation[language]));
-  messages.set_delete_error(Text(localization::message_delete_error[language]));
-  messages.set_cancel(Text(localization::cancel[language]));
-
   strings.set_local_desktop(Text(localization::local_desktop[language]));
   strings.set_remote_desktop(Text(localization::remote_desktop[language]));
   strings.set_recent_connections(
@@ -133,8 +111,6 @@ inline int ApplyMainWindowStrings(
       ? "File transfer" : file_transfer.substr(0, file_transfer.rfind(':'))));
   strings.set_settings(Text(localization::settings[language]));
   strings.set_about(Text(localization::about[language]));
-  strings.set_sponsorship_title(Text(localization::sponsorship_title[language]));
-  strings.set_sponsor_via_afdian(Text(localization::sponsor_via_afdian[language]));
   strings.set_ok(Text(localization::ok[language]));
   strings.set_bitrate_warning(Text(localization::Literal(
       "读取本地配置时，以下无效的起始码率已回落到默认值。", language)));
@@ -199,22 +175,6 @@ inline int ApplyMainWindowStrings(
       Text(localization::signal_reconnect[language]));
   strings.set_signal_reconnecting(
       Text(localization::signal_reconnecting[language]));
-  strings.set_update_available(
-      Text(localization::new_version_available[language]));
-  strings.set_new_version(Text(localization::new_version[language]));
-  strings.set_check_for_updates(Text(localization::check_for_updates[language]));
-  strings.set_checking_for_updates(
-      Text(localization::checking_for_updates[language]));
-  strings.set_up_to_date(Text(localization::up_to_date[language]));
-  strings.set_update_check_failed(
-      Text(localization::update_check_failed[language]));
-  strings.set_release_notes(Text(localization::release_notes[language]));
-  strings.set_view_release_notes(Text(localization::view_release_notes[language]));
-  strings.set_download(Text(localization::manual_download[language]));
-  strings.set_install_update(Text(localization::install_update[language]));
-  strings.set_retry_update(Text(localization::retry_update[language]));
-  strings.set_install_update_confirm(
-      Text(localization::install_update_confirm[language]));
   strings.set_input_password(Text(localization::input_password[language]));
   strings.set_reinput_password(Text(localization::reinput_password[language]));
   strings.set_remember_password(
@@ -268,9 +228,6 @@ inline int ApplyMainWindowStrings(
   strings.set_codec_av1(Text(localization::av1[language]));
   strings.set_self_hosted_settings(
       Text(localization::self_hosted_server_settings[language]));
-  strings.set_access_website(Text(localization::access_website[language]));
-  strings.set_release_date_label(Text(localization::release_date[language]));
-  strings.set_later(Text(localization::cancel[language]));
   return language;
 }
 
@@ -296,15 +253,12 @@ inline int ApplyStreamWindowStrings(
       language == 3 ? "放開以合併回分頁列" : "Release to return this screen"));
   strings.set_monitor_legacy_live(Text(language == 0 ? "实时中" :
       language == 3 ? "即時中" : "Live"));
-  strings.set_monitor_legacy_paused(Text(language == 0 ? "画面已暂停 · 点击窗口刷新 · 升级被控端可多屏同显" :
-      language == 3 ? "畫面已暫停 · 點擊視窗更新 · 升級遠端可多螢幕同顯" : "Paused · Focus to resume · Update the host to show screens together"));
+  strings.set_monitor_legacy_paused(Text(language == 0 ? "画面已暂停 · 点击窗口恢复" :
+      language == 3 ? "畫面已暫停 · 點擊視窗恢復" : "Paused · Focus to resume"));
   strings.set_window_minimize(Text(localization::window_minimize[language]));
   strings.set_window_maximize(Text(localization::window_maximize[language]));
   strings.set_window_restore(Text(localization::window_restore[language]));
   strings.set_window_close(Text(localization::window_close[language]));
-  strings.set_remote_update_title(Text(localization::remote_update_title[language]));
-  strings.set_remote_update(Text(localization::remote_update[language]));
-  strings.set_remote_update_dismiss(Text(localization::remote_update_dismiss[language]));
   strings.set_select_display(Text(localization::select_display[language]));
   strings.set_send_shortcut(Text(localization::send_shortcut[language]));
   strings.set_privacy_unlocked_title(Text(localization::privacy_unlocked_title[language]));

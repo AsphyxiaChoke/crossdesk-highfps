@@ -386,14 +386,10 @@ bool VerifyWorkbenchPopups(RenderTestPlatform& platform) {
   screen.Click(width - 78, 56, 4);
   if (!Check(main->get_settings_open(), "Application menu must open settings on click")) return false;
   const float settings_y = (height - 446) / 2;
-  screen.Click(width / 2 + 87, settings_y + 76, 4);
-  if (!Check(main->get_settings_tab() == 1, "Settings tabs must switch without pointer movement")) return false;
-  screen.Click(width / 2 - 87, settings_y + 76, 4);
-  if (!Check(main->get_settings_tab() == 0, "Settings tabs must switch back immediately")) return false;
   // The first row uses the same CompactComboBox as codec/capture settings.
   const int combo_x = int(width / 2 + 100);
-  const int combo_y = int(settings_y + 150);
-  const int popup_y = int(settings_y + 164);
+  const int combo_y = int(settings_y + 104);
+  const int popup_y = int(settings_y + 120);
   const auto combo_closed = screen.Region(combo_x - 35, popup_y + 2, 60, 60);
   screen.Click(combo_x, combo_y);
   if (!Check(screen.Region(combo_x - 35, popup_y + 2, 60, 60) != combo_closed,
@@ -406,7 +402,7 @@ bool VerifyWorkbenchPopups(RenderTestPlatform& platform) {
   if (!Check(main->get_language_index() == 1, "Settings dropdown must apply a selected row")) return false;
   // A session starting while a codec menu is open disables the setting.
   // Existing popup rows must not remain actionable after that transition.
-  const int codec_y = int(settings_y + 224);
+  const int codec_y = int(settings_y + 178);
   screen.Click(combo_x, codec_y);
   main->set_settings_session_active(true);
   screen.Settle();
@@ -416,14 +412,42 @@ bool VerifyWorkbenchPopups(RenderTestPlatform& platform) {
   main->set_settings_session_active(false);
   screen.Click(width / 2 + 32, settings_y + 412);
   if (!Check(!main->get_settings_open(), "Settings Cancel must close the dialog immediately")) return false;
+  using crossdesk::ui::AboutComponent;
+  using crossdesk::ui::AboutDocument;
+  auto documents = std::make_shared<slint::VectorModel<AboutDocument>>(
+      std::vector<AboutDocument>{{"License", "Offline license text"}});
+  main->set_about_components(std::make_shared<slint::VectorModel<AboutComponent>>(
+      std::vector<AboutComponent>{{"crossdesk", "CrossDesk", "1.7.8", "GPL v3", documents},
+                                  {"fixture", "Test dependency", "1.0", "MIT", documents}}));
+  main->set_current_version("v1.7.8");
+  main->set_about_revision("fdaf194");
   screen.Click(width - 38, 20);
-  screen.Click(width - 78, 86, 4);
-  if (!Check(main->get_messages_open(), "Messages must open directly from the application menu")) return false;
+  screen.Click(width - 78, 93, 4);
+  if (!Check(main->get_about_open(), "About must be the second item in the application menu")) return false;
+  using AboutPage = crossdesk::ui::AboutPage;
+  const auto version = screen.Region(300, 85, 190, 36);
+  const auto build = screen.Region(104, 140, 200, 23);
+  main->set_current_version("v9.9.9-test");
+  main->set_about_revision("test-build");
+  screen.Settle();
+  if (!Check(screen.Region(300, 85, 190, 36) != version &&
+                 screen.Region(104, 140, 200, 23) != build,
+             "About must render the local version and build")) return false;
+  screen.Click(width / 2, 244, 4);
+  if (!Check(main->get_about_page() == AboutPage::Component,
+             "About must open the offline software license")) return false;
   screen.Key(slint::platform::key_codes::Escape);
-  if (!Check(!main->get_messages_open(), "Escape must dismiss Messages")) return false;
-  screen.Click(width - 38, 20);
-  screen.Click(width - 78, 132, 4);
-  if (!Check(main->get_about_open(), "About must open directly from the application menu")) return false;
+  if (!Check(main->get_about_page() == AboutPage::Overview,
+             "Escape must return to the About overview")) return false;
+  screen.Click(width / 2, 288, 4);
+  if (!Check(main->get_about_page() == AboutPage::Components,
+             "About must expose the offline third-party catalog")) return false;
+  screen.Key(slint::platform::key_codes::Escape);
+  int exports = 0;
+  main->on_export_diagnostic_logs([&] { ++exports; });
+  screen.Click(width / 2, 334, 4);
+  if (!Check(exports == 1 && main->get_about_page() == AboutPage::Overview,
+             "Diagnostic export must be accessible from About")) return false;
   screen.Key(slint::platform::key_codes::Escape);
   return Check(!main->get_about_open(), "Escape must dismiss About");
 }
@@ -509,103 +533,6 @@ bool VerifyAutostartSettings(RenderTestPlatform& platform) {
                "Other platforms toggle their autostart preference directly without querying Harmony or opening guidance");
 }
 
-bool VerifyGalleryPopups(RenderTestPlatform& platform) {
-  auto wall = CreateMainWindow();
-  auto& screen = *platform.adapter;
-  wall->set_gallery_mode(true);
-  wall->window().set_size(slint::LogicalSize({900, 600}));
-  wall->set_gallery_count(8);
-  wall->set_gallery_connected(8);
-  wall->set_gallery_groups(std::make_shared<slint::VectorModel<slint::SharedString>>(
-      std::vector<slint::SharedString>{"All", "Lab"}));
-  auto network = std::make_shared<slint::VectorModel<crossdesk::ui::GalleryNetworkDevice>>();
-  wall->set_gallery_network_devices(network);
-  wall->show();
-  unsigned ticks = 0;
-  slint::Timer sync;
-  sync.start(slint::TimerMode::Repeated, 16ms, [&] {
-    crossdesk::ui::GalleryNetworkDevice row{};
-    row.id = "123456789"; row.name = "Test device";
-    row.inbound = slint::SharedString(std::to_string(++ticks) + " kbps");
-    crossdesk::ui::UpdateModelRows(*network, std::vector(8, row));
-  });
-  screen.Settle();
-  const auto baseline = screen.Region(75, 100, 740, 400);
-  for (int repeat = 0; repeat < 2; ++repeat) {
-    screen.Click(160, 578);
-    if (!Check(wall->get_gallery_network_open() && screen.Region(75, 100, 740, 400) != baseline,
-               "DeskHub network dialog must paint immediately during live refresh")) return false;
-    // Eight rows fill the available height, placing the dialog 16 px from the top.
-    if (repeat == 0) screen.Click(780, 46, 4);
-    else screen.Key(slint::platform::key_codes::Escape);
-    if (!Check(!wall->get_gallery_network_open() && screen.Region(75, 100, 740, 400) == baseline,
-               "DeskHub network dialog must close completely without pointer movement")) return false;
-  }
-  // Open the add menu, leave the pointer on it, then select its first row.
-  const auto menu_closed = screen.Region(490, 42, 220, 60);
-  screen.Click(680, 24);
-  if (!Check(screen.Region(490, 42, 220, 60) != menu_closed,
-             "DeskHub add menu must appear without pointer movement")) return false;
-  screen.Click(600, 55, 4);
-  if (!Check(wall->get_gallery_adding(), "Add menu must open the device dialog")) return false;
-  screen.Click(422, 421, 4);
-  return Check(!wall->get_gallery_adding(), "Add dialog Cancel must respond immediately");
-}
-
-bool VerifyUpdateRecovery(RenderTestPlatform& platform) {
-  auto main = CreateMainWindow();
-  auto& screen = *platform.adapter;
-  const float width = main->get_minimum_window_width();
-  const float height = main->get_minimum_window_height();
-  main->window().set_size(slint::LogicalSize({width, height}));
-  main->set_update_available(true);
-  main->set_update_install_available(true);
-  main->set_latest_version("v2.0.0");
-  int install_requests = 0, manual_downloads = 0;
-  main->on_open_download([&] { ++install_requests; main->set_update_confirm_open(true); });
-  main->on_open_manual_download([&] { ++manual_downloads; });
-  main->show();
-  screen.Settle();
-  const float button_y = height / 2 + std::min(488.f, height - 32) / 2 - 41;
-  const float action_x = width / 2 + 161;
-  const float manual_x = action_x - 118;
-  const auto action_pixels = [&] {
-    return screen.Region(int(action_x - 40), int(button_y - 12), 80, 24);
-  };
-  const auto install_label = action_pixels();
-  main->set_update_install_failed(true);
-  main->set_update_install_status(crossdesk::ui_localization::Text(
-      crossdesk::localization::update_install_failed[0] + "\nDownload failed"));
-  screen.Settle();
-  if (!Check(action_pixels() != install_label,
-             "A failed update must visibly replace Install update with Retry update")) return false;
-  screen.Click(manual_x, button_y);
-  if (!Check(manual_downloads == 1 && install_requests == 0 && !main->get_update_confirm_open(),
-             "Manual download must remain reachable after failure without starting automatic installation")) return false;
-  screen.Click(action_x, button_y);
-  if (!Check(install_requests == 1 && main->get_update_confirm_open(),
-             "Retry must open the installation confirmation")) return false;
-  screen.Key(slint::platform::key_codes::Escape);
-  if (!Check(!main->get_update_confirm_open(), "Retry confirmation must remain cancellable")) return false;
-  main->set_update_install_busy(true);
-  screen.Settle();
-  screen.Click(action_x, button_y);
-  screen.Click(manual_x, button_y);
-  if (!Check(install_requests == 1 && manual_downloads == 1,
-             "Recovery buttons must reject repeated clicks while an update is running")) return false;
-  main->set_update_install_busy(false);
-  main->set_update_install_available(false);
-  main->set_update_install_status(crossdesk::ui_localization::Text(
-      crossdesk::localization::update_install_failed_manual[0]));
-  // The application's primary action falls back to manual download when the
-  // current installation or signed manifest no longer supports automatic updates.
-  main->on_open_download([&] { ++manual_downloads; });
-  screen.Settle();
-  screen.Click(action_x, button_y);
-  return Check(manual_downloads == 2 && !main->get_update_confirm_open(),
-               "An unavailable automatic retry must retain the primary manual download action");
-}
-
 bool VerifyServerPanel(RenderTestPlatform& platform) {
   auto panel = crossdesk::ui::ServerWindow::create();
   auto& screen = *platform.adapter;
@@ -651,9 +578,7 @@ int main() {
   if (!VerifyPinnedToolbarWithRemoteButton(*backend)) return 7;
   if (!VerifyStreamPopups(*backend)) return 1;
   if (!VerifyWorkbenchPopups(*backend)) return 2;
-  if (!VerifyGalleryPopups(*backend)) return 3;
   if (!VerifyServerPanel(*backend)) return 4;
   if (!VerifyAutostartSettings(*backend)) return 5;
-  if (!VerifyUpdateRecovery(*backend)) return 6;
   std::cout << "Slint popup rendering and local input passed.\n";
 }

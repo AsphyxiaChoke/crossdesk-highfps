@@ -16,8 +16,7 @@ namespace crossdesk {
 
 inline nlohmann::json BuildDevicePresenceRequest(
     const std::string& client_id, const std::vector<std::string>& recent_ids,
-    bool subscribe, const std::string& probe_id = {},
-    const std::vector<std::string>& additional_ids = {}) {
+    bool subscribe, const std::string& probe_id = {}) {
   std::vector<std::string> devices;
   const auto append = [&](const std::string& id) {
     // Recent connection keys contain Y/N plus display settings after the ID.
@@ -29,13 +28,11 @@ inline nlohmann::json BuildDevicePresenceRequest(
     }
   };
   for (const auto& id : recent_ids) append(id);
-  for (const auto& id : additional_ids) append(id);
   if (!probe_id.empty() &&
       std::find(devices.begin(), devices.end(), probe_id) == devices.end()) {
     devices.push_back(probe_id);
   }
-  // Keep recent and wall devices even in a one-shot probe: older servers
-  // ignore subscribe=false and replace subscriptions with this device list.
+  // 旧信令会以此次列表替换订阅，单次查询也要带上历史设备。
   return {{"type", "recent_connections_presence"},
           {"user_id", client_id},
           {"devices", devices},

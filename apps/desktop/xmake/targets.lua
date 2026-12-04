@@ -235,16 +235,19 @@ function setup_targets()
         end
 
     target("repository_structure_test")
+        set_rundir(os.projectdir())
         set_kind("binary")
         set_default(false)
         add_files("apps/desktop/tests/repository_structure_test.cpp")
 
     target("connection_status_protocol_test")
+        set_rundir(os.projectdir())
         set_kind("binary")
         set_default(false)
         add_files("apps/desktop/tests/connection_status_protocol_test.cpp")
 
     target("video_callback_lifetime_test")
+        set_rundir(os.projectdir())
         set_kind("binary")
         set_default(false)
         add_files("apps/desktop/tests/video_callback_lifetime_test.cpp")
@@ -256,11 +259,13 @@ function setup_targets()
         add_files("apps/desktop/tests/video_decode_gate_test.cpp")
 
     target("windows_manifest_resource_test")
+        set_rundir(os.projectdir())
         set_kind("binary")
         set_default(false)
         add_files("apps/desktop/tests/windows_manifest_resource_test.cpp")
 
     target("windows_service_mouse_ipc_test")
+        set_rundir(os.projectdir())
         set_kind("binary")
         set_default(false)
         add_files("apps/desktop/tests/windows_service_mouse_ipc_test.cpp")
@@ -272,6 +277,7 @@ function setup_targets()
         add_files("apps/desktop/tests/windows_unattended_policy_test.cpp")
 
     target("windows_mouse_controller_safety_test")
+        set_rundir(os.projectdir())
         set_kind("binary")
         set_default(false)
         add_files("apps/desktop/tests/windows_mouse_controller_safety_test.cpp")
@@ -309,6 +315,7 @@ function setup_targets()
     end
 
     target("windows_sas_guard_test")
+        set_rundir(os.projectdir())
         set_kind("binary")
         set_default(false)
         add_includedirs("apps/desktop/src/platform/windows/service")
@@ -666,9 +673,10 @@ function setup_targets()
         set_default(false)
         set_languages("c++20")
         add_deps("config_center", "private_file", "minirtc")
-        add_includedirs("apps/desktop/src/gui", "apps/desktop/src/common")
+        add_includedirs("apps/desktop/src/gui", "apps/desktop/src/common", "apps/desktop/src/thumbnail")
         add_files("apps/desktop/tests/remote_stream_preferences_test.cpp",
-                  "apps/desktop/src/gui/features/settings/remote_resolution_store.cpp")
+                  "apps/desktop/src/gui/features/settings/remote_resolution_store.cpp",
+                  "apps/desktop/src/gui/features/gallery/gallery_storage.cpp")
         if is_os("windows") then
             add_deps("path_manager", "single_instance", "windows_unattended_config")
             add_packages("nlohmann_json")
@@ -701,6 +709,7 @@ function setup_targets()
 
     target("updater_core")
         set_kind("static")
+        set_default(false)
         add_packages("cpp-httplib", "openssl3", "nlohmann_json")
         add_deps("crossdesk_wire")
         add_includedirs("apps/desktop/src", {public = true})
@@ -727,20 +736,9 @@ function setup_targets()
             end
         end
 
-    if not is_config("CROSSDESK_PORTABLE", true) then
-        target("crossdesk_updater")
-            set_kind("binary")
-            add_deps("updater_core", "single_instance")
-            add_packages("nlohmann_json")
-            add_files("apps/desktop/src/updater/main.cpp")
-            if is_os("windows") then
-                add_files("apps/desktop/resources/windows/crossdesk_updater.rc",
-                    {defines = windows_resource_defines})
-            end
-    end
-
     target("version_checker")
         set_kind("object")
+        set_default(false)
         add_packages("cpp-httplib")
         add_packages("nlohmann_json", {public = true})
         add_deps("rd_log", "crossdesk_wire", "updater_core")
@@ -791,11 +789,6 @@ function setup_targets()
         add_packages("libyuv", "tinyfiledialogs", "openssl3", "libsdl3", "nlohmann_json", "asio", "websocketpp")
         add_defines("ASIO_STANDALONE")
         add_files("apps/desktop/src/network/lan/*.cpp")
-        if not is_config("CROSSDESK_PORTABLE", true) then
-            add_defines("CROSSDESK_HAS_UPDATER=1", {public = true})
-            add_deps("updater_core")
-            add_files("apps/desktop/src/updater/update_controller.cpp")
-        end
         if is_config("CROSSDESK_PORTABLE", true) then
             -- RuntimeState changes layout in portable builds. Consumers of GUI
             -- headers must see the same definition, without affecting its deps.
@@ -804,7 +797,7 @@ function setup_targets()
         add_deps("rd_log", "desktop_common", "assets", "config_center", "minirtc",
             "single_instance",
             "path_manager", "screen_capturer", "speaker_capturer",
-            "device_controller", "thumbnail", "version_checker", "tools",
+            "device_controller", "thumbnail", "tools",
             "crossdesk_wire", "crossdesk_file_browser", "privacy", "crossdesk_ui")
         add_files("apps/desktop/src/gui/render.cpp", "apps/desktop/src/gui/application/gui_application.cpp",
             "apps/desktop/src/gui/rendering/*.cpp",
@@ -887,7 +880,6 @@ function setup_targets()
         target("windows_hdr_capture")
             set_kind("static")
             add_files("apps/desktop/src/platform/windows/screen_capturer/hdr_capture.cpp")
-            add_includedirs("apps/desktop/src/platform/windows/screen_capturer", {public = true})
             add_syslinks("d3dcompiler", "d3d11", "dxgi", "user32", {public = true})
 
         target("wgc_plugin")
@@ -946,9 +938,6 @@ function setup_targets()
     target("crossdesk")
         set_kind("binary")
         add_deps("rd_log", "desktop_common", "gui", "single_instance")
-        if not is_config("CROSSDESK_PORTABLE", true) then
-            add_deps("crossdesk_updater", {inherit = false})
-        end
         add_files("apps/desktop/src/app/*.cpp")
         add_includedirs("apps/desktop/src", "apps/desktop/src/app", {public = true})
         if is_os("windows") then

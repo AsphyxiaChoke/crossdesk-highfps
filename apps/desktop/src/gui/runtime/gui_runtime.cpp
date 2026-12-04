@@ -96,30 +96,14 @@ void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta) {
   if (!mouse && !gamepad && action.type != ControlType::keyboard &&
       action.type != ControlType::keyboard_state)
     return;
-  const std::string& target_id = controlled_remote_id_;
-  if (target_id.empty()) return;
-  const bool group = gallery_group_control_id_ == target_id;
-  if (relative_mouse && group) return;
-  const bool releasing = mouse
-      ? action.m.flag == MouseFlag::left_up ||
-        action.m.flag == MouseFlag::right_up ||
-        action.m.flag == MouseFlag::middle_up
-      : gamepad
-          ? !action.gp.connected
-          : action.type == ControlType::keyboard
-              ? action.k.flag == KeyFlag::key_up
-              : action.ks.pressed_count == 0;
-  const auto available = [](const auto& props) {
-    return props && props->peer_ && !props->closing_ &&
-           props->connection_status_ == MiniRtcConnectionStatus::MiniRtcConnectionConnected;
-  };
   std::shared_lock lock(remote_sessions_mutex_);
-  const auto source = remote_sessions_.find(target_id);
-  // A lost leader must stop new input, but its followers still need key/button
-  // releases before group control is cleared by the UI.
-  if (!releasing &&
-      (source == remote_sessions_.end() || !available(source->second)))
-    return;
+  const auto source = remote_sessions_.find(controlled_remote_id_);
+  if (source == remote_sessions_.end()) return;
+  const auto& props = source->second;
+  if (!props || !props->peer_ || props->closing_ ||
+      props->connection_status_ != MiniRtcConnectionStatus::MiniRtcConnectionConnected) return;
+  if (relative_mouse && !props->remote_relative_mouse_supported_) return;
+  if (gamepad && !props->remote_gamepad_supported_) return;
   const bool wheel = mouse && (action.m.flag == MouseFlag::wheel_vertical ||
                                action.m.flag == MouseFlag::wheel_horizontal);
   if (mouse && !wheel) action.pointer_sequence = ++pointer_sequence_;
@@ -127,58 +111,53 @@ void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta) {
   const bool swap_macos_ctrl_cmd =
       MacosModifierSwap::kSupported && !mouse && config_center_ &&
       config_center_->IsSwapMacosCtrlCmd();
-  for (const auto& [id, props] : remote_sessions_) {
-    if ((!group && id != target_id) || !available(props)) continue;
-    if (relative_mouse && !props->remote_relative_mouse_supported_) continue;
-    if (gamepad && !props->remote_gamepad_supported_) continue;
-    if (wheel) {
-      const int steps = props->scroll_.Consume(action.m.flag == MouseFlag::wheel_vertical,
-          wheel_delta, config_center_->GetWheelSensitivityPercent(props->device_preference_key_));
-      if (steps == 0) continue;
-      RemoteAction scaled{};
-      scaled.type = ControlType::mouse;
-      scaled.m = action.m;
-      scaled.m.s = steps;
+  if (wheel) {
+    const int steps = props->scroll_.Consume(action.m.flag == MouseFlag::wheel_vertical,
+        wheel_delta, config_center_->GetWheelSensitivityPercent(props->device_preference_key_));
+    if (steps == 0) return;
+    RemoteAction scaled{};
+    scaled.type = ControlType::mouse;
+    scaled.m = action.m;
+    scaled.m.s = steps;
 #ifdef _WIN32
-      if (action.m.flag == MouseFlag::wheel_horizontal) {
-        std::lock_guard version_lock(props->remote_version_mutex_);
-        // winit negates WM_MOUSEHWHEEL. Windows injection expects the native sign.
-        if (props->remote_platform_ == HostPlatform::Windows) {
-          scaled.m.s = -steps;
-        }
+    if (action.m.flag == MouseFlag::wheel_horizontal) {
+      std::lock_guard version_lock(props->remote_version_mutex_);
+      // winit negates WM_MOUSEHWHEEL. Windows injection expects the native sign.
+      if (props->remote_platform_ == HostPlatform::Windows) {
+        scaled.m.s = -steps;
       }
+    }
 #endif
-      message = scaled.to_json();
-    }
-    if (message.empty()) continue;
-    std::string remapped_message;
-    if (MacosModifierSwap::kSupported && !mouse && !gamepad) {
-      RemoteAction remapped = action;
-      bool changed;
-      {
-        std::lock_guard version_lock(props->remote_version_mutex_);
-        changed = props->modifier_swap_.Apply(remapped,
-            swap_macos_ctrl_cmd && props->remote_platform_ == HostPlatform::MacOS);
-      }
-      if (changed) remapped_message = remapped.to_json();
-    }
-    const std::string& payload =
-        remapped_message.empty() ? message : remapped_message;
-    if (mouse) {
-      std::lock_guard cursor_lock(props->remote_cursor_state_mutex_);
-      props->cursor_presentation_.NoteInput(SDL_GetTicks());
-    }
-    // Keep Shift transitions, clicks, wheel gestures, and relative mouse deltas
-    // in reliable order; only absolute hover moves stay lossy.
-    const int result = absolute_move
-        ? MiniRtcSendDataFrame(props->peer_, payload.data(), payload.size(),
-                        props->data_label_.c_str())
-        : MiniRtcSendReliableDataFrame(
-              props->peer_, payload.data(), payload.size(),
-              gamepad ? props->control_data_label_.c_str()
-                      : props->keyboard_label_.c_str());
-    if (result != 0) LOG_WARN("Send remote input failed, ret={}", result);
+    message = scaled.to_json();
   }
+  if (message.empty()) return;
+  std::string remapped_message;
+  if (MacosModifierSwap::kSupported && !mouse && !gamepad) {
+    RemoteAction remapped = action;
+    bool changed;
+    {
+      std::lock_guard version_lock(props->remote_version_mutex_);
+      changed = props->modifier_swap_.Apply(remapped,
+          swap_macos_ctrl_cmd && props->remote_platform_ == HostPlatform::MacOS);
+    }
+    if (changed) remapped_message = remapped.to_json();
+  }
+  const std::string& payload =
+      remapped_message.empty() ? message : remapped_message;
+  if (mouse) {
+    std::lock_guard cursor_lock(props->remote_cursor_state_mutex_);
+    props->cursor_presentation_.NoteInput(SDL_GetTicks());
+  }
+  // Keep Shift transitions, clicks, wheel gestures, and relative mouse deltas
+  // in reliable order; only absolute hover moves stay lossy.
+  const int result = absolute_move
+      ? MiniRtcSendDataFrame(props->peer_, payload.data(), payload.size(),
+                      props->data_label_.c_str())
+      : MiniRtcSendReliableDataFrame(
+            props->peer_, payload.data(), payload.size(),
+            gamepad ? props->control_data_label_.c_str()
+                    : props->keyboard_label_.c_str());
+  if (result != 0) LOG_WARN("Send remote input failed, ret={}", result);
 }
 
 bool GuiRuntime::PrepareSharedGuiIdentity(bool import_existing,
@@ -450,9 +429,6 @@ int GuiRuntime::CreateConnectionPeer() {
     devices_.EnsureCaptureReady();
     RegisterStreams(peer_, std::max<size_t>(1, devices_.display_info_list().size()));
     MiniRtcAddDataStream(peer_, web_clipboard::kStream, true);
-    const auto announcement_cache = path_manager_->GetCachePath() / "announcement_catalog";
-    const auto utf8 = announcement_cache.u8string();
-    MiniRtcSetAnnouncementCacheDirectory(peer_, std::string(utf8.begin(), utf8.end()).c_str());
     const int ret = MiniRtcInit(peer_);
     if (ret == 0) LOG_INFO("Peer initialization finished");
     return ret;

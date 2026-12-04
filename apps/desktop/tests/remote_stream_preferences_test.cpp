@@ -1,5 +1,6 @@
 #include "config_center.h"
 #include "common/private_file.h"
+#include "gui/features/gallery/gallery_workspace.h"
 #include "gui/features/settings/remote_resolution_store.h"
 #include "gui/runtime/display_resolution_state.h"
 #include "gui/runtime/preview_subscriptions.h"
@@ -55,76 +56,6 @@ bool CheckPreviewEncoder() {
   request.frame_rate = 60;
   ok &= Check(send_preview() && encoder_updates == 1 && encoder.frame_rate == 60 && encoder.chroma_444,
               "确需调整帧率时必须向编码器传入该控制端的 4:4:4");
-  return ok;
-}
-
-bool CheckWallEncoderRestore() {
-  using namespace crossdesk;
-  bool ok = true;
-  for (const bool paused : {false, true}) {
-    for (const bool chroma_444 : {false, true}) {
-      PreviewSubscriptions host;
-      gui_detail::RemoteSession viewer;
-      viewer.wall_managed_ = true;
-      viewer.stream_window_open_ = true;
-      viewer.video_settings_supported_ = true;
-      const VideoSettings desktop{0, 120, 2, 1, false, chroma_444};
-      const VideoSettings sibling{1, 90, 2, 1, false, true};
-      VideoSettings actual = kWallPreviewVideoSettings;
-      int applies = 0;
-      const auto apply = [&](const VideoSettings& settings) {
-        actual = settings;
-        ++applies;
-        return true;
-      };
-      auto demand = PreviewSubscription::Interactive(2, 60, 1, true);
-      demand.request_id = 1;
-      ok &= Check(host.ApplyPreviewEncoder("wall", demand, apply) && host.Set("wall", demand),
-                  "建立与墙面同档的上一条活跃请求");
-      if (paused) {
-        demand.fps = 0;
-        ++demand.request_id;
-        ok &= Check(host.ApplyPreviewEncoder("wall", demand, apply) && host.Set("wall", demand),
-                    "订阅可以暂停，独立编码请求仍可生效");
-      }
-      ok &= Check(host.ApplyVideoSettings("wall", desktop, apply) &&
-                  host.ApplyVideoSettings("sibling", sibling, [](const auto&) { return true; }),
-                  "独立改档后立即关窗，无需等待交互订阅刷新");
-      const auto restore = [&](const auto& apply_wall) {
-        RemoteAction request{};
-        request.type = ControlType::video_settings;
-        request.vs = kWallPreviewVideoSettings;
-        request.vs.request_id = 2;
-        RemoteAction decoded{};
-        return decoded.from_json(request.to_json()) &&
-               host.ApplyVideoSettings("wall", decoded.vs, apply_wall);
-      };
-      ReturnToWallPreview(viewer);
-      ok &= Check(WallPreviewEncoderRestoreDue(viewer, 300) && SameEncoderSettings(actual, desktop),
-                  "无论于暂停中改档或尚未刷新即关窗，均须明确请求墙面档");
-      viewer.video_settings_request_tick_ = 300;
-      viewer.video_settings_pending_ = true;
-      ok &= Check(!WallPreviewEncoderRestoreDue(viewer, 600) && WallPreviewEncoderRestoreDue(viewer, 5300),
-                  "传输成功后等待宿主确认，超时才重试");
-      ok &= Check(!restore([](const auto&) { return false; }) && SameEncoderSettings(actual, desktop) &&
-                  host.WantsChroma444({"wall"}) == chroma_444,
-                  "宿主拒绝时不得把 4:2:0 记为已应用");
-      const int before_restore = applies;
-      ok &= Check(restore(apply) && applies == before_restore + 1 &&
-                  SameEncoderSettings(actual, kWallPreviewVideoSettings) &&
-                  !host.WantsChroma444({"wall"}) && host.WantsChroma444({"wall", "sibling"}),
-                  "墙面实际回到 4:2:0，同时另一个有效 4:4:4 控制端仍要求 I444 采集");
-      demand.fps = paused ? 0 : 15;
-      ++demand.request_id;
-      demand.max_bitrate_bps = 2'000'000;
-      ok &= Check(host.ApplyPreviewEncoder("wall", demand, apply) && host.Set("wall", demand) &&
-                  host.WantsChroma444({"wall", "sibling"}) && applies == before_restore + 1,
-                  "墙面带宽或可见性刷新不能改回交互档或覆盖另一端的颜色格式");
-      ok &= Check(!host.WantsChroma444({"wall"}), "已不在线的 4:4:4 控制端不再占用 I444");
-      host.Remove("sibling");
-      ok &= Check(!host.WantsChroma444({"wall", "sibling"}), "移除最后一个 4:4:4 档后恢复 NV12");
-    }
-  }
   return ok;
 }
 
@@ -241,55 +172,86 @@ bool CheckPhysicalDisplayRestore(crossdesk::RemoteResolutionStore& store) {
   return ok;
 }
 
-bool CheckWallReuse(crossdesk::ConfigCenter& config) {
+bool CheckInteractiveDemand(crossdesk::ConfigCenter& config) {
   using namespace crossdesk;
   const auto saved = config.GetStreamPreferences("first");
   gui_detail::RemoteSession session;
-  session.wall_managed_ = true;
-  session.stream_window_open_ = false;
-  session.control_mouse_ = false;
-  session.enable_mouse_control_ = false;
-  session.audio_capture_button_pressed_ = true;
-  session.wall_preview_audio_ = true;
-  session.wall_preview_display_ = 4;
-  session.selected_display_ = 4;
+  session.file_only_ = true;
+  session.connection_status_ = MiniRtcConnectionStatus::MiniRtcConnectionConnected;
+  session.preview_subscription_supported_ = true;
   session.preview_bandwidth_supported_ = true;
-  session.preview_fps15_supported_ = true;
+  session.preview_resolution_supported_ = true;
   session.high_frame_rate_supported_ = true;
-  gallery::StreamSettings wall;
-  wall.frame_rate = 15;
-  wall.resolution = 2;
   ApplyStreamPreferences(session, saved);
-  const auto preview = StreamPreviewDemand(session, wall);
-  bool ok = Check(session.UsesWallPreview() && !session.stream_preferences_loaded_ &&
-                  session.selected_display_ == 4 && preview.fps == 15 && preview.quality == 2 &&
-                  preview.max_bitrate_bps == 0 &&
-                  wall.Resolution(session.UsesWallPreview(), {}, {}) == gallery::PreviewResolution{640, 360},
-                  "纯墙面按自己的画质、带宽、分辨率和选屏策略工作");
-  for (int cycle = 0; cycle < 2; ++cycle) {
-    session.stream_window_open_ = true;
-    ApplyStreamPreferences(session, config.GetStreamPreferences("first"));
-    session.applied_video_settings_ = session.preferred_video_settings_;
-    const auto desktop = StreamPreviewDemand(session, wall);
-    ok &= Check(!session.UsesWallPreview() && session.stream_preferences_loaded_ &&
-                session.stream_video_settings_need_sync_ && session.preferred_stream_display_ == 2 &&
-                !session.audio_capture_button_pressed_ && !session.control_mouse_ &&
-                desktop.quality == 0 && desktop.frame_rate == 120 &&
-                desktop.max_bitrate_bps == 28'000'000 && session.applied_video_settings_.chroma_444 &&
-                wall.Resolution(session.UsesWallPreview(), {}, {}) == gallery::PreviewResolution{},
-                "同一墙面会话开窗须恢复设备保存的音频、键鼠、选屏和视频配置");
-    session.selected_display_ = session.preferred_stream_display_;
-    ReturnToWallPreview(session);
-    const auto restored = StreamPreviewDemand(session, wall);
-    ok &= Check(session.UsesWallPreview() && session.selected_display_ == 4 &&
-                session.audio_capture_button_pressed_ && !session.stream_preferences_loaded_ &&
-                restored.SameSettings(preview), "关窗时应恢复纯墙面策略");
-  }
+  const auto file = StreamPreviewDemand(session, false, false, true);
+  bool ok = Check(!session.stream_preferences_loaded_ &&
+                      !session.stream_video_settings_need_sync_ && file && file->fps == 0,
+                  "仅文件不加载桌面偏好，并且不请求画面");
+
+  session.file_only_ = false;
+  session.stream_window_open_ = true;
+  ApplyStreamPreferences(session, saved);
+  session.applied_video_settings_ = session.preferred_video_settings_;
+  session.audio_allowed_ = false;
+  const auto visible = StreamPreviewDemand(session, true, true, true);
+  const auto hidden = StreamPreviewDemand(session, true, false, true);
+  const auto background = StreamPreviewDemand(session, true, false, false);
+  if (!Check(visible && hidden && background, "新版宿主应收到普通窗口的订阅")) return false;
+  ok &= Check(session.stream_preferences_loaded_ && session.stream_video_settings_need_sync_ &&
+                  session.preferred_stream_display_ == 2 && !session.control_mouse_ &&
+                  !session.clipboard_sync_enabled_ && session.applied_video_settings_.chroma_444,
+              "文件会话打开桌面后恢复原视频、输入与剪贴板偏好");
+  ok &= Check(visible->fps > 0 && visible->frame_rate == 120 && visible->quality == 0 &&
+                  visible->preference == 2 && visible->version == 2 && !visible->audio &&
+                  visible->max_bitrate_bps == 28'000'000,
+              "可见窗口应按设备偏好订阅");
+  auto paused = *visible;
+  paused.fps = 0;
+  ok &= Check(hidden->SameSettings(paused) && background->SameSettings(*visible),
+              "最小化只暂停视频，并遵守最小化暂停设置");
+  session.high_frame_rate_supported_ = false;
+  session.preview_bandwidth_supported_ = false;
+  session.preview_resolution_supported_ = false;
+  const auto legacy = StreamPreviewDemand(session, true, true, true);
+  ok &= Check(legacy && legacy->frame_rate == 60 &&
+                  !legacy->ToJson().contains("max_bitrate_bps") &&
+                  legacy->version == 1 && session.applied_video_settings_.frame_rate == 120,
+              "旧版订阅能力降级不得覆盖原偏好");
+  session.preview_subscription_supported_ = false;
+  ok &= Check(!StreamPreviewDemand(session, true, true, true) &&
+                  !StreamPreviewDemand(session, true, false, true),
+              "不支持订阅的宿主不收取新请求，沿用原视频通路");
   const auto reloaded = config.GetStreamPreferences("first");
-  ok &= Check(reloaded.frame_rate == 120 && reloaded.bitrate_mbps == 28 &&
-              reloaded.display == 2 && !reloaded.audio && !reloaded.control_mouse,
-              "墙面切换不能把墙面值存到设备偏好");
-  return ok;
+  return Check(reloaded.frame_rate == 120 && reloaded.bitrate_mbps == 28 &&
+                   reloaded.display == 2 && !reloaded.audio && !reloaded.control_mouse,
+               "仅文件和窗口可见性切换不改磁盘偏好") && ok;
+}
+
+bool CheckLegacyGroups(const std::filesystem::path& path) {
+  using Json = nlohmann::json;
+  const Json old = Json::parse(R"({
+    "version":1,"members":[{"id":"111111111","group":"Lab"},{"id":"222222222","group":"Office"}],
+    "device_order":["222222222","111111111"],"stream_settings":{"frame_rate":15}
+  })");
+  { std::ofstream output(path); output << old.dump(); }
+  crossdesk::gallery::Workspace groups;
+  if (!Check(groups.Load(path), "读取旧 deskhub.json")) return false;
+  bool ok = Check(groups.MatchesGroup("111111111", std::string("Lab")) &&
+                      groups.Contains("222222222"), "兼容旧分组和旧版成员");
+  ok &= Check(groups.RenameGroup("Lab", "Bench") && groups.SetGroups("333333333", {"Bench"}),
+              "改名并归类新设备");
+  ok &= Check(groups.SetGroups("444444444", {"Temporary"}) &&
+                  groups.HasAssignments("444444444") && !groups.Contains("444444444"),
+              "近期连接分组不改变旧版墙成员");
+  groups.Forget("444444444");
+  if (!Check(groups.Save(path) && groups.Load(path), "保存并重载分组")) return false;
+  std::ifstream input(path);
+  const Json saved = Json::parse(input);
+  return Check(!groups.HasAssignments("444444444") && groups.MatchesGroup("111111111", std::string("Bench")) &&
+                   groups.MatchesGroup("333333333", std::string("Bench")) &&
+                   groups.MatchesGroup("222222222", std::string("Office")) && !groups.Contains("333333333") &&
+                   saved["device_order"] == old["device_order"] && saved["stream_settings"] == old["stream_settings"],
+               "删除历史分组归属不能影响其他设备、旧布局或墙成员") && ok;
 }
 
 bool CheckDisplayHistory(const std::filesystem::path& path) {
@@ -360,7 +322,6 @@ int main() {
            "unrelated_key=keep-this\n";
   }
   bool ok = CheckPreviewEncoder();
-  ok &= CheckWallEncoderRestore();
   {
     ConfigCenter config(ini.string(), ConfigCenter::LoadMode::ReadOnly);
     const auto fallback = config.GetStreamPreferences("legacy");
@@ -409,7 +370,7 @@ int main() {
     ok &= Check(reload.GetStreamPreferences("slot-zero").display == 0 &&
                 reload.GetStreamPreferences("slot-edge").display == kMaxResolutionDisplays - 1,
                 "重新加载须保留两个有效边界槽位");
-    ok &= CheckWallReuse(reload);
+    ok &= CheckInteractiveDemand(reload);
     const VideoSettings requested{saved.quality, saved.frame_rate, saved.video_preference,
                                  1, false, saved.chroma_444};
     const auto legacy = StreamVideoForHost(requested, false, false);
@@ -479,6 +440,9 @@ int main() {
   fs::remove(history);
   fs::remove(resolutions);
   fs::remove(ini);
+  const auto groups = directory / "deskhub.json";
+  ok &= CheckLegacyGroups(groups);
+  fs::remove(groups);
   fs::remove(directory);
   return ok ? 0 : 1;
 }

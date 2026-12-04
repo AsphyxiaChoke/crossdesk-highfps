@@ -13,7 +13,7 @@
 #include <optional>
 
 namespace crossdesk::gui_detail {
-// Measured at decode delivery, including wall-only and background sessions.
+// 在视频解码完成时统计。
 // Independent of the selected window's presentation cadence and FPS setting.
 class ReceivedVideoStats {
  public:

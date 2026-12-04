@@ -26,7 +26,6 @@
 #include <preview_subscription.h>
 #include <stream_names.h>
 #include "display_info.h"
-#include "features/gallery/preview_resolution.h"
 #include "features/input/macos_modifier_swap.h"
 #include "features/input/scroll_accumulator.h"
 #include "runtime/display_resolution_state.h"
@@ -166,15 +165,9 @@ struct RemoteSession {
 
   std::shared_ptr<Thumbnail> history_store_;
   uint64_t history_generation_ = 0;
-  // Wall membership, stream-window visibility and input ownership are separate.
-  std::atomic<bool> wall_managed_{false};
-  bool UsesWallPreview() const { return wall_managed_ && !stream_window_open_; }
-  bool wall_preview_audio_ = false;
-  int wall_preview_display_ = 0;
   std::atomic<bool> preview_subscription_supported_{false};
   std::atomic<bool> preview_resolution_supported_{false};
   std::atomic<bool> high_frame_rate_supported_{false};
-  std::atomic<bool> preview_fps15_supported_{false};
   std::atomic<bool> preview_bandwidth_supported_{false};
   std::atomic<bool> remote_gamepad_supported_{false};
   std::atomic<bool> remote_yuv444_supported_{false};
@@ -182,24 +175,10 @@ struct RemoteSession {
   std::atomic<bool> preview_needs_sync_{true};
   uint32_t preview_request_ = 0;
   PreviewSubscription preview_requested_;
-  gallery::PreviewResolutionDebouncer preview_resolution_;
   std::chrono::steady_clock::time_point preview_request_at_{};
   std::atomic<bool> clipboard_allowed_{false};
   std::atomic<uint64_t> input_generation_{0};
   std::atomic<bool> audio_allowed_{false};
-  std::atomic<int> gallery_preview_width_{0};
-  std::mutex gallery_frame_mutex_;
-  std::shared_ptr<std::vector<unsigned char>> gallery_rgba_;
-  int gallery_width_ = 0, gallery_height_ = 0;
-  uint64_t gallery_sequence_ = 0;
-  std::chrono::steady_clock::time_point gallery_frame_at_{};
-  VideoLatencyFrame gallery_frame_timing_;
-  // Keep preview submission estimates separate from stream presentation times.
-  std::shared_ptr<VideoLatencyStats> gallery_video_latency_ =
-      std::make_shared<VideoLatencyStats>();
-  // Decoder-thread scratch memory, never shared with the UI.
-  std::mutex gallery_conversion_mutex_;
-  std::vector<unsigned char> gallery_nv12_, gallery_scaled_, gallery_scratch_;
   std::shared_ptr<lan::Session> lan_session_;
   MiniRtcParams params_;
   MiniRtcPeerPtr* peer_ = nullptr;
@@ -284,7 +263,6 @@ struct RemoteSession {
   HostPlatform remote_platform_ = HostPlatform::Unknown;
   // Retain history metadata after disconnect resets the live capabilities.
   HostPlatform recent_platform_ = HostPlatform::Unknown;
-  bool remote_update_dismissed_ = false;
   bool remote_service_status_received_ = false;
   std::mutex video_settings_mutex_;
   ConfirmedVideoFrameRate confirmed_frame_rate_;

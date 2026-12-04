@@ -87,13 +87,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $ProgressPreference = 'SilentlyContinue'
-          $url = "https://github.com/DigitalMediaServer/NSIS-INetC-plugin/releases/download/v1.0.5.7/InetC.zip"
-          $out = "$env:RUNNER_TEMP\InetC.zip"
-          Invoke-WebRequest -Uri $url -OutFile $out
-          Expand-Archive $out -DestinationPath "$env:RUNNER_TEMP\InetC" -Force
           $nsisPluginDir = "C:\Program Files (x86)\NSIS\Plugins\x86-unicode"
-          Copy-Item "$env:RUNNER_TEMP\InetC\x86-unicode\INetC.dll" "$nsisPluginDir\INetC.dll" -Force
           Copy-Item "${{ github.workspace }}\apps\desktop\scripts\windows\nsProcess.dll" $nsisPluginDir -Force
 
       - name: Build CrossDesk & Run Windows Regression Tests
@@ -144,6 +138,9 @@ jobs:
             'windows_keyboard_capturer_test',
             'video_callback_lifetime_test',
             'windows_sas_guard_test',
+            'windows_manifest_resource_test',
+            'path_manager_portable_test',
+            'repository_structure_test',
             'clipboard_file_sync_test'
           )) {
             xmake b -vy $target

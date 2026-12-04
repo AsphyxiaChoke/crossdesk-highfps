@@ -28,7 +28,6 @@
 #include "runtime/gui_state.h"
 #include "runtime/disconnect_lock_policy.h"
 #include "runtime/display_resolution_restoration.h"
-#include "runtime/announcement_inbox.h"
 #include "runtime/peer_event_handler.h"
 #include "runtime/peer_transport.h"
 #include "runtime/privacy_session_policy.h"
@@ -74,7 +73,7 @@ class GuiRuntime : protected gui_detail::GuiState {
   void RegisterStreams(MiniRtcPeerPtr* peer, size_t display_count);
   void ConnectLan(const std::string& address, unsigned port,
                   std::string password, bool remember_password = false,
-                  bool background = false, bool file_only = false);
+                  bool file_only = false);
   int WithController(
       const std::string& id,
       const std::function<int(MiniRtcPeerPtr*, const std::string&)>& operation,
@@ -107,7 +106,7 @@ class GuiRuntime : protected gui_detail::GuiState {
   }
   int ConnectTo(const std::string& remote_id, const char* password,
                 bool remember_password, bool bypass_presence_check = false,
-                bool background = false, bool file_only = false);
+                bool file_only = false);
   void LoadStreamPreferences(RemoteSession& session);
   bool SendStreamVideoSettings(RemoteSession& session, VideoSettings settings);
   void ConfigureFileOnlySession(const std::shared_ptr<RemoteSession>& props);
@@ -115,7 +114,6 @@ class GuiRuntime : protected gui_detail::GuiState {
   // UI thread: mute this receiver without stopping audio for other controllers.
   void MuteRemoteAudio(const std::shared_ptr<RemoteSession>& props);
   void UnmuteRemoteAudio(const std::shared_ptr<RemoteSession>& props);
-  void SetWallPreviewAudio(const std::shared_ptr<RemoteSession>& props, bool enabled);
   int RequestSingleDevicePresence(const std::string& remote_id,
                                   const char* password, bool remember_password,
                                   bool file_only = false);
@@ -203,8 +201,7 @@ class GuiRuntime : protected gui_detail::GuiState {
   void WaitForSessionCleanup();
   std::shared_ptr<RemoteSession> FindRemoteSession(
       const std::string& remote_id);
-  // UI thread: send mapped mouse/keyboard input to the current control target,
-  // or every connected session while that target leads DeskHub group control.
+  // 在 UI 线程把输入发给当前控制会话。
   void SendRemoteInput(RemoteAction action, float wheel_delta = 0);
   InputOutcome ApplyRemoteInput(const std::string& remote_id, const RemoteAction& action);
   void HandleAutomation(const std::string& remote_id, const nlohmann::json& request);
@@ -213,8 +210,7 @@ class GuiRuntime : protected gui_detail::GuiState {
   std::deque<std::function<void()>> automation_tasks_;
   bool automation_closing_ = false;
   InputOutcome InjectRemoteMouse(const RemoteAction& action, int display);
-  std::string gallery_group_control_id_;
-  uint64_t pointer_sequence_ = 0;  // UI thread, shared by group-control recipients.
+  uint64_t pointer_sequence_ = 0;
 
   void ResetRemoteServiceStatus(RemoteSession& props);
   void ApplyRemoteServiceStatus(RemoteSession& props,
@@ -290,7 +286,6 @@ class GuiRuntime : protected gui_detail::GuiState {
     return !unattended_host_;
 #endif
   }
-  AnnouncementInbox announcements_;
   PrivacySessionPolicy privacy_sessions_;
   DisconnectLockPolicy disconnect_lock_;
   std::mutex privacy_commands_mutex_;

@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/images/crossdesk-banner.svg" width="420" alt="左にアイコン、右に 2 色のワードマークを配した CrossDesk のロゴ" />
-  <p>コンピューター、ブラウザ、モバイルデバイス、ターミナルから使える軽量なクロスプラットフォームのリモートデスクトップです。DeskHub で複数のデスクトップをまとめて表示・操作できます。</p>
-  <p><a href="https://www.crossdesk.cn/">Web サイト</a> · <a href="https://github.com/kunkundi/crossdesk/releases">ダウンロード</a> · <a href="#build">ビルドガイド</a> · <a href="https://web.crossdesk.cn/">Web クライアントを開く</a> · <a href="README.md">English</a> · <a href="README_ZH.md">中文</a> · <a href="README_RU.md">Русский</a></p>
+  <p>CrossDesk 自用版</p>
+  <p><a href="docs/自用纯净版使用与验收.md">個人利用版ガイド</a> · <a href="#build">ビルドガイド</a> · <a href="https://web.crossdesk.cn/">Web クライアントを開く</a> · <a href="README.md">English</a> · <a href="README_ZH.md">中文</a> · <a href="README_RU.md">Русский</a></p>
 </div>
 
 <div align="center">
@@ -10,60 +10,16 @@
 
 [![Clients](https://img.shields.io/badge/client-Desktop%20%7C%20Mobile%20%7C%20Web%20%7C%20CLI-2ea44f?style=flat)](#download)
 
-[![Release](https://img.shields.io/github/v/release/kunkundi/crossdesk?style=flat)](https://github.com/kunkundi/crossdesk/releases)
 [![npm](https://img.shields.io/npm/v/%40chunkdash%2Fcrossdesk-cli?style=flat)](https://www.npmjs.com/package/@chunkdash/crossdesk-cli)
-[![Build](https://img.shields.io/github/actions/workflow/status/kunkundi/crossdesk/build.yml?style=flat&label=build)](https://github.com/kunkundi/crossdesk/actions/workflows/build.yml)
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue?style=flat)](LICENSE)
-[![Stars](https://img.shields.io/github/stars/kunkundi/crossdesk?style=flat&label=stars)](https://github.com/kunkundi/crossdesk/stargazers)
 
 </div>
 
-<p align="center">
-  <a href="https://trendshift.io/repositories/17514?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-17514" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/17514" alt="kunkundi%2Fcrossdesk | Trendshift" width="250" height="55"/></a>
-</p>
-
-<p align="center">
-  <a href="https://trendshift.io/repositories/17514?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-17514" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/17514/daily?language=C%2B%2B" alt="kunkundi%2Fcrossdesk | Trendshift" width="250" height="55"/></a>
-  <a href="https://trendshift.io/repositories/17514?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-17514" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/17514/weekly?language=C%2B%2B" alt="kunkundi%2Fcrossdesk | Trendshift" width="250" height="55"/></a>
-  <a href="https://trendshift.io/repositories/17514?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-17514" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/17514/monthly?language=C%2B%2B" alt="kunkundi%2Fcrossdesk | Trendshift" width="250" height="55"/></a>
-</p>
-
-## スペシャルスポンサー
-
-<table border="1">
-<tbody>
-  <tr>
-    <td align="center" valign="middle" width="160">
-      <a href="https://crossdesk.hualong-ai.com/">
-        <img src="apps/desktop/src/gui/ui/icons/sponsors/hualongai.png" width="128" height="128" alt="HuaLongAI 华龙算力" />
-      </a>
-    </td>
-    <td valign="middle">
-      <p><strong><a href="https://crossdesk.hualong-ai.com/">HuaLongAI 华龙算力</a></strong></p>
-      <p>Codex、インジェクションなしの Kiro、Claude モデル向けの、安定した効率的な API リレーです。HuaLongAI はモデルを 100% 公式プロバイダーから直接調達しており、代替品は一切使用していません。高可用性を備え、平均 SLA は 99.2% 以上と公表されています。トークン単位の課金により、請求を 1 件ずつ確認できます。法人契約と請求書の発行にも対応しています。</p>
-    </td>
-  </tr>
-</tbody>
-<tbody>
-  <tr>
-    <td align="center" valign="middle" width="160">
-      <a href="https://zhenapi.ai/p/crossdesk">
-        <img src="apps/desktop/src/gui/ui/icons/sponsors/zhenapi.png" width="128" height="128" alt="ZhenAPI.AI 真API" />
-      </a>
-    </td>
-    <td valign="middle">
-      <p><strong><a href="https://zhenapi.ai/p/crossdesk">ZhenAPI.AI 真API</a></strong></p>
-      <p>透明性と信頼性を兼ね備えたエンタープライズ向けLLM API中継プラットフォーム。Claude、Codex、GPT、Gemini、DeepSeekなどの全モデルに対応しています。100%公式フルスペック直結・劣化なし。透明な従量課金で残高は無期限、新規登録で無料クレジットを進呈し、法人契約および請求書発行にも対応しています。</p>
-    </td>
-  </tr>
-</tbody>
-</table>
-
 ## 概要
 
-CrossDesk は、デスクトップ、ブラウザ、モバイル、ターミナルのクライアントからコンピューターに接続でき、デスクトップウォールで複数のデバイスをまとめて表示・操作できます。[MiniRTC](https://github.com/kunkundi/minirtc) をベースに構築されており、セルフホスティングに対応しています。
+メインウィンドウから接続モードの切り替え、接続、最近のデバイスのグループ別絞り込みができます。
 
-[機能](#features) · [ダウンロードと対応プラットフォーム](#download) · [ビルドガイド](#build) · [クイックスタート](#quick-start) · [ターミナル CLI](#cli) · [Agent / MCP](#mcp) · [IP 直接接続](#lan-direct) · [信頼済みデバイス](#trusted-devices) · [プレビュー](#preview) · [ユーザーガイド](docs/USER_GUIDE_EN.md) · [セルフホスティング](#self-hosting) · [ドキュメントとフィードバック](#development) · [スポンサー](#sponsor)
+[機能](#features) · [ダウンロードと対応プラットフォーム](#download) · [ビルドガイド](#build) · [クイックスタート](#quick-start) · [ターミナル CLI](#cli) · [Agent / MCP](#mcp) · [IP 直接接続](#lan-direct) · [信頼済みデバイス](#trusted-devices) · [プレビュー](#preview) · [ユーザーガイド](docs/USER_GUIDE_EN.md) · [セルフホスティング](#self-hosting) · [ドキュメントとフィードバック](#development)
 
 <a id="features"></a>
 
@@ -72,7 +28,6 @@ CrossDesk は、デスクトップ、ブラウザ、モバイル、ターミナ�
 - **クロスプラットフォームのアクセス:** コンピューター、ブラウザ、またはネイティブの iOS / Android クライアントから、Windows、macOS、Linux のデスクトップを操作できます。HarmonyOS の PC 版とモバイル版のクライアントは開発中です。
 - **LAN での IP 直接接続:** クラウドのシグナリングサービスを使わずに、IP アドレス、ポート、6 文字のパスワードで、Android、iOS、HarmonyOS、または別のデスクトップからデスクトップに接続できます。ポートの変更やパスワードの記憶ができ、最近のデバイスはモードごとに分けて表示されます。
 - **ターミナルからの操作:** デバイス ID でリモートデスクトップを表示・操作できます。ANSI / Kitty / Sixel のレンダリング、ズームとパン、持続するローカルコマンドモード、Pi 拡張に対応し、デスクトップ GUI とは独立してビルドできます。
-- **DeskHub:** 複数デバイスのライブプレビュー、グループ、拡大しての操作、グループ入力、ファイルの一括配布ができます。
 - **映像と音声:** デスクトップ版は両端末が対応していれば H.265 を優先し、それ以外は H.264 を使用します。設定で AV1 も選べます。対応する GPU があれば、Windows と CUDA を有効にした Linux x86-64 で AV1 のハードウェアエンコードとデコードが可能です。対応する Mac でも AV1 をハードウェアデコードできます。HEVC のハードウェアデコードに対応したモバイル端末では H.265 を受信できます。ブラウザーはホストが選んだ H.265 または AV1 に対応していればその形式を使い、それ以外は H.264 を使用します。セッション中はリモート音声、画質、解像度を調整でき、対応ホストでは最大 144 FPS を選択できます。
 - **日常的な操作:** モニターの切り替え、キーボードとマウスの入力、ショートカット、テキストのクリップボードに対応しています。2 ペインのファイルブラウザでは、ディレクトリの移動、ファイルとフォルダーの双方向転送、ドラッグ＆ドロップ、転送の管理ができます。
 - **Agent / MCP:** ローカルの MCP サービスを通じて Agent を承認し、リモートコンピューターを観察・操作させることができます。ライブでの監視、手動での引き継ぎ、複数のセッション、クリップボード、ファイルツールに対応しています。ローカルのプラットフォームに合ったパッケージをインストールしてください。
@@ -83,7 +38,7 @@ CrossDesk は、デスクトップ、ブラウザ、モバイル、ターミナ�
 
 ## ダウンロードと対応プラットフォーム
 
-[Web サイト](https://www.crossdesk.cn/) または [GitHub Releases](https://github.com/kunkundi/crossdesk/releases) から、お使いの OS と CPU アーキテクチャに合ったパッケージを入手するか、[Web クライアント](https://web.crossdesk.cn/) を直接開いてください。
+[個人利用版ガイド](docs/自用纯净版使用与验收.md)
 
 | プラットフォーム | 対応状況とインストール |
 | --- | --- |
@@ -167,7 +122,7 @@ cd crossdesk
 
 ### デスクトップクライアント
 
-ローカルの認証情報、リモート接続、最近のデバイスはメインウィンドウにまとめて表示されます。左上のコントロールで接続モードを切り替えたり、DeskHub を開いたりできます。
+メインウィンドウから接続モードの切り替え、接続、最近のデバイスのグループ別絞り込みができます。
 
 <p align="center">
   <img src="docs/images/desktop-main-en.png" width="800" alt="モード切り替え、ローカル ID、リモート接続のコントロール、最近のデバイスが表示された CrossDesk の ID モード" />
@@ -180,18 +135,6 @@ cd crossdesk
 <p align="center">
   <img src="docs/images/desktop-lan-en.png" width="800" alt="ローカル IP とポートの編集、6 文字のパスワード、リモートアドレスの入力欄、最近の LAN デバイスが表示された CrossDesk の IP モード" />
 </p>
-
-<a id="deskhub"></a>
-
-### DeskHub
-
-**追加 → デバイスIDによる追加** または **追加 → IP で追加** からデバイスを登録します。LAN 内のホストには、そのアドレスと IP 直接接続用のパスワードを入力します。デバイスをグループごとに表示し、プレビューをクリックすると拡大して操作できます。接続、ミュート、ファイル送信は一括でも行えます。
-
-<p align="center">
-  <img src="docs/images/desktop-deskhub-en.png" width="960" alt="6 台のリモートデスクトップと管理用ツールバーが表示された DeskHub" />
-</p>
-
-グループ操作では、接続中のすべてのデバイスに入力が送られます。DeskHub を閉じると、すべてのリモート接続が切断されます。正確な適用範囲と操作方法については [DeskHub ユーザーガイド](docs/USER_GUIDE_EN.md#deskhub) を参照してください。
 
 ### 2 ペインのファイル転送
 
@@ -206,7 +149,7 @@ cd crossdesk
 
 ## セッションの操作と設定
 
-リモートセッションでは、モニターの切り替え、画質とフレームレートの調整、音声、テキストのクリップボード同期、ファイルの双方向転送ができます。ツールバーでは、ネットワークの統計情報の確認やプライバシー画面の操作もできます。デスクトップの設定では、IP 直接接続の有効化、信頼済みデバイスの制限、コーデック、リレー、セルフホスティング、最小化時の映像の一時停止、DeskHub の映像の帯域予算を設定できます。
+設定には接続と映像のオプションがあります。各セッションで映像、音声、モニター、ファイル転送を操作できます。
 
 Windows、macOS、Linux X11 のホストでは、**ビデオ設定 → 解像度** で、再接続せずに現在のリモートディスプレイが対応するモードを選択できます。デスクトップとネイティブのモバイルの操作側は、確定した選択を記憶し、再接続時にまだ対応していればそれを再適用します。最後の操作側が切断すると、ホストはその接続期間で最初に変更する前のディスプレイモードに戻します。Linux では X11 のキャプチャと RandR が必要です。Wayland / XWayland での解像度の変更には、現在対応していません。
 
@@ -215,8 +158,7 @@ Windows、macOS、Linux X11 のホストでは、**ビデオ設定 → 解像度
 </p>
 
 - [セッションの操作](docs/USER_GUIDE_EN.md#session): ツールバー、テキストのクリップボード、受信したファイル、プライバシー画面。
-- [クライアントの設定と更新](docs/USER_GUIDE_EN.md#settings): 一般オプション、DeskHub のビデオ設定、バージョンの確認。
-- [DeskHub ガイド](docs/deskhub.md)（中国語）: デバイスの整理、グループ操作、ファイルの配布、帯域使用量の削減。
+- [クライアント設定](docs/USER_GUIDE_EN.md#settings)
 
 <a id="cli"></a>
 
@@ -329,7 +271,7 @@ iOS、Android、HarmonyOS のスマートフォンやタブレットでは、対
 
 ### HarmonyOS（開発中）
 
-PC 版クライアントは操作側とホストの両方として動作し、デスクトップの UI と DeskHub を共有します。スマートフォンとタブレットではネイティブの ArkUI の操作側クライアントを使用し、タッチ、外付けの入力デバイス、モニター、テキストのクリップボード、ファイル転送に対応しています。PC での画面キャプチャと入力の操作には、システムの承認が必要です。実機での検証と長時間セッションの検証は進行中です。
+PC 版クライアントは操作側とホストの両方として動作し、デスクトップの UI  を共有します。スマートフォンとタブレットではネイティブの ArkUI の操作側クライアントを使用し、タッチ、外付けの入力デバイス、モニター、テキストのクリップボード、ファイル転送に対応しています。PC での画面キャプチャと入力の操作には、システムの承認が必要です。実機での検証と長時間セッションの検証は進行中です。
 
 [使い方と制限](docs/USER_GUIDE_EN.md#harmonyos) · [ビルドと署名](apps/harmony/README.md) · [PC ガイド](apps/harmony/desktop-port/README.md) · [モバイルの機能](apps/harmony/MOBILE_PARITY.md)（プラットフォームのガイドは中国語）
 
@@ -357,46 +299,12 @@ PC 版クライアントは操作側とホストの両方として動作し、�
 - [ユーザーガイド](docs/USER_GUIDE_EN.md): インストール、接続、セッションの操作、設定、無人アクセス。
 - [FAQ](docs/FAQ.md#english): 接続の失敗、映像が表示されない問題、権限、受信したファイル。
 - [接続と信頼済みデバイス](docs/CONNECTIONS.md)（中国語）: 接続モード、ペアリング、ID の移行。
-- [クライアントの更新](docs/UPDATER.md)（中国語）: 更新の確認、インストール、更新の失敗からの復旧。
+- [個人利用版ガイド](docs/自用纯净版使用与验收.md).
 - [ソースからビルド](docs/BUILD_EN.md): 依存関係、コンパイル、パッケージング、署名。
 - [アーキテクチャと連携](docs/README.md#构建与集成)（中国語）: GUI と接続のアーキテクチャ、CLI / MCP のインターフェイス、対応プラットフォーム。
 - [バージョンとリリース](docs/VERSIONING.md)（中国語）: コンポーネントのバージョン同期、リリース番号、更新マニフェスト。
 
-デスクトップのメインメニューから **フィードバック・ご提案** を開くと、診断ログをエクスポートして [Issue を報告](https://github.com/kunkundi/crossdesk/issues) できます。両方のオペレーティングシステム、クライアントのバージョン、接続モード、エラーメッセージ、再現手順を記載してください。共有する前に、ログやスクリーンショットに個人情報が含まれていないか確認してください。[フィードバックと診断ログ](docs/USER_GUIDE_EN.md#feedback) を参照してください。
-
-<a id="sponsor"></a>
-
-## スポンサーとサポート
-
-### 支援者
-
-<p>
-  <a href="https://afdian.com/u/41c14324f4b511ee8d785254001e7c00"><img src="docs/images/backers/tantiancheng.png" width="48" height="48" alt="TanTianCheng" /></a>
-  <a href="https://afdian.com/u/0229e818d9a711f1b32852540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_KwnM" /></a>
-  <a href="https://afdian.com/u/1dfe098add7011f180f252540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_k7rE" /></a>
-  <a href="https://afdian.com/u/52890a84df4011f1be6a525400c8052f"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_52890" /></a>
-  <a href="https://afdian.com/u/49d40918e87311efb07a5254001e7c00"><img src="docs/images/backers/xs-guend.png" width="48" height="48" alt="XS.GUEND" /></a>
-  <a href="https://afdian.com/u/e9addbece5b211f1970052540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_e9add" /></a>
-  <a href="https://afdian.com/u/ec7329c4bc1511eda50252540025c377"><img src="docs/images/backers/afdian-avatar-yellow.png" width="48" height="48" alt="爱发电用户_ucXS" /></a>
-  <a href="https://afdian.com/u/16035876e7dd11f19a125254001e7c00"><img src="docs/images/backers/afdian-avatar-blue.png" width="48" height="48" alt="爱发电用户_Bvxr" /></a>
-  <a href="https://afdian.com/u/16e41a40e81011f1916a52540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_YBPw" /></a>
-  <a href="https://afdian.com/u/71c92d5ea13f11ed9aa55254001e7c00"><img src="docs/images/backers/wang-songya.png" width="48" height="48" alt="汪凇涯" /></a>
-  <a href="https://afdian.com/u/6015f4c0e88011f184be525400c8052f"><img src="docs/images/backers/afdian-avatar-blue.png" width="48" height="48" alt="Google" /></a>
-  <a href="https://afdian.com/u/6d43b79ce9b411f198c952540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_6d43b" /></a>
-  <a href="https://afdian.com/u/415f656eea1711f187dd52540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_3kYf" /></a>
-  <a href="https://afdian.com/u/24dcb50cebc211f1a8a852540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_24dcb" /></a>
-  <a href="https://afdian.com/u/7ce8a018ebcb11f1ad9352540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_7ce8a" /></a>
-  <a href="https://afdian.com/u/c01fb29cc9c011efa6c052540025c377"><img src="docs/images/backers/trixie.png" width="48" height="48" alt="Trixie" /></a>
-  <a href="https://afdian.com/u/42db1258ebed11f18cfa5254001e7c00"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_42db1" /></a>
-</p>
-
-### スポンサーになる
-
-CrossDesk が役に立ったら、以下のいずれかのプラットフォームを通じて、継続的な開発、クロスプラットフォームのテスト、メンテナンスへのスポンサーをご検討ください。ご支援ありがとうございます！
-
-[![Ko-fi](https://img.shields.io/badge/Ko--fi-FF6433?logo=kofi&logoColor=white)](https://ko-fi.com/kunkundi)
-[![GitHub Sponsors](https://img.shields.io/badge/GitHub_Sponsors-C93C45?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/kunkundi)
-[![AFDIAN](https://img.shields.io/badge/AFDIAN-946CE6?logo=afdian&logoColor=white)](https://afdian.com/a/kunkundi)
+**メニュー → バージョン情報 → 診断ログのエクスポート** でログをローカルの ZIP に保存できます。
 
 ## 謝辞とライセンス
 

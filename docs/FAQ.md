@@ -14,7 +14,7 @@
 
 默认连接策略已允许 TURN 中继回退。可在 **☰ → 设置** 中开启 **强制中继连接**，保存后重新连接以排查直连问题。自托管用户还需检查 Coturn 是否正常运行，以及中继端口 TCP/UDP、媒体端口范围 UDP 是否放通。
 
-公共服务的兼容性变更也会影响旧客户端；请核对 [Release 说明](https://github.com/kunkundi/crossdesk/releases)，尽量让两端使用兼容的近期版本。
+公共服务的兼容性变更也会影响旧客户端。请向自用版分发方确认兼容版本，按 [换包说明](自用纯净版使用与验收.md) 更换完整客户端。
 
 ## Mac mini 没有接显示器，如何远程连接？
 
@@ -141,4 +141,4 @@ tccutil reset Accessibility cn.crossdesk.app
 
 Reopen CrossDesk and grant the requested permission in System Settings. If entries for older paths or builds remain, remove the old entry from the affected permission list and add the current app again.
 
-If the issue persists, [open an issue](https://github.com/kunkundi/crossdesk/issues) with both OS versions, client versions, connection mode, and reproduction steps. Remove passwords and private device information from logs or screenshots before sharing them.
+If the issue persists, record both OS and client versions, the connection mode and steps, and export a ZIP from **Menu → About**. Review private information before sharing.

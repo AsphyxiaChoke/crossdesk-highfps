@@ -316,9 +316,6 @@ int ConfigCenter::Load(LoadMode mode) {
   portable_service_prompt_suppressed_ =
       ini_->GetBoolValue(section_, "portable_service_prompt_suppressed",
                         portable_service_prompt_suppressed_);
-  last_presented_release_ = ini_->GetValue(
-      section_, "last_presented_release",
-      ini_->GetValue(section_, "sponsorship_prompt_dismissed_version", ""));
 
   const char* file_transfer_save_path_value =
       ini_->GetValue(section_, "file_transfer_save_path", nullptr);
@@ -441,8 +438,6 @@ int ConfigCenter::Save() {
   ini_->SetLongValue(section_, "mouse_sensitivity_percent", GetMouseSensitivityPercent());
   ini_->SetBoolValue(section_, "portable_service_prompt_suppressed",
                     portable_service_prompt_suppressed_);
-  ini_->SetValue(section_, "last_presented_release",
-                last_presented_release_.c_str());
 
   ini_->SetValue(section_, "file_transfer_save_path",
                 file_transfer_save_path_.c_str());
@@ -977,15 +972,6 @@ int ConfigCenter::SetPortableServicePromptSuppressed(bool suppressed) {
   return 0;
 }
 
-int ConfigCenter::SetLastPresentedRelease(const std::string& version) {
-  if (version.empty() ||
-      StoreValues({{"last_presented_release", version}}) != 0) {
-    return -1;
-  }
-  last_presented_release_ = version;
-  return 0;
-}
-
 // getters
 
 ConfigCenter::LANGUAGE ConfigCenter::GetLanguage() const { return language_; }
@@ -1063,10 +1049,6 @@ bool ConfigCenter::IsEnablePrivacyScreen() const {
 
 bool ConfigCenter::IsPortableServicePromptSuppressed() const {
   return portable_service_prompt_suppressed_;
-}
-
-std::string ConfigCenter::GetLastPresentedRelease() const {
-  return last_presented_release_;
 }
 
 int ConfigCenter::SetFileTransferSavePath(const std::string& path) {

@@ -44,14 +44,6 @@ struct InteractionState {
   std::string remote_client_id_;
 };
 
-struct UpdateState {
-  bool update_available_ = false;
-  std::string latest_version_;
-  std::string release_name_;
-  std::string release_notes_;
-  std::string release_date_;
-};
-
 struct UiState {
   bool rejoin_ = false;
   bool show_password_ = true;
@@ -67,7 +59,6 @@ struct UiState {
 
 struct ApplicationState : MainWindowState,
                           InteractionState,
-                          UpdateState,
                           UiState {};
 
 }  // namespace crossdesk::gui_detail

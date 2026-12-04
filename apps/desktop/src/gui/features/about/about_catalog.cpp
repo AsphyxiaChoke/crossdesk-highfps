@@ -80,18 +80,6 @@ slint::SharedString DocumentText(const nlohmann::json& document) {
 
 }  // namespace
 
-void SetInstalledReleaseNotes(const slint::ComponentHandle<ui::MainWindow>& window,
-                              const std::string& language) {
-  const auto& notes = Catalog().at("releaseNotes");
-  const auto& lines = notes.contains(language) ? notes.at(language) : notes.at("en-US");
-  std::vector<slint::SharedString> highlights;
-  for (const auto& line : lines) {
-    highlights.emplace_back(line.get<std::string>());
-  }
-  window->set_installed_release_notes(
-      std::make_shared<slint::VectorModel<slint::SharedString>>(highlights));
-}
-
 void Populate(const slint::ComponentHandle<ui::MainWindow>& window) {
   static const auto model = [] {
     std::vector<ui::AboutComponent> components;
@@ -101,7 +89,6 @@ void Populate(const slint::ComponentHandle<ui::MainWindow>& window) {
       component.name = Text(item, "name");
       component.version = Text(item, "version");
       component.license = Text(item, "license");
-      component.source_url = Text(item, "sourceURL");
       std::vector<ui::AboutDocument> documents;
       for (const auto& document : item.at("documents")) {
         ui::AboutDocument entry;
@@ -124,8 +111,6 @@ void Populate(const slint::ComponentHandle<ui::MainWindow>& window) {
   }
   const auto& catalog = Catalog();
   window->set_about_revision(Text(catalog, "revision"));
-  window->set_about_source_url(Text(catalog, "sourceURL"));
-  window->set_about_build_url(Text(catalog, "buildURL"));
 }
 
 }  // namespace crossdesk::about

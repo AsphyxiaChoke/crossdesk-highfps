@@ -292,10 +292,6 @@ static void AnimateStreamWindowFrame(NSWindow* window, NSRect start,
 namespace crossdesk {
 namespace {
 
-__weak NSWindow *gallery_window = nil;
-bool gallery_fullscreen = false;
-NSRect gallery_restore_frame = NSZeroRect;
-NSWindowStyleMask gallery_restore_style = NSWindowStyleMaskTitled;
 NSApplicationPresentationOptions saved_presentation;
 
 void UpdateFullscreenPresentation(bool enter) {
@@ -331,11 +327,7 @@ NSOpenPanel *CreateFileDialog() {
   return panel;
 }
 
-void SetTitlebarButtonsHidden(NSWindow *window, BOOL hidden) {
-  [window standardWindowButton:NSWindowCloseButton].hidden = hidden;
-  [window standardWindowButton:NSWindowMiniaturizeButton].hidden = hidden;
-  [window standardWindowButton:NSWindowZoomButton].hidden = hidden;
-}
+
 
 void HideMainWindowZoomButton(NSWindow *window) {
   NSButton *button = [window standardWindowButton:NSWindowZoomButton];
@@ -418,7 +410,7 @@ bool ConfigureWhiteWindowChrome(void *opaque_slint_view) {
   }
 }
 
-bool ConfigureMainWindowChrome(void *opaque_slint_view, bool gallery) {
+bool ConfigureMainWindowChrome(void *opaque_slint_view) {
   @autoreleasepool {
     NSView *slint_view = (__bridge NSView *)opaque_slint_view;
     NSWindow *window = slint_view.window;
@@ -430,16 +422,10 @@ bool ConfigureMainWindowChrome(void *opaque_slint_view, bool gallery) {
     NSButton *zoom_button =
         [window standardWindowButton:NSWindowZoomButton];
     if (zoom_button == nil) return false;
-    // Keep the connection/DeskHub and remote-control windows independently
-    // switchable even when the user prefers opening documents in tabs.
+    // 普通主窗和远控窗继续独立显示在窗口菜单中。
     window.tabbingMode = NSWindowTabbingModeDisallowed;
     window.excludedFromWindowsMenu = NO;
-    if (gallery) gallery_window = window;
-    if (gallery && gallery_fullscreen) return true;
-    if (gallery)
-      window.styleMask |= NSWindowStyleMaskResizable;
-    else
-      window.styleMask &= ~NSWindowStyleMaskResizable;
+    window.styleMask &= ~NSWindowStyleMaskResizable;
     window.collectionBehavior =
         (window.collectionBehavior & ~(NSWindowCollectionBehaviorFullScreenPrimary |
                                        NSWindowCollectionBehaviorFullScreenAuxiliary |
@@ -448,69 +434,6 @@ bool ConfigureMainWindowChrome(void *opaque_slint_view, bool gallery) {
 
     HideMainWindowZoomButton(window);
     return ConfigureWhiteWindowChrome(opaque_slint_view);
-  }
-}
-
-bool SetGalleryWindowFullscreen(bool fullscreen) {
-  @autoreleasepool {
-    if (!gallery_window) return false;
-    if (gallery_fullscreen == fullscreen) return true;
-    if (fullscreen) {
-      NSScreen *screen = gallery_window.screen ?: NSScreen.mainScreen;
-      if (!screen) return false;
-      gallery_restore_frame = gallery_window.frame;
-      gallery_restore_style = gallery_window.styleMask;
-      gallery_fullscreen = true;
-      gallery_window.styleMask |= NSWindowStyleMaskFullSizeContentView;
-      gallery_window.titleVisibility = NSWindowTitleHidden;
-      gallery_window.movable = NO;
-      SetTitlebarButtonsHidden(gallery_window, YES);
-      UpdateFullscreenPresentation(true);
-      // Let the next event-loop frame paint the updated Slint layout. A
-      // synchronous draw here exposes stale grid geometry during the resize.
-      [gallery_window setFrame:screen.frame display:NO animate:NO];
-    } else {
-      gallery_fullscreen = false;
-      UpdateFullscreenPresentation(false);
-      gallery_window.styleMask = gallery_restore_style;
-      gallery_window.titleVisibility = NSWindowTitleVisible;
-      gallery_window.movable = YES;
-      [gallery_window standardWindowButton:NSWindowCloseButton].hidden = NO;
-      [gallery_window standardWindowButton:NSWindowMiniaturizeButton].hidden = NO;
-      // DeskHub uses its in-app fullscreen action.
-      HideMainWindowZoomButton(gallery_window);
-      [gallery_window setFrame:gallery_restore_frame display:NO animate:NO];
-    }
-    gallery_window.contentView.needsDisplay = YES;
-    return true;
-  }
-}
-bool IsGalleryWindowFullscreen() { return gallery_fullscreen; }
-bool IsGalleryWindowActive() { return gallery_window && [NSApp isActive] && [gallery_window isKeyWindow]; }
-
-bool MaximizeGalleryWindowWithoutAnimation() {
-  @autoreleasepool {
-    if (!gallery_window || gallery_fullscreen) return false;
-    NSScreen *screen = gallery_window.screen ?: NSScreen.mainScreen;
-    if (!screen) return false;
-    [gallery_window setFrame:screen.visibleFrame display:YES animate:NO];
-    return true;
-  }
-}
-
-bool IsGalleryWindowMaximized() {
-  @autoreleasepool {
-    if (!gallery_window || gallery_fullscreen) return false;
-    NSScreen *screen = gallery_window.screen;
-    if (!screen) return false;
-    // isZoomed can report true for a constrained compact window. Only treat
-    // the ordinary window as maximized when it fills the usable screen.
-    const NSRect frame = gallery_window.frame;
-    const NSRect available = screen.visibleFrame;
-    return std::abs(frame.origin.x - available.origin.x) < 1 &&
-           std::abs(frame.origin.y - available.origin.y) < 1 &&
-           std::abs(frame.size.width - available.size.width) < 1 &&
-           std::abs(frame.size.height - available.size.height) < 1;
   }
 }
 

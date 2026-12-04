@@ -17,20 +17,14 @@ bool ConfigureWhiteWindowChrome(void* slint_view);
 // Returns false until its native window and screen are ready.
 bool CenterNativeWindowOnScreen(void* slint_view);
 
-// Configures the connection or DeskHub window with a white native titlebar.
-// Only DeskHub is resizable. |slint_view| is its AppKit NSView*.
+// 设置固定尺寸主窗的原生标题栏。slint_view 是 AppKit NSView*。
 // Returns false while the native window or its titlebar controls are not ready.
-bool ConfigureMainWindowChrome(void* slint_view, bool gallery = false);
+bool ConfigureMainWindowChrome(void* slint_view);
 // Winit's initial macOS position is a content origin, while subsequent moves
 // use the outer frame. Return the logical titlebar inset for initial placement.
 float MainWindowInitialPositionYOffset();
-bool SetGalleryWindowFullscreen(bool fullscreen);
-bool IsGalleryWindowFullscreen();
-bool IsGalleryWindowActive();
 // AppKit's animated zoom spins a nested run loop and cannot be called from a
 // Slint timer. Restore maximization by setting the visible screen frame directly.
-bool MaximizeGalleryWindowWithoutAnimation();
-bool IsGalleryWindowMaximized();
 
 // Configures live resize and allows the control window to occupy its own
 // native macOS fullscreen Space. Reports when AppKit starts or finishes the

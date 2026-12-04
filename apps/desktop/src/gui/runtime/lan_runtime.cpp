@@ -220,9 +220,9 @@ void GuiRuntime::RetryLanViewer(const std::shared_ptr<RemoteSession>& props) {
 
 void GuiRuntime::ConnectLan(const std::string& address, unsigned port,
                             std::string password, bool remember_password,
-                            bool background, bool file_only) {
+                            bool file_only) {
   if (!LanAvailable()) return;
-  if (!background && !file_only) {
+  if (!file_only) {
     auto existing = FindRemoteSession(Thumbnail::LanRecordId(address, port));
     if (existing && !existing->closing_ && existing->connection_established_ &&
         existing->file_only_) {
@@ -233,11 +233,10 @@ void GuiRuntime::ConnectLan(const std::string& address, unsigned port,
   if (lan_connecting_ && !lan_connecting_->closing) return;
   try {
     auto props = std::make_shared<RemoteSession>();
-    props->wall_managed_ = background;
-    props->stream_window_open_ = !background;
-    props->control_mouse_ = !background;
-    props->enable_mouse_control_ = !background;
-    props->audio_capture_button_pressed_ = !background;
+    props->stream_window_open_ = !file_only;
+    props->control_mouse_ = !file_only;
+    props->enable_mouse_control_ = !file_only;
+    props->audio_capture_button_pressed_ = !file_only;
     props->remember_password_ = remember_password;
     if (lan::ValidPassword(password))
       std::memcpy(props->remote_password_, password.data(), password.size());
@@ -257,10 +256,8 @@ void GuiRuntime::ConnectLan(const std::string& address, unsigned port,
       std::unique_lock lock(remote_sessions_mutex_);
       remote_sessions_[session->key] = props;
     }
-    if (!background) {
-      connection_dialog_target_ = session->key;
-      show_connection_status_window_ = false;
-    }
+    connection_dialog_target_ = session->key;
+    show_connection_status_window_ = false;
     lan_error_.clear();
   } catch (const std::exception& error) {
     lan_error_ = error.what();

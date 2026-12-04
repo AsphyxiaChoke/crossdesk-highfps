@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/images/crossdesk-banner.svg" width="420" alt="Логотип CrossDesk" />
-  <p>Лёгкий кроссплатформенный клиент удалённого рабочего стола для компьютера, браузера, телефона и терминала. В DeskHub можно видеть экраны нескольких компьютеров и управлять ими из одного окна.</p>
-  <p><a href="https://www.crossdesk.cn/">Сайт</a> · <a href="https://github.com/kunkundi/crossdesk/releases">Скачать</a> · <a href="#build">Сборка</a> · <a href="https://web.crossdesk.cn/">Открыть веб-клиент</a> · <a href="README.md">English</a> · <a href="README_ZH.md">中文</a> · <a href="README_JA.md">日本語</a></p>
+  <p>CrossDesk 自用版</p>
+  <p><a href="docs/自用纯净版使用与验收.md">Руководство по личной версии</a> · <a href="#build">Сборка</a> · <a href="https://web.crossdesk.cn/">Открыть веб-клиент</a> · <a href="README.md">English</a> · <a href="README_ZH.md">中文</a> · <a href="README_JA.md">日本語</a></p>
 </div>
 
 <div align="center">
@@ -10,60 +10,16 @@
 
 [![Клиенты](https://img.shields.io/badge/client-Desktop%20%7C%20Mobile%20%7C%20Web%20%7C%20CLI-2ea44f?style=flat)](#download)
 
-[![Релиз](https://img.shields.io/github/v/release/kunkundi/crossdesk?style=flat)](https://github.com/kunkundi/crossdesk/releases)
 [![npm](https://img.shields.io/npm/v/%40chunkdash%2Fcrossdesk-cli?style=flat)](https://www.npmjs.com/package/@chunkdash/crossdesk-cli)
-[![Сборка](https://img.shields.io/github/actions/workflow/status/kunkundi/crossdesk/build.yml?style=flat&label=build)](https://github.com/kunkundi/crossdesk/actions/workflows/build.yml)
 [![Лицензия GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue?style=flat)](LICENSE)
-[![Звёзды на GitHub](https://img.shields.io/github/stars/kunkundi/crossdesk?style=flat&label=stars)](https://github.com/kunkundi/crossdesk/stargazers)
 
 </div>
 
-<p align="center">
-  <a href="https://trendshift.io/repositories/17514?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-17514" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/17514" alt="kunkundi%2Fcrossdesk | Trendshift" width="250" height="55"/></a>
-</p>
-
-<p align="center">
-  <a href="https://trendshift.io/repositories/17514?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-17514" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/17514/daily?language=C%2B%2B" alt="kunkundi%2Fcrossdesk | Trendshift" width="250" height="55"/></a>
-  <a href="https://trendshift.io/repositories/17514?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-17514" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/17514/weekly?language=C%2B%2B" alt="kunkundi%2Fcrossdesk | Trendshift" width="250" height="55"/></a>
-  <a href="https://trendshift.io/repositories/17514?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-17514" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/17514/monthly?language=C%2B%2B" alt="kunkundi%2Fcrossdesk | Trendshift" width="250" height="55"/></a>
-</p>
-
-## Специальный спонсор
-
-<table border="1">
-<tbody>
-  <tr>
-    <td align="center" valign="middle" width="160">
-      <a href="https://crossdesk.hualong-ai.com/">
-        <img src="apps/desktop/src/gui/ui/icons/sponsors/hualongai.png" width="128" height="128" alt="HuaLongAI 华龙算力" />
-      </a>
-    </td>
-    <td valign="middle">
-      <p><strong><a href="https://crossdesk.hualong-ai.com/">HuaLongAI 华龙算力</a></strong></p>
-      <p>HuaLongAI предоставляет доступ по API к Codex, Kiro без инъекций и моделям семейства Claude. По данным компании, все модели поступают напрямую от официальных поставщиков без подмены, а средний показатель SLA превышает 99,2 %. Детализация до токена позволяет проверить каждое списание. Для организаций доступны договоры и счета.</p>
-    </td>
-  </tr>
-</tbody>
-<tbody>
-  <tr>
-    <td align="center" valign="middle" width="160">
-      <a href="https://zhenapi.ai/p/crossdesk">
-        <img src="apps/desktop/src/gui/ui/icons/sponsors/zhenapi.png" width="128" height="128" alt="ZhenAPI.AI 真API" />
-      </a>
-    </td>
-    <td valign="middle">
-      <p><strong><a href="https://zhenapi.ai/p/crossdesk">ZhenAPI.AI 真API</a></strong></p>
-      <p>Надёжная корпоративная платформа с прозрачными условиями доступа по API ко всем моделям Claude, Codex, GPT, Gemini, DeepSeek и других семейств. Все модели доступны напрямую от официальных поставщиков, с полной функциональностью и без подмены. Оплата по факту использования, средства на балансе не сгорают. При регистрации начисляется бесплатный пробный кредит. Для организаций доступны договоры и счета.</p>
-    </td>
-  </tr>
-</tbody>
-</table>
-
 ## О проекте
 
-CrossDesk позволяет подключаться к компьютеру из настольного или мобильного приложения, браузера и терминала. В DeskHub можно собрать несколько рабочих столов на одном экране. В основе CrossDesk лежит [MiniRTC](https://github.com/kunkundi/minirtc). Сервер можно развернуть самостоятельно.
+В главном окне можно менять режим подключения, подключаться и фильтровать недавние устройства по группам.
 
-[Возможности](#features) · [Загрузка и платформы](#download) · [Сборка](#build) · [Быстрый старт](#quick-start) · [Терминальный клиент](#cli) · [Агенты и MCP](#mcp) · [Подключение по IP](#lan-direct) · [Доверенные устройства](#trusted-devices) · [Снимки экрана](#preview) · [Руководство пользователя](docs/USER_GUIDE_EN.md) · [Свой сервер](#self-hosting) · [Документация и обратная связь](#development) · [Поддержать проект](#sponsor)
+[Возможности](#features) · [Загрузка и платформы](#download) · [Сборка](#build) · [Быстрый старт](#quick-start) · [Терминальный клиент](#cli) · [Агенты и MCP](#mcp) · [Подключение по IP](#lan-direct) · [Доверенные устройства](#trusted-devices) · [Снимки экрана](#preview) · [Руководство пользователя](docs/USER_GUIDE_EN.md) · [Свой сервер](#self-hosting) · [Документация и обратная связь](#development)
 
 <a id="features"></a>
 
@@ -72,7 +28,6 @@ CrossDesk позволяет подключаться к компьютеру и
 - **Удалённый доступ.** Управляйте компьютерами с Windows, macOS и Linux из настольного приложения, браузера или мобильного приложения для iOS и Android. Клиенты для компьютеров и мобильных устройств с HarmonyOS находятся в разработке.
 - **Прямое подключение по IP.** Подключайтесь по локальной сети с другого компьютера или устройства с Android, iOS или HarmonyOS. Достаточно адреса, порта и пароля из шести латинских букв или цифр. Облачный сервер сигнализации не требуется. Порт можно менять, а пароль сохранять. У каждого режима подключения своя история.
 - **Терминальный клиент.** Подключайтесь по ID и работайте с удалённым экраном в ANSI, Kitty или Sixel. Доступны масштабирование, прокрутка области просмотра, локальный командный режим и расширение для Pi. CLI собирается отдельно от графического клиента.
-- **DeskHub.** Следите за экранами нескольких компьютеров в реальном времени, объединяйте их в группы, разворачивайте нужный экран, отправляйте ввод на несколько устройств сразу и рассылайте файлы.
 - **Видео и звук.** По умолчанию настольный клиент предпочитает H.265, если его поддерживают обе стороны, и в остальных случаях использует H.264. Можно выбрать AV1. Аппаратное кодирование и декодирование AV1 доступны на совместимых компьютерах с Windows и в сборках Linux x86-64 с CUDA. На поддерживаемых моделях Mac доступно аппаратное декодирование AV1. Мобильные приложения принимают H.265 при наличии аппаратного декодера HEVC. Браузер принимает выбранный на удалённом компьютере H.265 или AV1, если поддерживает его, иначе используется H.264. Во время сеанса можно включать звук, менять качество, частоту захвата (до 144 кадров/с на поддерживаемых компьютерах) и разрешение удалённого экрана.
 - **Работа с удалённым компьютером.** Переключайте мониторы, пользуйтесь клавиатурой, мышью, сочетаниями клавиш и текстовым буфером обмена. В двухпанельном файловом менеджере можно открывать каталоги, перетаскивать файлы и папки в обе стороны и управлять передачами.
 - **Агенты и MCP.** Установите пакет для своей платформы и через локальную службу MCP разрешите агенту наблюдать за удалённым компьютером или управлять им. Можно смотреть его действия в реальном времени, перехватывать управление, вести несколько сеансов, работать с файлами и буфером обмена.
@@ -83,7 +38,7 @@ CrossDesk позволяет подключаться к компьютеру и
 
 ## Загрузка и поддерживаемые платформы
 
-Скачайте пакет для своей ОС и архитектуры процессора с [сайта проекта](https://www.crossdesk.cn/) или со [страницы релизов GitHub](https://github.com/kunkundi/crossdesk/releases). Для подключения из браузера откройте [веб-клиент](https://web.crossdesk.cn/).
+[Руководство по личной версии](docs/自用纯净版使用与验收.md)
 
 | Платформа | Что поддерживается и как установить |
 | --- | --- |
@@ -167,7 +122,7 @@ cd crossdesk
 
 ### Настольный клиент
 
-В главном окне видны ID и пароль этого компьютера, поле для подключения к другому устройству и история сеансов. Кнопки в левом верхнем углу переключают режим подключения и открывают DeskHub.
+В главном окне можно менять режим подключения, подключаться и фильтровать недавние устройства по группам.
 
 <p align="center">
   <img src="docs/images/desktop-main-en.png" width="800" alt="Главное окно CrossDesk в режиме ID с полями подключения и списком недавних устройств" />
@@ -180,18 +135,6 @@ cd crossdesk
 <p align="center">
   <img src="docs/images/desktop-lan-en.png" width="800" alt="Режим IP с локальным адресом, портом, паролем и списком недавних устройств" />
 </p>
-
-<a id="deskhub"></a>
-
-### DeskHub
-
-Откройте **Добавить → Добавить по ID устройства** или **Добавить → Добавить по IP**. Для компьютера в локальной сети укажите его адрес и пароль прямого IP-подключения. Устройства можно распределить по группам. Нажмите на миниатюру, чтобы увеличить изображение и при необходимости взять управление. К нескольким устройствам можно подключиться одновременно, отключить на них звук или отправить файлы.
-
-<p align="center">
-  <img src="docs/images/desktop-deskhub-en.png" width="960" alt="Шесть удалённых рабочих столов и панель управления DeskHub" />
-</p>
-
-При групповом управлении ввод с клавиатуры и мыши передаётся **всем подключённым устройствам**. Закрытие DeskHub завершает все удалённые соединения. Подробнее об области действия команд см. в [руководстве по DeskHub](docs/USER_GUIDE_EN.md#deskhub).
 
 ### Передача файлов в двухпанельном окне
 
@@ -206,7 +149,7 @@ cd crossdesk
 
 ## Управление сеансом и настройки
 
-Во время сеанса можно переключать мониторы, менять качество и частоту кадров, слушать удалённый звук, синхронизировать текстовый буфер обмена и передавать файлы в обе стороны. С панели сеанса можно открыть сетевую статистику и включить экран конфиденциальности на удалённом компьютере. В настройках настольного клиента можно разрешить прямые подключения по IP, ограничить доступ доверенными устройствами, выбрать кодек, настроить ретрансляцию и собственный сервер. Там же можно включить приостановку видео при сворачивании окна и задать общую полосу пропускания для видео в DeskHub.
+Настройки содержат параметры подключения и видео. Каждый сеанс имеет свои настройки изображения, звука, мониторов и передачи файлов.
 
 На удалённых компьютерах с Windows, macOS и Linux под X11 пункт **Настройки видео → Разрешение** позволяет выбрать режим текущего монитора без переподключения. Настольный и мобильный клиенты запоминают подтверждённый выбор и применяют его при следующем подключении, если монитор по-прежнему его поддерживает. Когда отключается последнее управляющее устройство, восстанавливается разрешение, которое использовалось до первого изменения. В Linux требуются захват через X11 и RandR. Изменение разрешения в Wayland и XWayland пока не поддерживается.
 
@@ -215,8 +158,7 @@ cd crossdesk
 </p>
 
 - [Управление сеансом](docs/USER_GUIDE_EN.md#session) — панель инструментов, буфер обмена, полученные файлы и экран конфиденциальности.
-- [Настройки и обновления](docs/USER_GUIDE_EN.md#settings) — общие параметры, настройки видео DeskHub и проверка версии.
-- [Руководство по DeskHub](docs/deskhub.md) (на китайском) — группы, совместное управление, рассылка файлов и снижение расхода трафика.
+- [Настройки клиента](docs/USER_GUIDE_EN.md#settings)
 
 <a id="cli"></a>
 
@@ -329,7 +271,7 @@ crossdesk-cli 123456789 --renderer kitty
 
 ### HarmonyOS (в разработке)
 
-Версия для ПК может управлять другими устройствами и принимать подключения. Она использует общий настольный интерфейс CrossDesk и DeskHub. На телефонах и планшетах работает клиент на ArkUI с сенсорным управлением, поддержкой внешних устройств ввода, переключением мониторов, текстовым буфером обмена и передачей файлов. Для захвата экрана и ввода на ПК нужны системные разрешения. Проверка на физических устройствах и в длительных сеансах продолжается.
+Версия для ПК может управлять другими устройствами и принимать подключения. Она использует общий настольный интерфейс CrossDesk. На телефонах и планшетах работает клиент на ArkUI с сенсорным управлением, поддержкой внешних устройств ввода, переключением мониторов, текстовым буфером обмена и передачей файлов. Для захвата экрана и ввода на ПК нужны системные разрешения. Проверка на физических устройствах и в длительных сеансах продолжается.
 
 [Использование и ограничения](docs/USER_GUIDE_EN.md#harmonyos) (на английском) · [Сборка и подпись](apps/harmony/README.md) · [Версия для ПК](apps/harmony/desktop-port/README.md) · [Мобильные возможности](apps/harmony/MOBILE_PARITY.md) (на китайском)
 
@@ -357,46 +299,12 @@ crossdesk-cli 123456789 --renderer kitty
 - [Руководство пользователя](docs/USER_GUIDE_EN.md) охватывает установку, подключение, управление сеансом, настройки и доступ без участия пользователя.
 - [Ответы на частые вопросы](docs/FAQ.md#english) помогут разобраться со сбоями соединения, пустым экраном, разрешениями и поиском полученных файлов.
 - [Подключения и доверенные устройства](docs/CONNECTIONS.md) (на китайском) — режимы подключения, сопряжение и перенос идентификационных данных.
-- [Обновление клиента](docs/UPDATER.md) (на китайском) — проверка версии, установка и восстановление после ошибок обновления.
+- [Руководство по личной версии](docs/自用纯净版使用与验收.md).
 - [Сборка из исходников](docs/BUILD_EN.md) — зависимости, компиляция, создание пакетов и подпись.
 - [Архитектура и интеграция](docs/README.md#构建与集成) (на китайском) — устройство графического клиента, установление соединений, интерфейсы CLI и MCP и поддержка платформ.
 - [Версии и релизы](docs/VERSIONING.md) (на китайском) — согласование версий компонентов, нумерация релизов и манифесты обновлений.
 
-Откройте **Отзывы и предложения** в главном меню настольного клиента, чтобы экспортировать диагностические журналы и [сообщить о проблеме](https://github.com/kunkundi/crossdesk/issues). Укажите ОС и версию CrossDesk на обоих устройствах, режим подключения, сообщение об ошибке и шаги для её воспроизведения. Перед публикацией проверьте, нет ли в журналах и снимках экрана личных данных. См. [экспорт диагностических журналов](docs/USER_GUIDE_EN.md#feedback).
-
-<a id="sponsor"></a>
-
-## Спонсоры и поддержка
-
-### Нас поддерживают
-
-<p>
-  <a href="https://afdian.com/u/41c14324f4b511ee8d785254001e7c00"><img src="docs/images/backers/tantiancheng.png" width="48" height="48" alt="TanTianCheng" /></a>
-  <a href="https://afdian.com/u/0229e818d9a711f1b32852540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_KwnM" /></a>
-  <a href="https://afdian.com/u/1dfe098add7011f180f252540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_k7rE" /></a>
-  <a href="https://afdian.com/u/52890a84df4011f1be6a525400c8052f"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_52890" /></a>
-  <a href="https://afdian.com/u/49d40918e87311efb07a5254001e7c00"><img src="docs/images/backers/xs-guend.png" width="48" height="48" alt="XS.GUEND" /></a>
-  <a href="https://afdian.com/u/e9addbece5b211f1970052540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_e9add" /></a>
-  <a href="https://afdian.com/u/ec7329c4bc1511eda50252540025c377"><img src="docs/images/backers/afdian-avatar-yellow.png" width="48" height="48" alt="爱发电用户_ucXS" /></a>
-  <a href="https://afdian.com/u/16035876e7dd11f19a125254001e7c00"><img src="docs/images/backers/afdian-avatar-blue.png" width="48" height="48" alt="爱发电用户_Bvxr" /></a>
-  <a href="https://afdian.com/u/16e41a40e81011f1916a52540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_YBPw" /></a>
-  <a href="https://afdian.com/u/71c92d5ea13f11ed9aa55254001e7c00"><img src="docs/images/backers/wang-songya.png" width="48" height="48" alt="汪凇涯" /></a>
-  <a href="https://afdian.com/u/6015f4c0e88011f184be525400c8052f"><img src="docs/images/backers/afdian-avatar-blue.png" width="48" height="48" alt="Google" /></a>
-  <a href="https://afdian.com/u/6d43b79ce9b411f198c952540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_6d43b" /></a>
-  <a href="https://afdian.com/u/415f656eea1711f187dd52540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_3kYf" /></a>
-  <a href="https://afdian.com/u/24dcb50cebc211f1a8a852540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_24dcb" /></a>
-  <a href="https://afdian.com/u/7ce8a018ebcb11f1ad9352540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_7ce8a" /></a>
-  <a href="https://afdian.com/u/c01fb29cc9c011efa6c052540025c377"><img src="docs/images/backers/trixie.png" width="48" height="48" alt="Trixie" /></a>
-  <a href="https://afdian.com/u/42db1258ebed11f18cfa5254001e7c00"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_42db1" /></a>
-</p>
-
-### Как поддержать проект
-
-Если вы пользуетесь CrossDesk и хотите поддержать разработку, тестирование на разных платформах и сопровождение проекта, это можно сделать через одну из площадок ниже. Спасибо за поддержку!
-
-[![Ko-fi](https://img.shields.io/badge/Ko--fi-FF6433?logo=kofi&logoColor=white)](https://ko-fi.com/kunkundi)
-[![GitHub Sponsors](https://img.shields.io/badge/GitHub_Sponsors-C93C45?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/kunkundi)
-[![AFDIAN](https://img.shields.io/badge/AFDIAN-946CE6?logo=afdian&logoColor=white)](https://afdian.com/a/kunkundi)
+Откройте **Меню → О программе → Экспорт журналов диагностики**, чтобы сохранить локальный ZIP.
 
 ## Благодарности и лицензия
 

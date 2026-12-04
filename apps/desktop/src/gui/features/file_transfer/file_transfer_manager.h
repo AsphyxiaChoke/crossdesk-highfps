@@ -30,7 +30,7 @@ class FileTransferManager {
   FileTransferState& global_state();
   FileTransferState& received_state();
   FileTransferState& state_for(const std::shared_ptr<RemoteSession>& props);
-  // A reserved ID keeps a DeskHub notification stable while waiting for a slot.
+  // 文件管理器用现有 ID 关联同一笔传输的进度。
   bool ProcessSelectedFile(const std::string& path, const std::shared_ptr<RemoteSession>& props,
                            const std::string& file_label, const std::string& remote_id = "",
                            uint32_t file_id = 0);

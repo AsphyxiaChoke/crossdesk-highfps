@@ -56,10 +56,6 @@ void GuiRuntime::LoadStreamPreferences(RemoteSession& session) {
 void GuiRuntime::OpenDesktopSession(const std::shared_ptr<RemoteSession>& props) {
   const bool was_file_only = props->file_only_.exchange(false);
   const bool entering_desktop = !props->stream_window_open_.exchange(true);
-  if (entering_desktop && props->wall_managed_) {
-    props->wall_preview_display_ = props->selected_display_.load();
-    props->wall_preview_audio_ = props->audio_capture_button_pressed_.load();
-  }
   props->file_only_open_pending_ = false;
   if (was_file_only && !config_center_->IsAutoMatchResolution()) {
     auto remembered = remote_resolutions_.Get(props->device_preference_key_);
@@ -122,13 +118,6 @@ void GuiRuntime::MuteRemoteAudio(const std::shared_ptr<RemoteSession>& props) {
   props->preview_needs_sync_ = true;
 }
 
-void GuiRuntime::SetWallPreviewAudio(const std::shared_ptr<RemoteSession>& props, bool enabled) {
-  props->wall_preview_audio_ = enabled;
-  if (!props->UsesWallPreview()) return;
-  if (enabled) UnmuteRemoteAudio(props);
-  else MuteRemoteAudio(props);
-}
-
 void GuiRuntime::UnmuteRemoteAudio(const std::shared_ptr<RemoteSession>& props) {
   if (!props || props->closing_) return;
   props->audio_capture_button_pressed_ = true;
@@ -159,8 +148,7 @@ void GuiRuntime::HandleConnectionStatusChange() {
   }
   last_presence_request_attempt_at_ = now;
   const auto message =
-      BuildDevicePresenceRequest(client_id_, recent_connection_ids_, true, {},
-                                 gallery_presence_ids_).dump();
+      BuildDevicePresenceRequest(client_id_, recent_connection_ids_, true).dump();
   if (PeerSendSignalMessage(peer_, message.data(), message.size()) == 0) {
     next_presence_refresh_at_ = now + kPresenceRefreshInterval;
   } else {
@@ -180,12 +168,10 @@ void GuiRuntime::HandlePendingRejoins() {
   }
   for (const auto& props : pending) {
     // Password submission already entered the validating state. Let Join
-    // report its result even when this device is absent from the presence
-    // cache (for example, a newly added DeskHub device). A failed presence
-    // probe has no auth callback and would leave the prompt validating forever.
+    // 即使设备不在在线缓存里，也要让 Join 返回密码验证结果。
     const bool file_only = props->file_only_.load();
     ConnectTo(props->remote_id_, props->remote_password_, props->remember_password_,
-              true, props->UsesWallPreview() && !file_only, file_only);
+              true, file_only);
   }
 }
 
@@ -239,7 +225,7 @@ void GuiRuntime::HandlePendingPresenceProbe() {
   }
 
   if (should_connect) {
-    ConnectTo(remote_id, password.c_str(), remember_password, true, false, file_only);
+    ConnectTo(remote_id, password.c_str(), remember_password, true, file_only);
     return;
   }
 
@@ -373,9 +359,7 @@ int GuiRuntime::RequestSingleDevicePresence(const std::string& remote_id,
   }
 
   const auto s = BuildDevicePresenceRequest(
-                     client_id_, recent_connection_ids_, false, remote_id,
-                     gallery_presence_ids_)
-                     .dump();
+      client_id_, recent_connection_ids_, false, remote_id).dump();
 
   int ret = PeerSendSignalMessage(peer_, s.data(), s.size());
   if (ret != 0) {
@@ -542,10 +526,7 @@ void GuiRuntime::CloseServerController(const std::string& remote_id) {
 }
 
 void GuiRuntime::CloseConnectionPeer() {
-  if (!peer_) {
-    announcements_.Reset();
-    return;
-  }
+  if (!peer_) return;
   {
     std::lock_guard lock(controller_trust_mutex_);
     std::erase_if(controller_trust_, [this](const auto& item) {
@@ -554,7 +535,6 @@ void GuiRuntime::CloseConnectionPeer() {
   }
   peer_events_->StopAccepting();
   transfers_.Cancel(peer_events_.get());
-  announcements_.Reset();
   std::vector<std::string> controllers;
   {
     std::shared_lock lock(connection_status_mutex_);
@@ -651,7 +631,7 @@ void GuiRuntime::HandleSessionCleanup() {
   }
   for (const auto& [id, request] : reconnects) {
     ConnectTo(id, request.password.c_str(), request.remember_password, false,
-              request.background, request.file_only);
+              request.file_only);
   }
 }
 
@@ -718,11 +698,6 @@ void gui_detail::RemoteSession::ResetDisplayFrames() {
 void GuiRuntime::ResetRemoteSessionResources(
     std::shared_ptr<RemoteSession> props) {
   props->net_traffic_stats_.Reset();
-  {
-    std::lock_guard lock(props->gallery_frame_mutex_);
-    props->gallery_video_latency_->Reset();
-    props->gallery_frame_timing_ = {};
-  }
   props->ResetDisplayFrames();
   {
     std::lock_guard lock(props->thumbnail_mutex_);
@@ -825,32 +800,29 @@ void GuiRuntime::AdvanceAutoReconnect(
 
 int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
                           bool remember_password, bool bypass_presence_check,
-                          bool background, bool file_only) {
+                          bool file_only) {
   if (const auto current = FindRemoteSession(remote_id);
       current && current->auto_reconnect_.Active()) return 0;
   // Do not recreate a failed peer or send another probe during a server cooldown.
   if (const auto current = FindRemoteSession(remote_id);
       current && current->connection_auth_.Get().retry_after > 0) {
-    if (!background) connection_dialog_target_ = remote_id;
-    if (!background) show_connection_status_window_ = true;
+    connection_dialog_target_ = remote_id;
+    show_connection_status_window_ = true;
     current->rejoin_ = false;
     return 0;
   }
   if (session_cleanup_tasks_.count(remote_id)) {
     pending_reconnects_[remote_id] = {password ? password : "",
-                                      remember_password, background, file_only};
+                                      remember_password, file_only};
     LOG_INFO("Reconnect queued until previous peer is destroyed");
     return 0;
   }
-  // Wall requests, including deferred reconnects, must not replace the single
-  // interactive presence probe. Join reports availability for each session.
-  if (!background && !bypass_presence_check && !DetachedHostFrontend() && (!password || !*password) &&
+  if (!bypass_presence_check && !DetachedHostFrontend() && (!password || !*password) &&
       !device_presence_cache_.IsOnline(remote_id)) {
     int ret = RequestSingleDevicePresence(remote_id, password,
                                           remember_password, file_only);
     if (ret != 0 && DetachedHostFrontend()) {
-      return ConnectTo(remote_id, password, remember_password, true, false,
-                       file_only);
+      return ConnectTo(remote_id, password, remember_password, true, file_only);
     }
     if (ret != 0) {
       offline_warning_text_ =
@@ -863,12 +835,10 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
     return -1;
   }
 
-  // A DeskHub request may bypass presence checks while a server switch is
-  // draining the old peer. Its connection template still points at that server.
   if (!peer_) return -1;
   LOG_INFO("Connecting to remote device");
   LOG_DEBUG("Connect to [{}]", remote_id);
-  if (!background) connection_dialog_target_ = remote_id;
+  connection_dialog_target_ = remote_id;
 
   auto stale = FindRemoteSession(remote_id);
   bool exists = stale != nullptr;
@@ -897,7 +867,7 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
         pending_reconnects_[remote_id] = {
             keep_stored_password ? std::string(stale->remote_password_)
                                  : std::string(password),
-            remember_password, background, file_only};
+            remember_password, file_only};
         CloseRemoteSession(stale);
         LOG_INFO("Reconnecting after terminal peer status {}",
                  static_cast<int>(status));
@@ -915,15 +885,14 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
     props->device_preference_key_ = nlohmann::json::array({"signal",
         config_center_->GetSignalServerHost(), config_center_->GetSignalServerPort(),
         remote_id}).dump();
-    const bool desktop_enabled = !background && !file_only;
-    props->wall_managed_ = background;
+    const bool desktop_enabled = !file_only;
     props->stream_window_open_ = desktop_enabled;
     props->control_mouse_ = desktop_enabled;
     props->enable_mouse_control_ = desktop_enabled;
     props->audio_capture_button_pressed_ = desktop_enabled;
     if (!file_only) LoadStreamPreferences(*props);
     props->connection_status_ = MiniRtcConnectionStatus::MiniRtcConnectionConnecting;
-    if (!background) show_connection_status_window_ = true;
+    show_connection_status_window_ = true;
     bool inserted;
     {
       std::unique_lock lock(remote_sessions_mutex_);
@@ -939,17 +908,13 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
   int ret = -1;
   auto props = FindRemoteSession(remote_id);
   if (!props || props->closing_) return -1;
-  if (background) {
-    // This also covers reusing a foreground connection that is awaiting auth.
-    props->wall_managed_ = true;
-    SetWallPreviewAudio(props, false);
-  } else if (file_only) {
+  if (file_only) {
     if (!props->connection_established_) ConfigureFileOnlySession(props);
   } else {
     OpenDesktopSession(props);
   }
   if (!props->connection_established_) {
-    if (!background) show_connection_status_window_ = true;
+    show_connection_status_window_ = true;
 
     props->remember_password_ = remember_password;
     if (password && *password &&

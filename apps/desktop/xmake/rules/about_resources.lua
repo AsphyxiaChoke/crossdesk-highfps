@@ -111,10 +111,7 @@ rule("crossdesk.about_resources")
             if b.id == "crossdesk" then return false end
             return a.name:lower() < b.name:lower()
         end)
-        local data = json.encode({components = components, revision = revision:sub(1, 12),
-            releaseNotes = json.decode(read("apps/desktop/resources/release-notes.json")),
-            sourceURL = source,
-            buildURL = repository .. "/blob/" .. (revision ~= "" and revision or "main") .. "/docs/BUILD_EN.md"},
+        local data = json.encode({components = components, revision = revision:sub(1, 12)},
             {pure = true, orderkeys = true})
         -- A byte array avoids MSVC's limit on individual/concatenated string literals.
         local bytes = {}

@@ -29,12 +29,12 @@ apps/desktop/src/gui/
 │   ├── peer_media_callbacks.cpp     # 视频和音频回调
 │   └── peer_data_callbacks.cpp      # 控制、剪贴板和文件数据回调
 ├── features/                        # 可独立演进的功能模块
-│   ├── about/                       # 版本与更新说明
+│   ├── about/                       # 本机版本、构建标识与离线许可
 │   ├── clipboard/                   # 本地与远端剪贴板同步
 │   ├── devices/                     # 媒体及输入设备生命周期
 │   ├── feedback/                    # 诊断日志导出
 │   ├── file_transfer/               # 文件队列、发送、确认和进度
-│   ├── gallery/                     # 桌面墙分组、预览订阅与带宽分配
+│   ├── gallery/                     # 保留的分组存储和历史缩略图尺寸
 │   ├── input/                       # 键盘状态、命令和超时处理
 │   └── settings/                    # 配置缓存和最近连接别名
 ├── ui/                              # Slint 声明式界面
@@ -42,7 +42,6 @@ apps/desktop/src/gui/
 │   ├── common.slint                 # 共享控件、字体尺寸、颜色和图标字形
 │   ├── main_window.slint            # 主窗口、面板、设置及对话框
 │   ├── stream_window.slint          # 单连接串流窗口和控制栏
-│   ├── gallery_view.slint           # 桌面墙、放大视图和群控
 │   ├── file_browser.slint           # 双栏文件传输窗口
 │   ├── server_window.slint          # 主窗口内的被控会话面板
 │   ├── ui_localization.h           # 本地化数据到 Slint 属性的映射
@@ -138,7 +137,7 @@ SDL 用于音频、显示器信息和剪贴板。`ui/common.slint` 中的 `ImGui
 
 | 文件 | 状态范围 |
 | --- | --- |
-| `application/application_state.h` | 应用退出、交互、更新、窗口生命周期请求和共享 UI 状态 |
+| `application/application_state.h` | 应用退出、交互、窗口生命周期请求和共享 UI 状态 |
 | `GuiApplication::SlintUi` | Slint 窗口句柄、定时器、视频呈现器、托盘和界面同步缓存 |
 | `runtime/runtime_state.h` | 配置、Peer、连接表、在线探测和平台集成状态 |
 | `runtime/remote_session.h` | 单个远端会话独占的连接、媒体、控制和文件状态 |

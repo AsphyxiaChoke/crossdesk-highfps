@@ -7,25 +7,21 @@ import { GalleryStrings } from "device_strings.slint";
 import { FontAwesomeIcons, ControlStyle } from "common.slint";
 import "../assets/fonts/message_spacing.ttf";
 
-export enum AboutPage { overview, components, component, document, source }
+export enum AboutPage { overview, components, component, document }
 export struct AboutDocument { title: string, text: string }
 export struct AboutComponent {
     id: string,
     name: string,
     version: string,
     license: string,
-    source-url: string,
     documents: [AboutDocument],
 }
 
 export global AboutStrings {
     out property <string> software-license: GalleryStrings.texts[130];
     out property <string> components: GalleryStrings.texts[131];
-    out property <string> source: GalleryStrings.texts[132];
     out property <string> notices: GalleryStrings.texts[133];
-    out property <string> view-source: GalleryStrings.texts[134];
     out property <string> back: GalleryStrings.texts[135];
-    out property <string> special-sponsors: GalleryStrings.texts[212];
 }
 
 export component AboutNavigationGroup inherits FlatSurface {
@@ -57,7 +53,6 @@ export component AboutNavigationRow inherits FlatSurface {
     private property <bool> has-logo: root.logo.width > 0;
     in property <string> detail;
     in property <bool> grouped: false;
-    in property <bool> external: false;
     in property <bool> enabled: true;
     callback clicked;
     min-width: 0px;
@@ -109,7 +104,7 @@ export component AboutNavigationRow inherits FlatSurface {
     }
     Text {
         x: parent.width - 30px; width: 18px; height: parent.height;
-        text: root.external ? FontAwesomeIcons.arrow-up-right-from-square : FontAwesomeIcons.angle-right;
+        text: FontAwesomeIcons.angle-right;
         font-family: "Font Awesome 6 Free"; font-weight: 900;
         color: touch.has-hover ? WorkbenchStyle.accent : WorkbenchStyle.muted;
         font-size: 11px; vertical-alignment: center; horizontal-alignment: center;
@@ -125,14 +120,9 @@ export component AboutPanel inherits SettingsDialog {
     private property <int> document-index: 0;
     in property <[AboutComponent]> components;
     in property <int> openfec-index: -1;
-    in property <string> revision;
-    in property <string> source-url;
-    in property <string> build-url;
     private property <AboutComponent> selected: root.components[root.component-index];
     callback back;
-    callback open-link(string);
     title: root.page == AboutPage.components ? AboutStrings.components
-        : root.page == AboutPage.source ? AboutStrings.source
         : root.page == AboutPage.document ? AboutStrings.notices
         : root.selected.name;
 
@@ -187,10 +177,6 @@ export component AboutPanel inherits SettingsDialog {
             if root.page == AboutPage.component: VerticalLayout {
                 padding: 0px; spacing: 12px;
                 Text { text: root.selected.version + " · " + root.selected.license; color: WorkbenchStyle.muted; font-size: 12px; wrap: word-wrap; }
-                AboutNavigationRow {
-                    title: AboutStrings.view-source; external: true;
-                    clicked => { root.open-link(root.selected.source-url); }
-                }
                 Text { text: AboutStrings.notices; color: WorkbenchStyle.text; font-size: 13px; font-weight: 600; }
                 for document[index] in root.selected.documents: AboutNavigationRow {
                     title: document.title;
@@ -199,23 +185,6 @@ export component AboutPanel inherits SettingsDialog {
                 if root.selected.documents.length == 0: Text {
                     text: GalleryStrings.texts[140];
                     color: WorkbenchStyle.muted; font-size: 12px; wrap: word-wrap;
-                }
-            }
-            if root.page == AboutPage.source: VerticalLayout {
-                padding: 0px; spacing: 12px;
-                Text {
-                    text: root.revision != "" ? GalleryStrings.texts[141] + root.revision
-                        : GalleryStrings.texts[142];
-                    color: WorkbenchStyle.text; font-size: 13px; wrap: word-wrap;
-                }
-                AboutNavigationRow { title: AboutStrings.view-source; external: true; clicked => { root.open-link(root.source-url); } }
-                AboutNavigationRow {
-                    title: GalleryStrings.texts[143]; external: true;
-                    clicked => { root.open-link(root.build-url); }
-                }
-                AboutNavigationRow {
-                    title: GalleryStrings.texts[144]; external: true;
-                    clicked => { root.open-link("https://crossdesk.cn"); }
                 }
             }
         }

@@ -81,7 +81,6 @@ DESKTOP_DIR="$DEB_DIR/usr/share/applications"
 install -d "$DEBIAN_DIR" "$BIN_DIR" "$PRIVATE_DIR" "$DESKTOP_DIR"
 install -m 0755 "$SCRIPT_DIR/autostart_postinst.sh" "$DEBIAN_DIR/postinst"
 install -m 0755 "$BUILD_BINARY" "$PRIVATE_DIR/crossdesk-bin"
-install -m 0755 "$(dirname "$BUILD_BINARY")/crossdesk_updater" "$PRIVATE_DIR/crossdesk_updater"
 
 # PipeWire is deliberately optional. The Wayland capturer resolves PipeWire
 # 0.3 with dlopen() so the same package can run on Ubuntu 20.04 without the
@@ -122,17 +121,15 @@ fi
 
 # Check the staged files with only their private runtime directory available.
 # ldd -r can exit successfully even when it reports unresolved symbols, so its
-# diagnostics must also be checked. This does not start the GUI or updater.
-for executable in crossdesk-bin crossdesk_updater; do
-    dependency_report="$WORK_DIR/$executable.ldd"
-    if ! env -u LD_PRELOAD -u LD_AUDIT LD_LIBRARY_PATH="$PRIVATE_DIR" \
-        ldd -r "$PRIVATE_DIR/$executable" > "$dependency_report" 2>&1 || \
-        grep -Eq 'not found|undefined symbol:' "$dependency_report"; then
-        echo "Packaged runtime dependency check failed: $executable" >&2
-        cat "$dependency_report" >&2
-        exit 1
-    fi
-done
+# diagnostics must also be checked. This does not start the GUI.
+dependency_report="$WORK_DIR/crossdesk-bin.ldd"
+if ! env -u LD_PRELOAD -u LD_AUDIT LD_LIBRARY_PATH="$PRIVATE_DIR" \
+    ldd -r "$PRIVATE_DIR/crossdesk-bin" > "$dependency_report" 2>&1 || \
+    grep -Eq 'not found|undefined symbol:' "$dependency_report"; then
+    echo "Packaged runtime dependency check failed: crossdesk-bin" >&2
+    cat "$dependency_report" >&2
+    exit 1
+fi
 if [[ -n "$SLINT_NEEDED" ]]; then
     if ! grep -Fq "$SLINT_NEEDED => $PRIVATE_DIR/$SLINT_NEEDED (" "$WORK_DIR/crossdesk-bin.ldd"; then
         echo "Packaged executable does not load its private Slint runtime" >&2
@@ -227,9 +224,6 @@ EOF
     if [[ "$package_name" == "$VIRTUAL_PACKAGE_NAME" ]]; then
         echo "Provides: $PKG_NAME (= $DEB_VERSION)" >> "$DEBIAN_DIR/control"
     fi
-    # Read beside the executable by the updater; never store this in user config.
-    echo "$package_name" > "$PRIVATE_DIR/package-name"
-    chmod 0644 "$PRIVATE_DIR/package-name"
     OUTPUT_FILE="$PROJECT_ROOT/${package_name}-linux-${DEBIAN_ARCH}-${APP_VERSION}.deb"
     rm -f "$OUTPUT_FILE"
     dpkg-deb --root-owner-group --build "$DEB_DIR" "$OUTPUT_FILE"

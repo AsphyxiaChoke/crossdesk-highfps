@@ -1,12 +1,12 @@
 # Compile the desktop application itself. Harmony owns only platform services;
-# callbacks, settings, history, DeskHub and session state stay in apps/desktop.
+# callbacks, settings, history groups and session state stay in apps/desktop.
 set(DESKTOP "${CROSSDESK_ROOT}/apps/desktop/src")
 set(HARMONY "${CROSSDESK_ROOT}/apps/harmony")
 file(GLOB RUNTIME CONFIGURE_DEPENDS "${DESKTOP}/gui/runtime/*.cpp")
 file(GLOB_RECURSE FEATURES CONFIGURE_DEPENDS "${DESKTOP}/gui/features/*.cpp")
 file(GLOB LAN CONFIGURE_DEPENDS "${DESKTOP}/network/lan/*.cpp")
 file(GLOB COMMON CONFIGURE_DEPENDS "${DESKTOP}/common/*.cpp" "${DESKTOP}/thumbnail/*.cpp"
-    "${DESKTOP}/version_checker/*.cpp" "${CROSSDESK_ROOT}/libs/wire/src/*.cpp")
+    "${CROSSDESK_ROOT}/libs/wire/src/*.cpp")
 # Harmony does not advertise desktop automation and has no native backend for it.
 list(REMOVE_ITEM COMMON "${DESKTOP}/common/desktop_automation.cpp")
 target_sources(slint_desktop PRIVATE ${RUNTIME} ${FEATURES} ${COMMON} ${LAN}
@@ -27,7 +27,7 @@ target_include_directories(slint_desktop PRIVATE "${CMAKE_CURRENT_LIST_DIR}/incl
     "${CMAKE_CURRENT_LIST_DIR}" "${HARMONY}/native" "${DESKTOP}" "${DESKTOP}/gui"
     "${DESKTOP}/common" "${DESKTOP}/config_center" "${DESKTOP}/autostart"
     "${DESKTOP}/path_manager" "${DESKTOP}/log" "${DESKTOP}/tools"
-    "${DESKTOP}/thumbnail" "${DESKTOP}/version_checker" "${DESKTOP}/privacy"
+    "${DESKTOP}/thumbnail" "${DESKTOP}/privacy"
     "${DESKTOP}/device_controller" "${DESKTOP}/speaker_capturer" "${DESKTOP}/screen_capturer"
     "${DESKTOP}/platform/common/input" "${CROSSDESK_ROOT}/libs/wire/include"
     "${CROSSDESK_ROOT}/libs/controller/include"
@@ -54,7 +54,7 @@ endforeach()
 target_include_directories(slint_desktop SYSTEM PRIVATE ${PACKAGE_INCLUDES})
 file(GLOB QUEUE_INCLUDE "${HARMONY}/.native/packages/c/concurrentqueue/*/*/include/concurrentqueue/moodycamel")
 target_include_directories(slint_desktop SYSTEM PRIVATE ${QUEUE_INCLUDE} "${SLINT_DESKTOP_DEPS}")
-target_compile_definitions(slint_desktop PRIVATE FMT_CONSTEVAL= ASIO_STANDALONE CPPHTTPLIB_OPENSSL_SUPPORT
+target_compile_definitions(slint_desktop PRIVATE FMT_CONSTEVAL= ASIO_STANDALONE
     CROSSDESK_VERSION="${CROSSDESK_VERSION}" CROSSDESK_HARMONY_DESKTOP=1)
 # Use exactly the native dependency versions built by scripts/build.py.
 set(NATIVE_LIB "${HARMONY}/.native/build/harmony/arm64-v8a/release/libminirtc.a")
