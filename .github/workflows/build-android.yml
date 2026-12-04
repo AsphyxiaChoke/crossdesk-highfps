@@ -189,18 +189,16 @@ jobs:
           set -o pipefail
           if [[ "$APK_MODE" == debug ]]; then
             task=:app:assembleDebug
-            unit_test=:app:testDebugUnitTest
             apk=app/build/outputs/apk/debug/app-debug.apk
           else
             task=:app:assembleRelease
-            unit_test=:app:testReleaseUnitTest
             apk=app/build/outputs/apk/release/app-release-unsigned.apk
           fi
           log="$RUNNER_TEMP/crossdesk-gradle.log"
           for attempt in 1 2 3; do
             if bash ./gradlew --no-daemon --stacktrace --console=plain \
               -PcrossdeskVersionName="$VERSION_NAME" -PcrossdeskVersionCode="$VERSION_CODE" \
-              "$task" "$unit_test" 2>&1 | tee "$log"; then
+              "$task" :app:testDebugUnitTest 2>&1 | tee "$log"; then
               break
             else
               status=$?
