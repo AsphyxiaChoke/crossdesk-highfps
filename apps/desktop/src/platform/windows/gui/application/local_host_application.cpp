@@ -49,6 +49,7 @@ bool GuiRuntime::ForwardUserSessionData(const std::string& id,
       action.contains("audio_capture") && action.at("audio_capture").is_boolean();
   uint64_t epoch = 0;
   int64_t connected_at = 0;
+  bool privacy_automatic = false;
   {
     std::lock_guard lock(local_host_state_mutex_);
     const auto found = local_controller_info_.find(id);
@@ -66,6 +67,7 @@ bool GuiRuntime::ForwardUserSessionData(const std::string& id,
     }
     epoch = found->second.at("epoch");
     connected_at = found->second.value("connected_at", int64_t{0});
+    privacy_automatic = found->second.value("privacy_automatic", false);
     if (host_info) found->second["host_info"] = action;
     if (preview) found->second["preview"] = action;
   }
@@ -74,7 +76,8 @@ bool GuiRuntime::ForwardUserSessionData(const std::string& id,
     // IPC uses the native label; the Web alias belongs to the SCTP boundary.
     const auto& forwarded_stream = stream == kWebControlStream ? control_data_label_ : stream;
     if (!local_host_->Send({{"op", "data"}, {"id", id}, {"epoch", epoch},
-        {"connected_at", connected_at}, {"stream", forwarded_stream},
+        {"connected_at", connected_at}, {"privacy_automatic", privacy_automatic},
+        {"stream", forwarded_stream},
         {"bytes", Json::binary(std::vector<uint8_t>(data, data + size))}})) {
       LOG_WARN(
           "Cannot forward user-session data on {}; reconnecting local frontend",
@@ -194,7 +197,7 @@ void GuiApplication::TickLocalHost() {
     local_controller_info_.erase(id);
   };
   const auto ensure_mirror = [this, &remove_mirror](
-      const std::string& id, uint64_t epoch, int64_t connected_at) {
+      const std::string& id, uint64_t epoch, int64_t connected_at, bool privacy_automatic) {
     if (config_center_->IsIpDirectOnly() || !peer_ || !peer_events_ ||
         !epoch || id.empty() || id.size() > 128) return false;
     uint64_t existing = 0;
@@ -219,7 +222,8 @@ void GuiApplication::TickLocalHost() {
       std::lock_guard lock(local_host_state_mutex_);
       mirrored_controllers_[id] = epoch;
     }
-    peer_events_->ApplyConnectionStatus(MiniRtcConnectionConnected, id, connected_at, epoch);
+    peer_events_->ApplyConnectionStatus(
+        MiniRtcConnectionConnected, id, connected_at, epoch, privacy_automatic);
     return true;
   };
   for (auto& message : local_host_->Receive()) {
@@ -231,7 +235,16 @@ void GuiApplication::TickLocalHost() {
       }
       if (unattended_host_) {
         if (op == "attached" || op == "hello" || op == "detached") {
-          local_gui_ready_ = op != "detached";
+          if (op != "hello") {
+            std::lock_guard lock(local_host_state_mutex_);
+            local_gui_ready_ = op == "attached";
+            // 真实传输存活但前端变化时，宿主撤销该代次的自动机会。
+            // 即使前端进程重启、丢失本地去重表，也不会重复启用。
+            for (auto& [id, info] : local_controller_info_)
+              if (info.contains("epoch")) info["privacy_automatic"] = false;
+          } else {
+            local_gui_ready_ = true;
+          }
           // Wait for the frontend to report whether it already owns a LAN session.
           frontend_lan_controller_ = op == "attached" || (op == "hello" && message.value("lan_controller", false));
           if (op == "detached") {
@@ -580,7 +593,8 @@ void GuiApplication::TickLocalHost() {
           }
           for (const auto& id : removed) remove_mirror(id);
           for (const auto& [id, info] : controllers.items()) {
-            if (!ensure_mirror(id, info.at("epoch"), info.value("connected_at", int64_t{0}))) {
+            if (!ensure_mirror(id, info.at("epoch"), info.value("connected_at", int64_t{0}),
+                               info.value("privacy_automatic", false))) {
               applied = false;
               continue;
             }
@@ -631,7 +645,8 @@ void GuiApplication::TickLocalHost() {
                                data.size(), request);
       } else if (op == "data") {
         const auto id = message.at("id").get<std::string>();
-        if (!ensure_mirror(id, message.at("epoch"), message.value("connected_at", int64_t{0}))) continue;
+        if (!ensure_mirror(id, message.at("epoch"), message.value("connected_at", int64_t{0}),
+                           message.value("privacy_automatic", false))) continue;
         const auto stream = message.at("stream").get<std::string>();
         const auto& data = message.at("bytes").get_binary();
         deliver(id, stream, reinterpret_cast<const char*>(data.data()), data.size());

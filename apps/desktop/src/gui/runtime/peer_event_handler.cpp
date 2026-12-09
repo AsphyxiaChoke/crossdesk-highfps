@@ -342,7 +342,8 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
                                                 const char* user_id,
                                                 const size_t user_id_size,
                                                 void* user_data, int64_t connected_at,
-                                                uint64_t transport_epoch) {
+                                                uint64_t transport_epoch,
+                                                bool service_allows_automatic) {
   auto* handler = static_cast<PeerEventHandler*>(user_data);
   if (!handler) return;
   auto callback = handler->EnterCallback();
@@ -412,6 +413,7 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
         if (!info.contains("epoch")) {
           info["epoch"] = ++runtime->next_controller_epoch_;
           info["connected_at"] = connected_at;
+          info["privacy_automatic"] = runtime->local_gui_ready_.load();
         }
       } else if (disconnected) {
         runtime->local_controller_info_.erase(remote_id);
@@ -592,7 +594,8 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
             remote_id,
 #ifdef _WIN32
             !runtime->unattended_host_ && (!transport_epoch ||
-                runtime->privacy_sessions_.ObserveMirroredTransport(remote_id, transport_epoch)),
+                runtime->privacy_sessions_.ObserveMirroredTransport(
+                    remote_id, transport_epoch, service_allows_automatic)),
             runtime->PrivacyIdentityReady(remote_id)
 #else
             runtime->config_center_->IsEnablePrivacyScreen()

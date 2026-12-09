@@ -82,11 +82,12 @@ class PrivacySessionPolicy {
   }
 
   // IPC 重附着可以重复通知 Connected，但不会产生新的服务传输代次。
-  bool ObserveMirroredTransport(const std::string& id, uint64_t epoch) {
+  bool ObserveMirroredTransport(const std::string& id, uint64_t epoch,
+                                bool service_allows_automatic = true) {
     const auto it = mirrored_transport_epochs_.find(id);
     if (it != mirrored_transport_epochs_.end() && it->second == epoch) return false;
     mirrored_transport_epochs_[id] = epoch;
-    return true;
+    return service_allows_automatic;
   }
 
   template <typename Snapshot>

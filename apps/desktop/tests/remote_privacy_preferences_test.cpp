@@ -67,5 +67,9 @@ int main() {
   mirrored.Connected("B", true);
   mirrored.SetSupported("B", true);
   if (mirrored.CanAutomaticallyEnable("A", true, true, true)) return 21;
+  PrivacySessionPolicy restarted_frontend;
+  if (restarted_frontend.ObserveMirroredTransport("A", 121, false) ||
+      restarted_frontend.ObserveMirroredTransport("A", 121, true) ||
+      !restarted_frontend.ObserveMirroredTransport("A", 122, true)) return 22;
   std::cout << "Remote privacy preferences passed\n";
 }
