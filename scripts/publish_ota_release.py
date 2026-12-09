@@ -245,11 +245,14 @@ def check_nsis_payload(path):
     header, separator, entries = listing.partition("----------\n")
     if not separator or "Type = Nsis" not in header.splitlines():
         raise ValueError(f"不是有效的 NSIS 安装包：{path.name}")
-    names = {line[7:].replace("\\", "/").lower() for line in entries.splitlines()
-             if line.startswith("Path = ")}
-    require_windows_payload(path, names, WINDOWS_PAYLOAD | {
+    names = [line[7:].replace("\\", "/").lower() for line in entries.splitlines()
+             if line.startswith("Path = ")]
+    required = WINDOWS_PAYLOAD | {
         "$sysdir/crossdesk_unlock.dll", "repair-crossdesk-service.cmd", "uninstall.exe",
-    })
+    }
+    require_windows_payload(path, set(names), required)
+    if any(names.count(name) != 1 for name in required):
+        raise ValueError(f"NSIS 安装包包含重复的必需负载：{path.name}")
     subprocess.run([seven_zip, "t", "-tNsis", "--", str(path)], check=True, capture_output=True)
     with tempfile.TemporaryDirectory() as temp:
         nested = Path(temp) / "CrossDesk.exe"

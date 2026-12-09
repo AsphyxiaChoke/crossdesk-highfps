@@ -2,6 +2,9 @@ name: MCP package
 
 on:
   pull_request:
+    paths:
+      - 'apps/mcp/**'
+      - 'apps/cli/**'
   workflow_dispatch:
   workflow_call:
 

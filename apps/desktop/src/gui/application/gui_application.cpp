@@ -3228,6 +3228,14 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
       return;
     }
     const bool view_only = props->control_mouse_;
+    auto info = BuildHostInformation(true);
+    info["host_info"]["supports_privacy_screen"] = !view_only;
+    const auto message = info.dump();
+    if (MiniRtcSendReliableDataFrame(props->peer_, message.data(), message.size(),
+                                   props->control_data_label_.c_str()) != 0) {
+      LOG_WARN("Could not synchronize the viewer's privacy capability");
+      return;
+    }
     SaveStreamPreference(view, "control_mouse", !view_only);
     if (controlled_remote_id_ == props->remote_id_ || !gallery_group_control_id_.empty())
       ReleaseControl();
@@ -3239,11 +3247,6 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     if (view_only) clipboard_.RevokeSessionFileOffers(props->remote_id_);
     props->control_mouse_ = !view_only;
     props->enable_mouse_control_ = props->control_mouse_;
-    auto info = BuildHostInformation(true);
-    info["host_info"]["supports_privacy_screen"] = !view_only;
-    const auto message = info.dump();
-    MiniRtcSendReliableDataFrame(props->peer_, message.data(), message.size(),
-                                props->control_data_label_.c_str());
     SetStreamKeyboardFocus(view, true);
   });
   stream->on_change_video_settings([&view](int quality, int frame_rate_index,

@@ -220,6 +220,10 @@ void GuiRuntime::HandlePrivacy() {
     } else if (command.flag == PrivacyCommandFlag::lock) {
       if (privacy_sessions_.CanEnable()) {
         if (config_center_->SetPrivacyLocalUnlock(false) == 0) {
+#ifdef _WIN32
+          // 这是用户明确锁定，不再归自动恢复路径负责。
+          privacy_automatic_owner_.clear();
+#endif
           privacy_settings_changed_ = true;
           SyncPrivacyScreenSettings();
           privacy_.Enable(true, true);

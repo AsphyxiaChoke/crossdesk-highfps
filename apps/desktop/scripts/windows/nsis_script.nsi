@@ -120,7 +120,8 @@ Function .onInit
             StrCmp $OtaAdmissionHandle 0 ota_init_failed
             System::Call 'kernel32::WaitForSingleObject(p $OtaAdmissionHandle, i 0) i.r9'
             StrCmp $9 0 0 ota_init_failed
-            System::Call 'kernel32::OpenEventW(i 2, i 0, w "Local\CrossDeskOtaReady-v1-$OtaParent") p.r6'
+            StrCpy $3 "Local\CrossDeskOtaReady-v1-$OtaParent"
+            System::Call 'kernel32::OpenEventW(i 2, i 0, w r3) p.r6'
             StrCmp $6 0 ota_init_failed
             System::Call 'kernel32::SetEvent(p r6) i.r9'
             System::Call 'kernel32::CloseHandle(p r6)'
