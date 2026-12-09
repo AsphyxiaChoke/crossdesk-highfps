@@ -25,9 +25,8 @@
 
 namespace crossdesk {
 
-class UpdateChecker;
 class UnattendedPower;
-namespace updater { class Controller; }
+namespace personal_update { class Controller; }
 
 // Slint application shell. GuiRuntime remains the owner of transport, media,
 // device, clipboard, transfer and settings behavior.
@@ -70,6 +69,9 @@ private:
   void Tick();
   void UpdateTickInterval();
 #ifdef _WIN32
+  std::unique_ptr<personal_update::Controller> personal_updater_;
+  void PollPersonalUpdate();
+  void InstallPersonalUpdate();
   bool stop_service_on_tray_exit_ = false;
   void TickLocalHost();
   void FinishHostProxySave(uint64_t request, bool accepted);

@@ -1,0 +1,188 @@
+name: Build Windows High-FPS HD
+
+on:
+  push:
+    branches:
+      - AsphyxiaChoke/sync-v179-win-impl
+    paths:
+      - 'apps/desktop/**'
+      - 'deps/**'
+      - 'libs/**'
+      - 'scripts/**'
+      - '.github/actions/ensure-xmake/**'
+      - '.github/workflows/build-windows.yml'
+      - 'xmake.lua'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  XMAKE_GLOBALDIR: D:\xmake_global
+  MINI_RTC_SHA: 132bc270244a96f9a51319abf1291887a0290aa6
+  AMF_SHA: ba07d1b3c7c7ee0d846125cffc1d6d78a020c45a
+  DESKTOP_PATCH: '1'
+  PYTHONUTF8: '1'
+
+jobs:
+  windows:
+    name: Windows x64 (${{ matrix.flavor }})
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - flavor: standard
+            cuda: 'false'
+            artifact_suffix: ''
+          - flavor: cuda
+            cuda: 'true'
+            artifact_suffix: '-cuda'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Check pinned sources and version
+        shell: pwsh
+        run: |
+          if ((git -C deps/submodules/minirtc rev-parse HEAD) -cne $env:MINI_RTC_SHA) {
+            throw 'MiniRTC is not at the approved revision'
+          }
+          if ((git rev-parse HEAD:deps/submodules/minirtc) -cne $env:MINI_RTC_SHA) {
+            throw 'The CrossDesk gitlink differs from the checked out MiniRTC'
+          }
+          python scripts/version.py check client
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $base = python scripts/version.py show desktop --field version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $date = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTime]::UtcNow, 'China Standard Time').ToString('yyyyMMdd')
+          "VERSION_NUM=v$base-$env:DESKTOP_PATCH-$date" >> $env:GITHUB_ENV
+          "BUILD_ID=$date.$env:GITHUB_RUN_NUMBER" >> $env:GITHUB_ENV
+
+      - uses: ./.github/actions/ensure-xmake
+        with:
+          minimum-version: '3.1.1'
+
+      - uses: actions/cache@v5
+        with:
+          path: D:\xmake_global\.xmake\packages
+          key: windows-v179-${{ matrix.flavor }}-${{ hashFiles('xmake.lua', 'apps/desktop/xmake/**/*.lua', 'deps/submodules/minirtc/xmake.lua', 'deps/thirdparty/slint/**') }}
+
+      - name: Checkout pinned AMF headers
+        uses: actions/checkout@v5
+        with:
+          repository: GPUOpen-LibrariesAndSDKs/AMF
+          ref: ${{ env.AMF_SHA }}
+          path: build/amf-sdk
+          sparse-checkout: amf/public/include
+          persist-credentials: false
+
+      - name: Prepare CUDA 12.6.3
+        if: matrix.flavor == 'cuda'
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          xmake repo -u
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          xmake create cuda
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Push-Location cuda
+          xmake require -vy '--extra={system=false}' 'cuda 12.6.3'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $info = xmake require --info '--extra={system=false}' 'cuda 12.6.3'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $install = $info | Select-String '-> installdir:\s*(.+)$' | Select-Object -First 1
+          if (!$install) { throw 'CUDA package installation directory was not reported' }
+          $path = $install.Matches[0].Groups[1].Value.Trim()
+          if (!(Test-Path -LiteralPath "$path\include\cuda.h")) { throw 'Missing CUDA SDK headers' }
+          "CUDA_PATH=$path" >> $env:GITHUB_ENV
+          Pop-Location
+
+      - name: Prepare NSIS 3.11 and Python verifier
+        shell: pwsh
+        run: |
+          $nsis = Join-Path $env:RUNNER_TEMP 'nsis-3.11'
+          $zip = "$nsis.zip"
+          curl.exe --fail --show-error --location --retry 3 'https://downloads.sourceforge.net/project/nsis/NSIS%203/3.11/nsis-3.11.zip' -o $zip
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Expand-Archive -LiteralPath $zip -DestinationPath $nsis
+          $exe = Get-ChildItem -LiteralPath $nsis -Filter makensis.exe -File -Recurse | Select-Object -First 1
+          if (!$exe -or (& $exe.FullName /VERSION) -notmatch '3\.11') { throw 'NSIS 3.11 is required' }
+          $exe.DirectoryName >> $env:GITHUB_PATH
+          python -m pip install cryptography
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Build, test, and package installer and portable
+        shell: pwsh
+        env:
+          CUDA_MODE: ${{ matrix.cuda }}
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP "crossdesk-${{ matrix.flavor }}"
+          $amf = Join-Path $PWD 'build/amf-sdk'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $msvc = Get-ChildItem "$vs\VC\Tools\MSVC" -Directory | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+          $dumpbin = Join-Path $msvc.FullName 'bin/Hostx64/x64/dumpbin.exe'
+          foreach ($type in 'installer', 'portable') {
+            $portable = $type -eq 'portable'
+            $build = Join-Path $root "build-$type"
+            $output = Join-Path $root $type
+            xmake f -p windows -a x64 -m release --toolchain=msvc --vs=2022 "--CROSSDESK_VERSION=$env:VERSION_NUM" "--CROSSDESK_BUILD_ID=$env:BUILD_ID" "--CROSSDESK_PORTABLE=$($portable.ToString().ToLowerInvariant())" "--USE_CUDA=$env:CUDA_MODE" "--AMD_AMF_SDK_DIR=$amf" -o $build -y
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            xmake b -v crossdesk
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            if ($portable) {
+              xmake b personal_updater_test
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+              xmake r personal_updater_test
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            } else {
+              & ./scripts/test_windows.ps1
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+              & ./apps/desktop/scripts/windows/pkg_x64.ps1 -Version $env:VERSION_NUM -BuildId $env:BUILD_ID -BuildRoot $build -OutputDir $output -PreprocessOnly > (Join-Path $root 'nsis-preprocess.txt')
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+            & ./apps/desktop/scripts/windows/pkg_x64.ps1 -Version $env:VERSION_NUM -BuildId $env:BUILD_ID -BuildRoot $build -OutputDir $output -Portable:$portable
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $exports = & $dumpbin /exports (Join-Path $build 'windows/x64/release/wgc_plugin.dll')
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            foreach ($symbol in 'CrossDeskCreateWgcCapturer', 'CrossDeskCreateWgcCapturerWithFrameRate', 'CrossDeskDestroyWgcCapturer', 'CrossDeskSetWgcCursorCapture', 'CrossDeskSetWgcPointerRefresh', 'CrossDeskWgcFrameIsRepeat', 'CrossDeskWgcFrameCapturesCursor') {
+              if (-not ($exports -match "\b$symbol\b")) { throw "WGC export missing: $symbol" }
+            }
+            $exports | Set-Content -LiteralPath (Join-Path $output 'wgc-exports.txt')
+            $pkg = Get-ChildItem -LiteralPath $output -File | Where-Object Extension -in '.exe', '.zip'
+            if (@($pkg).Count -ne 1) { throw "Expected one package for $type" }
+            $sha = (Get-FileHash -LiteralPath $pkg.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$sha  $($pkg.Name)" | Set-Content -LiteralPath (Join-Path $output 'SHA256SUMS.txt') -Encoding ascii
+            [ordered]@{
+              crossdesk = (git rev-parse HEAD); minirtc = $env:MINI_RTC_SHA; amf = $env:AMF_SHA
+              flavor = '${{ matrix.flavor }}'; cuda = $(if ($env:CUDA_MODE -eq 'true') { '12.6.3' })
+              channel = $type; version = $env:VERSION_NUM; build_id = $env:BUILD_ID; sha256 = $sha
+            } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output 'provenance.json') -Encoding utf8
+          }
+          python -B -m unittest -v scripts.test_publish_ota_release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $installer = (Get-ChildItem "$root/installer/*.exe").FullName
+          $portableZip = (Get-ChildItem "$root/portable/*.zip").FullName
+          python -B scripts/publish_ota_release.py --win-installer $installer --win-portable $portableZip --dry-run
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: crossdesk-win-x64-installer${{ matrix.artifact_suffix }}
+          path: ${{ runner.temp }}/crossdesk-${{ matrix.flavor }}/installer/*
+          if-no-files-found: error
+
+      - name: Upload Windows portable
+        uses: actions/upload-artifact@v4
+        with:
+          name: crossdesk-win-x64-portable${{ matrix.artifact_suffix }}
+          path: ${{ runner.temp }}/crossdesk-${{ matrix.flavor }}/portable/*
+          if-no-files-found: error

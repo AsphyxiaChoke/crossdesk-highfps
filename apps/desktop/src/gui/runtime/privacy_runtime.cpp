@@ -193,7 +193,7 @@ void GuiRuntime::HandlePrivacy() {
     const bool explicit_toggle = command.flag == PrivacyCommandFlag::enable ||
                                  command.flag == PrivacyCommandFlag::disable;
     const auto before = privacy_.Snapshot();
-    auto key = explicit_toggle && privacy_sessions_.IsOnlyController(remote_id)
+    auto key = explicit_toggle && !unattended_host_ && privacy_sessions_.IsOnlyController(remote_id)
         ? PrivacyPreferenceKey(remote_id) : std::string{};
 #endif
     if (command.flag == PrivacyCommandFlag::enable) {

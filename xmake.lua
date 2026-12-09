@@ -109,6 +109,15 @@ end
 if build_desktop then
     includes(path.join(source_dir, "deps/submodules"),
         path.join(source_dir, "deps/thirdparty"))
+    if is_plat("windows") then
+        -- MiniRTC 的独立 TURN 测试不继承媒体库的公共头文件路径。
+        target("turn_policy_test")
+            add_includedirs(path.join(source_dir, "deps/submodules/minirtc/src/common"))
+            add_packages("asio")
+            add_defines("ASIO_STANDALONE")
+            add_syslinks("ws2_32")
+        target_end()
+    end
     setup_targets()
 end
 

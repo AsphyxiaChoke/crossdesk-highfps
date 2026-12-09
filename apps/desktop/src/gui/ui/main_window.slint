@@ -857,7 +857,10 @@ export component MainWindow inherits Window {
         if root.update-install-busy { root.update-confirm-open = false; }
     }
     in property <string> update-install-status: "";
-    private property <string> update-action-text: !root.update-install-available ? UiStrings.download
+    in property <string> update-primary-label;
+    in property <string> personal-update-notes;
+    private property <string> update-action-text: root.update-primary-label != "" ? root.update-primary-label
+        : !root.update-install-available ? UiStrings.download
         : root.update-install-failed && !root.update-install-busy ? UiStrings.retry-update : UiStrings.install-update;
     in property <UpdateCheckStatus> update-check-status: idle;
     in property <string> update-server-host;
@@ -1122,6 +1125,7 @@ export component MainWindow inherits Window {
         && !root.release-welcome-pending && !root.release-welcome-open;
     changed update-open => {
         if !root.update-open { root.update-confirm-open = false; }
+        else { focus-sink.focus(); }
     }
     in-out property <bool> update-confirm-open: false;
     in-out property <bool> reset-password-open: false;
@@ -1352,6 +1356,13 @@ export component MainWindow inherits Window {
                 if root.wayland-notice-open {
                     if event.text == Key.Return || event.text == Key.Escape {
                         root.wayland-notice-open = false;
+                    }
+                    return accept;
+                }
+                if root.update-dialog-visible {
+                    if event.text == Key.Escape {
+                        root.cancel-update();
+                        root.update-open = false;
                     }
                     return accept;
                 }
@@ -2245,17 +2256,11 @@ export component MainWindow inherits Window {
                     vertical-alignment: center;
                 }
                 if status-bar.show-version && root.update-available: WorkbenchButton {
-                    width: update-label-metrics.preferred-width + 20px;
-                    height: 18px; border-radius: 9px;
-                    text: UiStrings.new-version; text-size: 11px; text-color: #1d4ed8;
-                    normal-background: #dbeafe; normal-outline-color: #dbeafe;
-                    hover-background: #c9e0ff; pressed-background: #b4d2ff;
-                    accessible-label: UiStrings.new-version + " · " + UiStrings.about;
-                    clicked => { root.about-open = true; }
-                    update-label-metrics := Text {
-                        visible: false; text: UiStrings.new-version;
-                        font-size: 11px; font-weight: 500;
-                    }
+                    width: 18px; height: 18px; border-radius: 9px;
+                    text: "●"; text-size: 12px; text-color: #c92b36;
+                    normal-background: transparent; normal-outline-color: transparent;
+                    accessible-label: UiStrings.new-version;
+                    clicked => { root.update-open = true; }
                 }
                 if status-bar.show-version: Text {
                     text: root.current-version;
@@ -3972,26 +3977,11 @@ export component MainWindow inherits Window {
                     }
                     HorizontalLayout {
                         height: 20px;
-                        spacing: 12px;
                         Text {
                             text: root.latest-version;
                             color: WorkbenchStyle.muted-text;
                             font-size: 13px;
                             vertical-alignment: center;
-                        }
-                        Rectangle { horizontal-stretch: 1; }
-                        Rectangle {
-                            width: update-website-label.preferred-width;
-                            accessible-role: button;
-                            accessible-label: update-website-label.text;
-                            accessible-action-default => { root.open-website(); }
-                            update-website-label := Text {
-                                text: UiStrings.access-website + "https://crossdesk.cn";
-                                color: website-touch.has-hover ? #254cc0 : WorkbenchStyle.accent;
-                                font-size: 13px;
-                                vertical-alignment: center;
-                            }
-                            website-touch := TouchArea { mouse-cursor: pointer; clicked => { root.open-website(); } }
                         }
                     }
                 }
@@ -4027,6 +4017,12 @@ export component MainWindow inherits Window {
                                 alignment: start;
                                 spacing: 8px;
                                 padding-bottom: 6px;
+                                if root.personal-update-notes != "": Text {
+                                    text: root.personal-update-notes;
+                                    color: WorkbenchStyle.text;
+                                    font-size: 13px;
+                                    wrap: word-wrap;
+                                }
                                 for block in root.release-note-blocks: Rectangle {
                                     height: update-note.preferred-height + (block.section-gap ? 6px : 0px);
                                     update-note := StyledText {
@@ -4069,21 +4065,13 @@ export component MainWindow inherits Window {
                             text: UiStrings.later;
                             clicked => { root.cancel-update(); root.update-open = false; }
                         }
-                        if root.update-install-failed && root.update-install-available: WorkbenchButton {
-                            width: max(110px, manual-download-metrics.preferred-width + 24px);
-                            height: 34px;
-                            enabled: !root.update-install-busy;
-                            text: UiStrings.download;
-                            clicked => { root.open-manual-download(); }
-                            manual-download-metrics := Text { visible: false; text: UiStrings.download; font-size: 12px; }
-                        }
                         WorkbenchButton {
                             width: max(110px, update-action-metrics.preferred-width + 24px);
                             height: 34px;
                             primary: true;
                             enabled: !root.update-install-busy;
                             text: root.update-action-text;
-                            clicked => { root.open-download(); }
+                            clicked => { root.open-download(); focus-sink.focus(); }
                             update-action-metrics := Text { visible: false; text: root.update-action-text; font-size: 12px; }
                         }
                     }

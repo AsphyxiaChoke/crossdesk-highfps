@@ -116,6 +116,9 @@
 #include <minirtc.h>
 #include "ui/announcement_text.h"
 #include "ui/model_update.h"
+#ifdef _WIN32
+#include "features/updater/personal_update_controller.h"
+#endif
 #include "ui/release_notes_text.h"
 #include "ui/ui_localization.h"
 #include "window_geometry.h"
@@ -1951,7 +1954,6 @@ void GuiApplication::InitializeUi() {
   }
   for (const auto& window : {ui_->main, ui_->wall}) {
     window->set_ip_direct_enabled(config_center_->IsIpDirectEnabled());
-    window->set_update_server_host(kUpdateServerHost);
   }
   ui_->main->set_lan_mode(config_center_->GetConnectionMode() ==
                           ConfigCenter::CONNECTION_MODE::DIRECT_IP);
@@ -2088,7 +2090,84 @@ void GuiApplication::InitializeUi() {
   InitializeSystemTray();
   UpdateLocalization();
   SyncMainWindow();
+#ifdef _WIN32
+  if (const auto version = personal_update::LocalVersion(CROSSDESK_VERSION, CROSSDESK_BUILD_ID)) {
+    personal_updater_ = std::make_unique<personal_update::Controller>(version);
+    ui_->main->on_open_download([this] {
+      using personal_update::State;
+      if (personal_updater_->state() == State::ReadyToInstall) InstallPersonalUpdate();
+      else if (personal_updater_->state() == State::PortableReady) personal_updater_->Reveal();
+      else personal_updater_->Download();
+      PollPersonalUpdate();
+    });
+    ui_->main->on_cancel_update([this] { personal_updater_->Cancel(); });
+    personal_updater_->Check(true);
+  }
+#endif
 }
+
+#ifdef _WIN32
+void GuiApplication::InstallPersonalUpdate() {
+  using Status = RemoteSession::FileTransferStatus;
+  const auto tasks = transfers_.TransferTasks();
+  const bool busy = HasActiveSession() || !ui_->batch_operations.empty() ||
+      std::any_of(tasks.begin(), tasks.end(), [](const auto& task) {
+        return task.status != Status::Completed && task.status != Status::Failed &&
+               task.status != Status::Cancelled;
+      });
+  if (!busy) personal_updater_->Install();
+}
+
+void GuiApplication::PollPersonalUpdate() {
+  if (!personal_updater_) return;
+  using personal_update::State;
+  const auto old = personal_updater_->state();
+  const bool completed = personal_updater_->Poll();
+  auto state = personal_updater_->state();
+  if (state == State::ExitForInstall) {
+    exit_ = true;
+    return;
+  }
+  auto& main = ui_->main;
+  if (completed && (old == State::Downloading || old == State::Verifying) &&
+      state == State::ReadyToInstall && main->get_update_open()) {
+    InstallPersonalUpdate();
+    state = personal_updater_->state();
+  }
+  const auto& artifact = personal_updater_->artifact();
+  main->set_update_install_busy(state == State::Downloading || state == State::Verifying ||
+                                state == State::Launching);
+  main->set_update_install_available(state == State::ReadyToInstall);
+  main->set_update_check_status(state == State::Checking ? ui::UpdateCheckStatus::Checking :
+      state == State::UpToDate ? ui::UpdateCheckStatus::UpToDate :
+      artifact ? ui::UpdateCheckStatus::Available : ui::UpdateCheckStatus::Idle);
+  const bool chinese = localization::GetSupportedLanguages()[
+      localization::detail::ClampLanguageIndex(localization_language_index_)].code == "zh-CN";
+  auto text = [chinese](const char* zh, const char* en) { return UiText(chinese ? zh : en); };
+  main->set_update_primary_label(state == State::PortableReady ? text("打开下载目录", "Show download") :
+      state == State::Failed ? text("重试", "Retry") : slint::SharedString{});
+  if (state == State::Downloading && artifact) {
+    main->set_update_install_status(UiText(std::string(chinese ? "正在下载： " : "Downloading: ") +
+        std::to_string(personal_updater_->received() * 100 / artifact->size) + "%"));
+  } else if (state == State::Verifying) {
+    main->set_update_install_status(text("正在校验 SHA-256…", "Verifying SHA-256…"));
+  } else if (state == State::Launching) {
+    main->set_update_install_status(text("等待管理员授权…", "Waiting for administrator approval…"));
+  } else if (personal_updater_->error().error != personal_update::Error::None) {
+    main->set_update_install_status(text("更新未完成，请重试。", "Update did not complete. Try again."));
+  } else if (state == State::ReadyToInstall) {
+    main->set_update_install_status(text("下载已校验。请结束远控和传输后安装。",
+        "Download verified. End remote sessions and transfers before installing."));
+  } else {
+    main->set_update_install_status({});
+  }
+  if (artifact && !main->get_update_available()) {
+    main->set_latest_version(UiText(artifact->version + " · " + artifact->build_id));
+    main->set_personal_update_notes(UiText(artifact->notes));
+    main->set_update_available(true);
+  }
+}
+#endif
 
 void GuiApplication::PresentInitialMainWindow() {
   if (!ui_) {
@@ -3410,6 +3489,7 @@ void GuiApplication::Tick() {
   if (ui_) {
     ui_->session_end.Start();  // Retry a transient native-window creation failure.
     if (ui_->session_end.Ending()) exit_ = true;
+    if (!exit_) PollPersonalUpdate();
   }
 #endif
   if (exit_) {
@@ -8952,7 +9032,7 @@ void GuiApplication::SyncInteractiveVideo() {
   {
     std::shared_lock lock(remote_sessions_mutex_);
     for (const auto& [_, session] : remote_sessions_)
-      if (session && !session->closing_ && !session->file_only_ && session->stream_window_open_)
+      if (session && !session->closing_ && session->stream_window_open_)
         sessions.push_back(session);
   }
   for (const auto& session : sessions) {
@@ -8996,6 +9076,9 @@ void GuiApplication::SyncInteractiveVideo() {
 }
 
 void GuiApplication::Cleanup() {
+#ifdef _WIN32
+  if (personal_updater_) personal_updater_->Stop();
+#endif
   // Deactivate queued presentation work before sessions/renderers are released.
   // This covers every platform: the wakeup may be invoked from a decoder thread
   // that outlives the window.

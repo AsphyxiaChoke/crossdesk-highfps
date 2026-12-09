@@ -1,10 +1,14 @@
 param(
   [Parameter(Mandatory = $true)]
   [string]$Version,
+  [ValidatePattern('^[0-9]{8}\.[0-9]+$')]
+  [string]$BuildId,
   [ValidateSet("x64", "x86")]
   [string]$Arch = "x64",
   [switch]$Portable,
-  [string]$BuildRoot = (Join-Path $PSScriptRoot "..\..\..\..\build")
+  [string]$BuildRoot = (Join-Path $PSScriptRoot "..\..\..\..\build"),
+  [string]$OutputDir = $PSScriptRoot,
+  [switch]$PreprocessOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -62,8 +66,21 @@ $windowsVersion = Convert-To-WindowsVersion -InputVersion $normalizedVersion
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Arch = $Arch.ToLowerInvariant()
 $releaseDir = (Resolve-Path -LiteralPath (Join-Path $BuildRoot "windows\$Arch\release")).Path
+$OutputDir = (New-Item -ItemType Directory -Path $OutputDir -Force).FullName
+$packageTag = $normalizedVersion
+if ($BuildId) {
+  if ($normalizedVersion -notmatch "^(v\d+\.\d+\.\d+(?:-\d{1,4})?)-(\d{8})$" -or
+      $Matches[2] -ne $BuildId.Split(".")[0]) {
+    throw "BuildId must use the same date as the version (vX.Y.Z[-N]-YYYYMMDD)."
+  }
+  $packageTag = "$($Matches[1])-$BuildId"
+}
 
 $application = Get-Item -LiteralPath (Join-Path $releaseDir "CrossDesk.exe")
+if ($BuildId -and ($application.VersionInfo.SpecialBuild -ne $BuildId -or
+    $application.VersionInfo.ProductVersion -ne $normalizedVersion)) {
+  throw "CrossDesk.exe VERSIONINFO differs from the requested version or BuildId."
+}
 if (($application.VersionInfo.FileDescription -eq "CrossDesk Portable") -ne $Portable.IsPresent) {
   throw "The CrossDesk build in $releaseDir does not match the requested package type."
 }
@@ -103,15 +120,15 @@ if (!(Test-Path -LiteralPath $vbCable -PathType Leaf)) { throw "Missing VB-CABLE
 if ($Portable) {
   $payload += $driverDir
   $payload += $vbCable
-  $archive = Join-Path $scriptDir "crossdesk-win-$Arch-portable-$normalizedVersion.zip"
-  $temporary = Join-Path $scriptDir ("portable-" + [guid]::NewGuid() + ".zip")
+  $archive = Join-Path $OutputDir "crossdesk-win-$Arch-portable-$packageTag.zip"
+  $temporary = Join-Path $OutputDir ("portable-" + [guid]::NewGuid() + ".zip")
   try {
     Compress-Archive -LiteralPath $payload -DestinationPath $temporary
     Move-Item -LiteralPath $temporary -Destination $archive -Force
   } finally {
     if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary }
   }
-  return
+  exit 0
 }
 
 $repairScript = [System.IO.Path]::GetTempFileName()
@@ -130,7 +147,11 @@ try {
   $template = [System.IO.File]::ReadAllText((Join-Path $scriptDir "Repair-CrossDesk-Service.cmd.in"))
   $script = $template.Replace('@PACKAGE_BUILD_ID@', $serviceBuild) -replace '\r?\n', "`r`n"
   [System.IO.File]::WriteAllText($repairScript, $script, [System.Text.UTF8Encoding]::new($false))
-  & makensis "/DVERSION=$normalizedVersion" "/DVERSION_NUMERIC=$windowsVersion" `
+  $nsisArgs = @("/INPUTCHARSET", "UTF8")
+  if ($PreprocessOnly) { $nsisArgs += "/PPO" }
+  $packageOutput = Join-Path $OutputDir "crossdesk-win-$Arch-$packageTag.exe"
+  & makensis @nsisArgs "/DVERSION=$normalizedVersion" "/DVERSION_NUMERIC=$windowsVersion" `
+    "/DBUILD_ID=$BuildId" "/DPACKAGE_TAG=$packageTag" "/DPACKAGE_OUTPUT=$packageOutput" `
     "/DSERVICE_BUILD_ID=$serviceBuild" "/DREPAIR_SCRIPT=$repairScript" `
     "/DTARGET_ARCH=$Arch" "/DAPP_BUILD_DIR=$releaseDir" "nsis_script.nsi"
   if ($LASTEXITCODE -ne 0) {

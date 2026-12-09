@@ -153,14 +153,10 @@ bool VerifyWorkbenchPopups(RenderTestPlatform& platform) {
   screen.Click(width - 78, 56, 4);
   if (!Check(main->get_settings_open(), "Application menu must open settings on click")) return false;
   const float settings_y = (height - 446) / 2;
-  screen.Click(width / 2 + 87, settings_y + 76, 4);
-  if (!Check(main->get_settings_tab() == 1, "Settings tabs must switch without pointer movement")) return false;
-  screen.Click(width / 2 - 87, settings_y + 76, 4);
-  if (!Check(main->get_settings_tab() == 0, "Settings tabs must switch back immediately")) return false;
-  // The first row uses the same CompactComboBox as codec/capture settings.
+  // 原生设置页使用滚动分组；语言与编码下拉框仍须处理按住和取消。
   const int combo_x = int(width / 2 + 100);
-  const int combo_y = int(settings_y + 150);
-  const int popup_y = int(settings_y + 164);
+  const int combo_y = int(settings_y + 104);
+  const int popup_y = int(settings_y + 120);
   const auto combo_closed = screen.Region(combo_x - 35, popup_y + 2, 60, 60);
   screen.Click(combo_x, combo_y);
   if (!Check(screen.Region(combo_x - 35, popup_y + 2, 60, 60) != combo_closed,
@@ -173,7 +169,7 @@ bool VerifyWorkbenchPopups(RenderTestPlatform& platform) {
   if (!Check(main->get_language_index() == 1, "Settings dropdown must apply a selected row")) return false;
   // A session starting while a codec menu is open disables the setting.
   // Existing popup rows must not remain actionable after that transition.
-  const int codec_y = int(settings_y + 224);
+  const int codec_y = int(settings_y + 178);
   screen.Click(combo_x, codec_y);
   main->set_settings_session_active(true);
   screen.Settle();
@@ -184,13 +180,9 @@ bool VerifyWorkbenchPopups(RenderTestPlatform& platform) {
   screen.Click(width / 2 + 32, settings_y + 412);
   if (!Check(!main->get_settings_open(), "Settings Cancel must close the dialog immediately")) return false;
   screen.Click(width - 38, 20);
-  screen.Click(width - 78, 86, 4);
-  if (!Check(main->get_messages_open(), "Messages must open directly from the application menu")) return false;
-  screen.Key(slint::platform::key_codes::Escape);
-  if (!Check(!main->get_messages_open(), "Escape must dismiss Messages")) return false;
-  screen.Click(width - 38, 20);
-  screen.Click(width - 78, 132, 4);
-  if (!Check(main->get_about_open(), "About must open directly from the application menu")) return false;
+  screen.Click(width - 78, 101, 4);
+  if (!Check(main->get_about_open() && !main->get_messages_open(),
+             "The personal application menu must open About without an announcements entry")) return false;
   screen.Key(slint::platform::key_codes::Escape);
   return Check(!main->get_about_open(), "Escape must dismiss About");
 }
@@ -326,51 +318,34 @@ bool VerifyUpdateRecovery(RenderTestPlatform& platform) {
   const float height = main->get_minimum_window_height();
   main->window().set_size(slint::LogicalSize({width, height}));
   main->set_update_available(true);
-  main->set_update_install_available(true);
   main->set_latest_version("v2.0.0");
-  int install_requests = 0, manual_downloads = 0;
-  main->on_open_download([&] { ++install_requests; main->set_update_confirm_open(true); });
-  main->on_open_manual_download([&] { ++manual_downloads; });
+  int actions = 0;
+  main->on_open_download([&] { ++actions; });
   main->show();
+  screen.Settle();
+  if (!Check(!main->get_update_open(), "A silent check must not open update details")) return false;
+  main->set_update_open(true);
   screen.Settle();
   const float button_y = height / 2 + std::min(488.f, height - 32) / 2 - 41;
   const float action_x = width / 2 + 161;
-  const float manual_x = action_x - 118;
   const auto action_pixels = [&] {
     return screen.Region(int(action_x - 40), int(button_y - 12), 80, 24);
   };
   const auto install_label = action_pixels();
-  main->set_update_install_failed(true);
-  main->set_update_install_status(crossdesk::ui_localization::Text(
-      crossdesk::localization::update_install_failed[0] + "\nDownload failed"));
+  main->set_update_primary_label("Retry");
+  main->set_update_install_status("Download failed");
   screen.Settle();
   if (!Check(action_pixels() != install_label,
              "A failed update must visibly replace Install update with Retry update")) return false;
-  screen.Click(manual_x, button_y);
-  if (!Check(manual_downloads == 1 && install_requests == 0 && !main->get_update_confirm_open(),
-             "Manual download must remain reachable after failure without starting automatic installation")) return false;
   screen.Click(action_x, button_y);
-  if (!Check(install_requests == 1 && main->get_update_confirm_open(),
-             "Retry must open the installation confirmation")) return false;
-  screen.Key(slint::platform::key_codes::Escape);
-  if (!Check(!main->get_update_confirm_open(), "Retry confirmation must remain cancellable")) return false;
+  if (!Check(actions == 1, "Retry must call the private update action once")) return false;
   main->set_update_install_busy(true);
   screen.Settle();
   screen.Click(action_x, button_y);
-  screen.Click(manual_x, button_y);
-  if (!Check(install_requests == 1 && manual_downloads == 1,
-             "Recovery buttons must reject repeated clicks while an update is running")) return false;
-  main->set_update_install_busy(false);
-  main->set_update_install_available(false);
-  main->set_update_install_status(crossdesk::ui_localization::Text(
-      crossdesk::localization::update_install_failed_manual[0]));
-  // The application's primary action falls back to manual download when the
-  // current installation or signed manifest no longer supports automatic updates.
-  main->on_open_download([&] { ++manual_downloads; });
-  screen.Settle();
-  screen.Click(action_x, button_y);
-  return Check(manual_downloads == 2 && !main->get_update_confirm_open(),
-               "An unavailable automatic retry must retain the primary manual download action");
+  if (!Check(actions == 1, "An update in progress must reject a repeated request")) return false;
+  screen.Key(slint::platform::key_codes::Escape);
+  return Check(!main->get_update_open() && main->get_update_available(),
+               "Closing update details keeps the update mark");
 }
 
 bool VerifyServerPanel(RenderTestPlatform& platform) {

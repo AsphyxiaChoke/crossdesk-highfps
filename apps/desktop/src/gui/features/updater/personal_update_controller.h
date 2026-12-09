@@ -1,0 +1,55 @@
+#pragma once
+
+#include <future>
+
+#include "personal_update_platform.h"
+
+namespace crossdesk::personal_update {
+
+enum class State {
+  Idle, Checking, UpToDate, Available, Downloading, Verifying,
+  ReadyToInstall, PortableReady, Launching, Failed, ExitForInstall
+};
+
+class Controller {
+ public:
+  using CheckManifest = Result (*)(std::string&, const std::atomic<bool>&);
+
+  Controller(std::optional<VersionKey> local, CheckManifest check = HttpGetText);
+  ~Controller();
+
+  void Check(bool silent);
+  void Download();
+  void Cancel();
+  void Install();
+  void Reveal();
+  bool Poll();
+  void Stop();
+
+  State state() const { return state_; }
+  const std::optional<Artifact>& artifact() const { return artifact_; }
+  Result error() const { return error_; }
+  uint64_t received() const { return progress_.received.load(); }
+
+ private:
+  enum class Operation { Check, Download, Install };
+  struct Completion {
+    Result result;
+    std::optional<Artifact> artifact;
+    std::filesystem::path file;
+  };
+
+  std::optional<VersionKey> local_;
+  CheckManifest check_;
+  State state_ = State::Idle;
+  Operation operation_ = Operation::Check;
+  Result error_;
+  bool startup_checked_ = false;
+  bool silent_ = false;
+  std::optional<Artifact> artifact_;
+  std::filesystem::path file_;
+  Progress progress_;
+  std::future<Completion> work_;
+};
+
+}  // namespace crossdesk::personal_update

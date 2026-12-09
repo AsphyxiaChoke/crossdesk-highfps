@@ -20,7 +20,9 @@ std::filesystem::path FindRepoRoot() {
             current / "apps/desktop/xmake/targets.lua")) {
       return current;
     }
-    current = current.parent_path();
+    const auto parent = current.parent_path();
+    if (parent == current) break;
+    current = parent;
   }
   return {};
 }

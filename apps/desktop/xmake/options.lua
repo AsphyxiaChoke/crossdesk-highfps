@@ -16,6 +16,12 @@ function setup_options_and_dependencies(enable_dependencies)
         set_description("Use CUDA for hardware codec acceleration")
     option_end()
 
+    option("CROSSDESK_BUILD_ID")
+        set_default("")
+        set_showmenu(true)
+        set_description("Personal Windows build ID (YYYYMMDD.sequence)")
+    option_end()
+
     option("USE_WAYLAND")
         set_default(false)
         set_showmenu(true)

@@ -83,3 +83,27 @@ MSVC 构建并运行 `repository_structure_test`，通过。双物理屏切换�
 
 ### Notes
 改动 `apps/desktop/xmake/targets.lua`（消除 HDR 实现路径的公开传递）和 `progress.md`（记录核查）；回滚点 `b0633de15`。
+
+## 2026-12-09 - Task: 自建 OTA 与 Windows 制包
+
+### What was done
+
+把自用更新接入原生状态栏；以安装登记校验旧路径、等待原进程退出和服务两级门禁。便携包、Android 补丁号命名和分别构建的标准/CUDA Windows 工作流纳入同一发布工具验证。
+
+### Testing
+
+`python -B scripts/version.py check client` 通过；发布脚本 14 个测试通过（含真实签名 b10 APK）；安装版 x64 已编译，NSIS 3.11 预处理及真实制包通过，安装包和 b10 均通过离线发布预演。四制品及最终测试结果见阶段 2A 交付报告；未对本机生产安装或服务执行安装验收。
+
+### Notes
+
+- `.github/workflows/build-windows.yml`：限制触发，锁定 MiniRTC、AMF 和 CUDA，分别构建两种 Windows 包并记录来源和哈希。
+- `apps/desktop/src/gui/application/gui_application.{cpp,h}`、`apps/desktop/src/gui/ui/main_window.slint`：接入红点、静默检查、下载和安装状态。
+- `apps/desktop/src/gui/features/updater/personal_update_{controller,core,platform}.*`、`apps/desktop/src/platform/windows/gui/personal_update_platform.cpp`：自建 HTTPS、哈希校验、便携通道和安装目录检查。
+- `apps/desktop/src/gui/runtime/privacy_runtime.cpp`：单独避免向 SYSTEM 配置记忆桌面设备对。
+- `apps/desktop/src/platform/windows/service/session_helper_shared.h`：修正同一头文件在不同 Windows 目标中的引用路径。
+- `apps/desktop/resources/windows/version_info.rcinc`、`apps/desktop/xmake/{options,targets}.lua`、`xmake.lua`：版本资源、自用更新目标以及 MiniRTC 独立测试的依赖。
+- `apps/desktop/scripts/windows/{nsis_script.nsi,pkg.ps1,pkg_x64.ps1}`：构建号、输出路径、OTA 原位服务门禁和制包。
+- `apps/desktop/tests/{personal_updater_test,repository_structure_test,connection_status_protocol_test}.cpp`、`scripts/test_windows.ps1`：验证更新协议与 Windows 回归，在隔离输出下从源码根目录运行源码契约测试。
+- `scripts/publish_ota_release.{py,ps1}`、`scripts/test_publish_ota_release.py`：检查安装包版本、APK 签名和补丁号，拒绝复用 Android versionCode。
+- `docs/自用纯净版使用与验收.md`、`progress.md`：操作、验收和本轮记录。
+- 回滚点：`682d3cb76` 已保有前三个模块；需要撤回 OTA 时单独回退本提交。尚未推送。
