@@ -1,6 +1,7 @@
 package cn.crossdesk.mobile;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Base64;
@@ -82,7 +83,12 @@ final class NativeSession implements AutoCloseable {
     void setViewOnly(boolean value) {
         if (viewOnly == value) return;
         viewOnly = value;
-        if (value) stopMicrophone();
+        if (value) {
+            stopMicrophone();
+            privacyMemory.cancelManual();
+        } else {
+            restorePrivacy(android.os.SystemClock.elapsedRealtime());
+        }
         listener.disconnectLockChanged();
     }
     Boolean lockOnDisconnect;
@@ -158,6 +164,10 @@ final class NativeSession implements AutoCloseable {
     RemoteCursorBitmap cursorBitmap;
     private int touchDisplay;
     final RemotePrivacyScreen privacyScreen = new RemotePrivacyScreen();
+    private final PrivacyScreenMemory privacyMemory = new PrivacyScreenMemory();
+    private final SharedPreferences privacyProfile;
+    private boolean privacyConnected;
+    private volatile boolean privacyTransportActive;
     private int signalState;
     private volatile long signalGeneration;
     private boolean presenceRequested;
@@ -190,7 +200,9 @@ final class NativeSession implements AutoCloseable {
     private final RemoteNetworkStatistics networkStatistics=new RemoteNetworkStatistics();
     private final Runnable statisticsTick=new Runnable(){public void run(){
         if(closed)return;
-        privacyScreen.tick(android.os.SystemClock.elapsedRealtime());
+        long now = android.os.SystemClock.elapsedRealtime();
+        privacyScreen.tick(now);
+        privacyMemory.expire(now);
         listener.privacyChanged();
         listener.statistics(networkStatistics.snapshot(RemoteNetworkStatistics.now()));
         if(!closed)main.postDelayed(this,1000);
@@ -198,6 +210,11 @@ final class NativeSession implements AutoCloseable {
     private final Runnable timeout;
 
     NativeSession(Context context, String host, int port, String remote, String password, Listener listener) {
+        this(context, host, port, remote, password, listener, null);
+    }
+    NativeSession(Context context, String host, int port, String remote, String password, Listener listener,
+                  SharedPreferences privacyProfile) {
+        this.privacyProfile = privacyProfile;
         this.context = context.getApplicationContext(); this.listener = listener;
         this.host = host; this.port = port; this.remote = remote; this.password = password;
         proxyRemoteSession = this.context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -346,18 +363,20 @@ final class NativeSession implements AutoCloseable {
                     int status = event.getInt("status");
                     String detail = event.optString("detail");
                     if (direct && detail.startsWith("HostKeyChanged:")) {
+                        privacyTransportActive = false;
                         ui(() -> { listener.hostKeyChanged(expectedKey,detail.substring(15)); close(); });
                         return;
                     }
+                    if (status != 0 && status != 1 && status != 2) privacyTransportActive = false;
                     if (status == 1) {
                         if (connected) return; // Repeated transport readiness is the same desktop session.
                         verifiedKey = detail;
-                        connected = true; main.removeCallbacks(timeout);
+                        connected = true; privacyTransportActive = true; main.removeCallbacks(timeout);
                         nReady(handle,resolutionStore.load(host,port,remote).toString().getBytes(StandardCharsets.UTF_8));
                         scheduleFirstFrameRetry(1);
                         audio = new AudioPlayer();
                         nControl(handle, 2, 1);
-                        ui(() -> { listener.connected(); if(!closed){statisticsTick.run();fileTick.run();} });
+                        ui(() -> { privacyConnected = true; listener.connected(); if(!closed){statisticsTick.run();fileTick.run();} });
                     } else if (status == 0 || status == 2) ui(() -> listener.status(L10n.tr("正在建立安全连接…")));
                     else if (status == 6) ui(() -> { listener.passwordRejected(); close(); });
                     else {
@@ -402,11 +421,15 @@ final class NativeSession implements AutoCloseable {
                             wheelBackend = RemoteMouseInput.WheelBackend.DEFAULT;
                         }
                     }
+                    long observedAt = android.os.SystemClock.elapsedRealtime();
                     ui(() -> {
                         if (info != null) {
                             Object policy = info.opt("lock_on_disconnect");
                             lockOnDisconnect = policy instanceof Boolean ? (Boolean)policy : null;
                             otherControllersConnected = info.optBoolean("other_controllers_connected");
+                            privacyMemory.hostInformation(info.optString("platform", ""),
+                                    lockOnDisconnect != null, otherControllersConnected);
+                            restorePrivacy(android.os.SystemClock.elapsedRealtime());
                             listener.disconnectLockChanged();
                             supportsMicrophone = info.optBoolean("supports_microphone");
                             windowsMicrophone = "windows".equals(info.optString("platform"));
@@ -417,11 +440,14 @@ final class NativeSession implements AutoCloseable {
                             return;
                         }
                         if(event.optInt("type",-1)==10){
-                            privacyScreen.receive(event,android.os.SystemClock.elapsedRealtime());
+                            if (privacyConnected) receivePrivacy(event, observedAt);
                             listener.privacyChanged();
                         } else if(event.optInt("type",-1)==5){
                             JSONObject service=event.optJSONObject("service_status");
-                            privacyScreen.setInteractiveStage(service==null?"":service.optString("interactive_stage",""));
+                            String stage = service == null ? "" : service.optString("interactive_stage", "");
+                            privacyScreen.setInteractiveStage(stage);
+                            privacyMemory.interactiveStage(stage);
+                            restorePrivacy(android.os.SystemClock.elapsedRealtime());
                             listener.privacyChanged();
                         }
                         listener.data(event);
@@ -429,7 +455,13 @@ final class NativeSession implements AutoCloseable {
                 }
                 else if (type == 5) {
                     int width = event.getInt("width"), height = event.getInt("height");
-                    ui(() -> listener.videoSize(width, height));
+                    ui(() -> {
+                        if (privacyConnected && width > 0 && height > 0) {
+                            privacyMemory.firstFrame();
+                            restorePrivacy(android.os.SystemClock.elapsedRealtime());
+                        }
+                        listener.videoSize(width, height);
+                    });
                 } else if (type == 7) networkStatistics.receive(new RemoteNetworkStatistics.Report(event),RemoteNetworkStatistics.now());
                 else if (type == 9 && signalReady && presenceRequested) {
                     long generation=event.optLong("generation");
@@ -570,17 +602,46 @@ final class NativeSession implements AutoCloseable {
             }
         });
     }
-    void lockPrivacy() { sendPrivacy(true); }
-    void togglePrivacy() { sendPrivacy(false); }
-    private void sendPrivacy(boolean lock) {
-        if (viewOnly || closed || !connected) return;
-        boolean enable=!privacyScreen.active();
-        long request=privacyScreen.begin(android.os.SystemClock.elapsedRealtime(),lock);
-        if(request<0)return;
+    private void receivePrivacy(JSONObject event, long observedAt) {
+        boolean hadStatus = privacyScreen.received;
+        long unlock = privacyScreen.localUnlockRevision;
+        if (!privacyScreen.receive(event, observedAt)) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        boolean locallyUnlocked = hadStatus && (int)(privacyScreen.localUnlockRevision - unlock) > 0;
+        Boolean choice = privacyMemory.observe(privacyScreen, locallyUnlocked,
+                privacyScreen.desktopAvailable && !viewOnly, now);
+        if (choice != null && privacyProfile != null && !closed && privacyTransportActive && connected && !viewOnly)
+            privacyProfile.edit().putBoolean(PrivacyScreenMemory.KEY, choice).apply();
+        restorePrivacy(now);
+    }
+    private void restorePrivacy(long now) {
+        if (privacyProfile == null || closed || !privacyConnected || !privacyTransportActive) return;
+        if (privacyMemory.shouldRestore(RecentConnections.privacyScreenChoice(privacyProfile),
+                connected, viewOnly, privacyScreen, now)) sendPrivacy(1, null, true, now);
+    }
+    void lockPrivacy() { sendPrivacy(3, null, false, android.os.SystemClock.elapsedRealtime()); }
+    void setPrivacyEnabled(boolean enabled) {
+        if (enabled == privacyScreen.active()) return;
+        sendPrivacy(enabled ? 1 : 2, enabled, false, android.os.SystemClock.elapsedRealtime());
+    }
+    private void sendPrivacy(int command, Boolean manual, boolean automatic, long now) {
+        if (viewOnly || closed || !connected || !privacyConnected || !privacyTransportActive) return;
+        long request = privacyScreen.begin(now, command == 3);
+        if (request < 0) return;
+        if (automatic) privacyMemory.automaticRequested();
+        else privacyMemory.manualRequest(request, manual, privacyScreen, now);
         listener.privacyChanged();
-        execute(()->{if(connected&&!nPrivacy(handle,lock?3:enable?1:2,true))ui(()->{
-            privacyScreen.failed(request);listener.privacyChanged();
-        });});
+        execute(() -> {
+            boolean sent = connected && privacyTransportActive && !viewOnly && nPrivacy(handle, command, true);
+            // 原生回调也先经过 RTC 队列，因此本次请求的回包晚于此提交结果。
+            ui(() -> {
+                privacyMemory.submitted(request, sent);
+                if (!sent) {
+                    privacyScreen.failed(request);
+                    listener.privacyChanged();
+                }
+            });
+        });
     }
     void sendClipboard(byte[] bytes) {
         if (viewOnly) return;

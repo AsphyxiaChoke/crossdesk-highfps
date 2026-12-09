@@ -75,3 +75,38 @@
 - `apps/android/test/verify_apk.py`：按显式个人包名启用 OTA、Git 源码及 MiniRTC 校验。
 - `apps/android/README.md`、`docs/安卓自用版构建与交付.md`：说明个人构建和交付入口。
 - `progress.md`：记录验证和回滚点。
+
+## 2026-12-09 - Task: Android 按设备记忆隐私屏开关
+
+### What was done
+按服务器与设备记忆经过主机确认的人工开关意图，在下次可交互会话中尝试恢复开启一次。可在设备设置清除记忆；独立于普通会话偏好。
+
+### Testing
+使用 JDK 17 和 Android SDK 36.1 的 `android.jar` 编译应用与 JVM 测试的全部 Java 源码，临时 `R.java` 只提供资源编号。JUnit 17 项通过（自用 OTA 8 项、隐私屏 9 项）；本地化检查通过。真机断连与恢复仍待复审及 CI 签名包验收。
+
+### Notes
+回滚点为前一提交 `Isolate the personal Android build and signing workflow`。
+- `apps/android/README.md`：记录用户可见行为。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/LocalizationKeys.java`：新增 Android 隐私屏记忆入口文案。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/MainActivity.java`：绑定指定设备、保留隐私键及清除入口。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/NativeSession.java`：用当前会话事件驱动恢复和人工确认。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/RecentConnections.java`：从同一设备 profile 区分缺省、开启和关闭。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/RemotePrivacyScreen.java`：报告消息是否被校验和接收。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/SessionControls.java`：用显式开关意图调用会话。
+- `apps/android/app/src/main/res/values-b+zh+Hans/strings.xml`：新增 Android 隐私屏记忆入口文案。
+- `apps/android/app/src/main/res/values-b+zh+Hant/strings.xml`：新增 Android 隐私屏记忆入口文案。
+- `apps/android/app/src/main/res/values-de/strings.xml`：新增 Android 隐私屏记忆入口文案。
+- `apps/android/app/src/main/res/values-es/strings.xml`：新增 Android 隐私屏记忆入口文案。
+- `apps/android/app/src/main/res/values-fr/strings.xml`：新增 Android 隐私屏记忆入口文案。
+- `apps/android/app/src/main/res/values-iw/strings.xml`：新增 Android 隐私屏记忆入口文案。
+- `apps/android/app/src/main/res/values-ja/strings.xml`：新增 Android 隐私屏记忆入口文案。
+- `apps/android/app/src/main/res/values-ko/strings.xml`：新增 Android 隐私屏记忆入口文案。
+- `apps/android/app/src/main/res/values-pt/strings.xml`：新增 Android 隐私屏记忆入口文案。
+- `apps/android/app/src/main/res/values-ru/strings.xml`：新增 Android 隐私屏记忆入口文案。
+- `apps/android/app/src/main/res/values-tr/strings.xml`：新增 Android 隐私屏记忆入口文案。
+- `apps/android/app/src/main/res/values/strings.xml`：新增 Android 隐私屏记忆入口文案。
+- `apps/android/隐私政策.md`：披露本机保存与删除。
+- `localization/catalog.json`：新增 Android 隐私屏记忆入口文案。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/PrivacyScreenMemory.java`：跟踪已提交人工操作、有效终态和每会话自动恢复次数。
+- `apps/android/test/unit/java/cn/crossdesk/mobile/PrivacyScreenMemoryTest.java`：覆盖恢复、人工确认、并发归属与设备隔离。
+- `progress.md`：记录实施和验证范围。

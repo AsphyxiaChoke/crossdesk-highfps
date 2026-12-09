@@ -456,4 +456,5 @@
     <string name="text_3a0b11f9da0bef59" formatted="false">"源码出处"</string>
     <string name="text_d07b2359daadaa25" formatted="false">"各组件遵循所列开源许可证，其授予的权利不受本应用普通使用条款限制。"</string>
     <string name="text_167fd027ab477e5f" formatted="false">"开发版本包含尚未发布的修改，所列源码出处为基础版本。"</string>
+    <string name="text_3d081af0deeebbbe" formatted="false">"清除隐私屏记忆"</string>
 </resources>

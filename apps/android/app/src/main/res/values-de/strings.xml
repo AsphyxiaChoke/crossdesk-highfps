@@ -456,4 +456,5 @@
     <string name="text_3a0b11f9da0bef59" formatted="false">"Quellcode-Referenz"</string>
     <string name="text_d07b2359daadaa25" formatted="false">"Für jede Komponente gilt die angegebene Open-Source-Lizenz. Die Nutzungsbedingungen der App schränken die durch diese Lizenzen gewährten Rechte nicht ein."</string>
     <string name="text_167fd027ab477e5f" formatted="false">"Dieser Entwicklungsbuild enthält unveröffentlichte Änderungen. Die Quellcode-Referenz bezeichnet die Basisrevision."</string>
+    <string name="text_3d081af0deeebbbe" formatted="false">"Gespeicherte Wahl für den Sichtschutz löschen"</string>
 </resources>

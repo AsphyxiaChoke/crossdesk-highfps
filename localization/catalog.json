@@ -17191,6 +17191,20 @@
       "pt-BR": "Esta compilação de desenvolvimento contém alterações ainda não publicadas. A referência do código-fonte identifica a revisão de base.",
       "tr": "Bu geliştirme derlemesi yayımlanmamış değişiklikler içerir. Kaynak kodu referansı temel revizyonu gösterir.",
       "he": "גרסת פיתוח זו מכילה שינויים שטרם פורסמו. ההפניה לקוד המקור מציינת את גרסת הבסיס."
+    },
+    "清除隐私屏记忆": {
+      "zh-Hans": "清除隐私屏记忆",
+      "en": "Forget saved privacy screen choice",
+      "ru": "Забыть выбор для экрана конфиденциальности",
+      "zh-Hant": "清除隱私螢幕記憶",
+      "ja": "プライバシースクリーンの設定を消去",
+      "ko": "저장된 개인정보 보호 화면 설정 지우기",
+      "de": "Gespeicherte Wahl für den Sichtschutz löschen",
+      "fr": "Effacer le choix de l’écran de confidentialité",
+      "es": "Olvidar la opción de pantalla de privacidad",
+      "pt-BR": "Apagar a escolha da tela de privacidade",
+      "tr": "Kayıtlı gizlilik ekranı seçimini unut",
+      "he": "שכיחת הבחירה השמורה למסך הפרטיות"
     }
   },
   "desktop": {
@@ -19041,7 +19055,8 @@
       "前往设置",
       "源码出处",
       "各组件遵循所列开源许可证，其授予的权利不受本应用普通使用条款限制。",
-      "开发版本包含尚未发布的修改，所列源码出处为基础版本。"
+      "开发版本包含尚未发布的修改，所列源码出处为基础版本。",
+      "清除隐私屏记忆"
     ],
     "ios": [
       "切换应用时进入画中画",

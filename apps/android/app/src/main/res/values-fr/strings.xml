@@ -456,4 +456,5 @@
     <string name="text_3a0b11f9da0bef59" formatted="false">"Référence du code source"</string>
     <string name="text_d07b2359daadaa25" formatted="false">"Chaque composant est régi par la licence libre indiquée. Les conditions d’utilisation de l’application ne limitent pas les droits accordés par ces licences."</string>
     <string name="text_167fd027ab477e5f" formatted="false">"Cette version de développement contient des modifications non publiées. La référence du code source indique la révision de base."</string>
+    <string name="text_3d081af0deeebbbe" formatted="false">"Effacer le choix de l’écran de confidentialité"</string>
 </resources>

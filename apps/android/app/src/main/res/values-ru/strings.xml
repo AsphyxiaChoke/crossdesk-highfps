@@ -456,4 +456,5 @@
     <string name="text_3a0b11f9da0bef59" formatted="false">"Исходный код"</string>
     <string name="text_d07b2359daadaa25" formatted="false">"Каждый компонент распространяется по указанной открытой лицензии. Условия приложения не ограничивают права, предоставленные этими лицензиями."</string>
     <string name="text_167fd027ab477e5f" formatted="false">"Эта сборка содержит неопубликованные изменения. Указан исходный код базовой ревизии."</string>
+    <string name="text_3d081af0deeebbbe" formatted="false">"Забыть выбор для экрана конфиденциальности"</string>
 </resources>

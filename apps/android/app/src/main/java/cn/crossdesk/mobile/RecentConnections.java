@@ -30,9 +30,15 @@ final class RecentConnections {
             throw new IllegalStateException(error);
         }
     }
+    static String deviceProfileName(String server, String id) {
+        return "session-profile-" + storageKey(server.toLowerCase(Locale.ROOT), id);
+    }
     SharedPreferences deviceProfile(String server, String id) {
-        String key = storageKey(server.toLowerCase(Locale.ROOT), id);
-        return context.getSharedPreferences("session-profile-" + key, Context.MODE_PRIVATE);
+        return context.getSharedPreferences(deviceProfileName(server, id), Context.MODE_PRIVATE);
+    }
+    static Boolean privacyScreenChoice(SharedPreferences profile) {
+        return profile != null && profile.contains(PrivacyScreenMemory.KEY)
+                ? profile.getBoolean(PrivacyScreenMemory.KEY, false) : null;
     }
     JSONArray list(String server){
         try {

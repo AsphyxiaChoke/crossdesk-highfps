@@ -456,4 +456,5 @@
     <string name="text_3a0b11f9da0bef59" formatted="false">"Kaynak kodu referansı"</string>
     <string name="text_d07b2359daadaa25" formatted="false">"Her bileşen belirtilen açık kaynak lisansına tabidir. Uygulamanın kullanım koşulları bu lisansların verdiği hakları sınırlamaz."</string>
     <string name="text_167fd027ab477e5f" formatted="false">"Bu geliştirme derlemesi yayımlanmamış değişiklikler içerir. Kaynak kodu referansı temel revizyonu gösterir."</string>
+    <string name="text_3d081af0deeebbbe" formatted="false">"Kayıtlı gizlilik ekranı seçimini unut"</string>
 </resources>
