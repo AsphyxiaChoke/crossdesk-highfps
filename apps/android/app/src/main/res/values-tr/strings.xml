@@ -11,7 +11,6 @@
     <string name="text_23ebae95d26dfe5e" formatted="false">" cihaz"</string>
     <string name="text_a7f4dfd234a43b16" formatted="false">" bildirim · "</string>
     <string name="text_2c894057fc526576" formatted="false">" okunmamış"</string>
-    <string name="text_d0ac753c6681e578" formatted="false">"CrossDesk uzak bağlantısı"</string>
     <string name="text_0991c6fc1de4ffd6" formatted="false">"GNU GPL sürüm 3"</string>
     <string name="text_5ae7dc4079223967" formatted="false">"OpenFEC bildirimi"</string>
     <string name="text_69ad29820a259526" formatted="false">"OpenFEC lisansı ve kaynak kodu"</string>
@@ -20,10 +19,8 @@
     <string name="text_ef813fec7d6d8a3b" formatted="false">"TURN aktarıcısı"</string>
     <string name="text_ebede975edd52aee" formatted="false">"{0} aktarımı başarısız oldu"</string>
     <string name="text_b3ffb6e982ecf5df" formatted="false">"{0} cihaz"</string>
-    <string name="text_fc66a78b9e27fecf" formatted="false">"{0} okunmamış bildirim"</string>
     <string name="text_dcb59cdcf66150a1" formatted="false">"{0}, alınan {1}, gönderilen {2}, paket kaybı {3}"</string>
     <string name="text_01965b3249458d01" formatted="false">"●  Bağlı"</string>
-    <string name="text_eb4236fe6a926a5a" formatted="false">"Yenilemek için aşağı çekin"</string>
     <string name="text_37772187ab854191" formatted="false">"Paket kaybı oranı"</string>
     <string name="text_a567bdaa11367f26" formatted="false">"Orta"</string>
     <string name="text_e6ff95a9fe6acc7f" formatted="false">"Akıcılığa öncelik verir. Bant genişliği veya kodlama kapasitesi yetersiz kaldığında çözünürlüğü daha hızlı düşürür."</string>
@@ -34,29 +31,17 @@
     <string name="text_3bcdcd330bb3044c" formatted="false">"Uzak ekran önizlemelerini kaydet"</string>
     <string name="text_0f197074373e38fd" formatted="false">"Uzak ekran önizlemesi kaydedilsin mi?"</string>
     <string name="text_71ca53f95a8484da" formatted="false">"Sinyalleşme bağlantısı kesildi. Yeniden bağlanın"</string>
-    <string name="text_231cbc4337c5a60c" formatted="false">"Tümünü okundu olarak işaretle"</string>
-    <string name="text_789f22a8b1b34797" formatted="false">"Duyurular yüklenemedi. Tekrar deneyin."</string>
-    <string name="text_00554b17c432937e" formatted="false">"Duyuru ayrıntıları"</string>
     <string name="text_2428420e407fe2e8" formatted="false">"Toplam "</string>
-    <string name="text_d977c7568cc5201e" formatted="false">"Toplam {0} bildirim · {1} okunmamış"</string>
     <string name="text_52d25a9e30ba94f1" formatted="false">"Hakkında"</string>
-    <string name="text_459c1e980c1c8ce2" formatted="false">"CrossDesk hakkında"</string>
-    <string name="text_390a95b65eb33052" formatted="false">"Hakkında, yeni sürüm mevcut"</string>
     <string name="text_3fd47edce45b3603" formatted="false">"Kapat"</string>
     <string name="text_56a18c93e12fdc4e" formatted="false">"Denetim çubuğunu kapat"</string>
     <string name="text_4eb0565cc4658d7f" formatted="false">"Gizlilik ekranını kapat"</string>
     <string name="text_7d466b69be42fc43" formatted="false">"Netlik ve akıcılığı dengeler. Çözünürlüğü ancak yük uzun süre yüksek kaldığında kademeli olarak düşürür."</string>
     <string name="text_b92421822c213c2b" formatted="false">"Çözünürlük"</string>
     <string name="text_2f9daa828907b93f" formatted="false">"Sil"</string>
-    <string name="text_0e46cdb3442edfba" formatted="false">"Duyuruyu sil"</string>
     <string name="text_f2cf9101bb2d8816" formatted="false">"Kaydı sil"</string>
-    <string name="text_d087671ca7df7f0f" formatted="false">"Bu duyuru silinsin mi?"</string>
-    <string name="text_33e7584cd5c252d7" formatted="false">"Duyuruları yenile"</string>
     <string name="text_8c10e2c1728ddf8e" formatted="false">"Pano"</string>
     <string name="text_517405bc78cc0f2f" formatted="false">"Panoda metin yok"</string>
-    <string name="text_4927a53bcc886afb" formatted="false">"Yükleniyor…"</string>
-    <string name="text_af90a08fec8ee28d" formatted="false">"Daha fazla yükle"</string>
-    <string name="text_a739f24a9fd8a5d9" formatted="false">"Güncelleme öneriliyor"</string>
     <string name="text_861521c9e107c648" formatted="false">"Yerel bağlantı başlatılamadı"</string>
     <string name="text_edecf0ae6e5144f9" formatted="false">"Gönder"</string>
     <string name="text_43b7b60867ca51e7" formatted="false">"Gönder: "</string>
@@ -65,7 +50,6 @@
     <string name="text_ce6c02d19022e016" formatted="false">"Metin gönder"</string>
     <string name="text_2cd0f3be8738a86c" formatted="false">"İptal"</string>
     <string name="text_3687f953cfe85fb8" formatted="false">"Bağlantıyı iptal et"</string>
-    <string name="text_72814b15a6fa152c" formatted="false">"Her bileşen belirtilen açık kaynak lisansına tabidir. Bu lisansların tanıdığı haklar uygulamanın genel kullanım koşullarıyla sınırlanamaz. Kaynak kodunu görüntülemek için internet bağlantısı gerekir."</string>
     <string name="text_e009c148d1890dac" formatted="false">"Toplam"</string>
     <string name="text_81c92013219dd115" formatted="false">"Kabul et ve devam et"</string>
     <string name="text_409696774c9998ce" formatted="false">"Bağlantı arka planda sürüyor. Uzak masaüstüne dönmek için dokunun"</string>
@@ -83,7 +67,6 @@
     <string name="text_22dc6217af77bc37" formatted="false">"Harfler ve rakamlar"</string>
     <string name="text_9ca1cdaf831182e3" formatted="false">"Güvenli depolama veya sertifika başlatılamadı. Tekrar deneyin ya da uygulama verilerini temizleyin"</string>
     <string name="text_c0b3fbff51ccc40b" formatted="false">"Bitti"</string>
-    <string name="text_678328f6f02881c7" formatted="false">"Gizlilik onayını verdikten sonra güncellemeleri denetleyebilirsiniz"</string>
     <string name="text_c4361f9abdba4882" formatted="false">"Gizlilik onayını verdikten sonra bu cihazın kimliği kaydedilir"</string>
     <string name="text_c29b888e357d727d" formatted="false">"Parola kaydedilemedi. Bu bağlantıyı yine de kullanabilirsiniz"</string>
     <string name="text_3f31300a23afb390" formatted="false">"Parolalar bu cihazda Android Keystore kullanılarak şifreli olarak saklanır"</string>
@@ -102,14 +85,12 @@
     <string name="text_c28d86acbedba3b6" formatted="false">"Arka plan bağlantısı etkin. Başka bir uygulamaya geçtiğinizde bağlantı korunur"</string>
     <string name="text_506409ec08cb2a79" formatted="false">"Arka plan bağlantısı etkin. Bildirimden oturuma dönebilir veya bağlantıyı kesebilirsiniz"</string>
     <string name="text_521e65ffc7d0ff2d" formatted="false">"İzin verildi"</string>
-    <string name="text_efdd1a47e4beb2f9" formatted="false">"Okundu"</string>
     <string name="text_1f672b9b18d18e87" formatted="false">"Bağlı: "</string>
     <string name="text_9c05d9d7fa1b0abd" formatted="false">"Sunucuya bağlı"</string>
     <string name="text_f9404bf335bc14cf" formatted="false">"Kare hızı"</string>
     <string name="text_9ae0c69e26db1d6a" formatted="false">"Akıcılık öncelikli"</string>
     <string name="text_df544e46aa4d5c17" formatted="false">"Dengeli"</string>
     <string name="text_3362e8fa7f65cc2f" formatted="false">"Uygulamanın lisans dosyası eksik veya bozuk. Uygulamayı yeniden kurun."</string>
-    <string name="text_3f2904435942cc0f" formatted="false">"Geliştirme sürümü henüz yayımlanmamış değişiklikler içerir. Aşağıdaki bağlantı temel alınan sürümün kaynak kodunu açar."</string>
     <string name="text_4338afaad52ea445" formatted="false">"Kaydı etkinleştir"</string>
     <string name="text_c8bb8255390df3b6" formatted="false">"Gizlilik ekranını aç"</string>
     <string name="text_c6ecaca362ae1c80" formatted="false">"Açık kaynak bileşenleri"</string>
@@ -142,18 +123,12 @@
     <string name="text_09b1395f50589327" formatted="false">"Bağlantı kesilince ana ekrana dönülür"</string>
     <string name="text_a73c0680db0d2e06" formatted="false">"Uzak bağlantı kesilsin mi?"</string>
     <string name="text_a33f3804768e68ee" formatted="false">"Bağlantıyı kes"</string>
-    <string name="text_47ceaf502c5a05d6" formatted="false">"Yeni sürüm"</string>
     <string name="text_78823e6cf1a8afe5" formatted="false">"Yeni sürüm mevcut: v"</string>
-    <string name="text_b7e58b67fa8f7e78" formatted="false">"Yeni sürüm mevcut: v{0}"</string>
-    <string name="text_ef23787ec32c5588" formatted="false">"Okunmamış duyuru yok"</string>
-    <string name="text_dca2c418ac967366" formatted="false">"Okunma durumu bu cihaza kaydedilemedi. Tekrar deneyin."</string>
-    <string name="text_5c92da76360056cc" formatted="false">"Bu duyuru silinemedi. Tekrar deneyin."</string>
     <string name="text_615709dd3129313c" formatted="false">"Uzak bağlantı başlatılamadı"</string>
     <string name="text_a5c4f4ad79a640ae" formatted="false">"Açık kaynak lisansı okunamadı"</string>
     <string name="text_1a13ea5910a0c5e6" formatted="false">"Ekran"</string>
     <string name="text_ffe21a671190323e" formatted="false">"Parolayı göster"</string>
     <string name="text_a94460e8a04f04c5" formatted="false">"Şimdi değil"</string>
-    <string name="text_6d9a7758610a2432" formatted="false">"Duyuru yok"</string>
     <string name="text_0b290c6600d92f43" formatted="false">"Son bağlantılar"</string>
     <string name="text_2388cbc6a486af9f" formatted="false">"Sunucu"</string>
     <string name="text_dfe408e686175095" formatted="false">"Sunucunun TLS sertifikası doğrulanamadı"</string>
@@ -162,9 +137,7 @@
     <string name="text_d270868960e68629" formatted="false">"Sunucu bağlantı noktası"</string>
     <string name="text_7a4e4a6a1b479a52" formatted="false">"Sunucu bağlantısı zaman aşımına uğradı. Sunucu adresini ve ağı kontrol edin"</string>
     <string name="text_f95ea7f4c063eea7" formatted="false">"Etkin değil"</string>
-    <string name="text_c8f7ed6f2186fb98" formatted="false">"Bağlantıyı açacak tarayıcı bulunamadı"</string>
     <string name="text_94bc3d40defef3e9" formatted="false">"İzin verilmedi"</string>
-    <string name="text_4d0680f9efaef147" formatted="false">"Okunmamış"</string>
     <string name="text_d1fcb66a323a16f5" formatted="false">"Sunucuya bağlı değil · Tekrar denemek için dokunun"</string>
     <string name="text_7eea7966c0b746c5" formatted="false">"Bu uygulama, ileri hata düzeltme için CeCILL-C 1.0 lisanslı OpenFEC’i kullanır. Garanti ve sorumluluk sınırlamalarının ayrıntıları için lisansın tamamına bakın."</string>
     <string name="text_c611b4e50b0dbc08" formatted="false">"Bu cihazın kimliği  "</string>
@@ -172,11 +145,8 @@
     <string name="text_fc18a78418c04350" formatted="false">"Bu cihaz yalnızca diğer cihazları kontrol etmek için kullanılır ve erişim parolası yoktur."</string>
     <string name="text_91f15d505770d7a0" formatted="false">"Bu sürümün kaynak kodu ve derleme yönergeleri"</string>
     <string name="text_5b2c8ca2c5a87241" formatted="false">"Bu derleme için kaynak sürüm bilgisi mevcut değil."</string>
-    <string name="text_f0e274aa130e08a2" formatted="false">"Yenilemek için bırakın"</string>
     <string name="text_47077144715b7074" formatted="false">"Derleme yönergeleri"</string>
     <string name="text_837ab2d0b2f4cb98" formatted="false">"Derleme tarifleri ve proje yamaları"</string>
-    <string name="text_921c3b62f1f7d6f4" formatted="false">"Kaynak kodunu görüntüle"</string>
-    <string name="text_fdd1059f10c4b979" formatted="false">"Denetleme başarısız oldu. Daha sonra tekrar deneyin"</string>
     <string name="text_7f68ebad19ba6bcd" formatted="false">"Güncellemeleri denetle"</string>
     <string name="text_4f4d1e704e38c161" formatted="false">"Gizlilik ekranı kapatılıyor…"</string>
     <string name="text_2a05f6fbd3f4436e" formatted="false">"Güvenli bağlantı kuruluyor…"</string>
@@ -232,7 +202,6 @@
     <string name="text_98bb56f75aa477fa" formatted="false">"Sanal fare düğmeleri işaretçiyi takip etsin"</string>
     <string name="text_537f1d58c460e682" formatted="false">"Sanal fareyi sürükle"</string>
     <string name="text_62c199f37bf95869" formatted="false">"Uzak cihazda klavye kısayoluyla gizlilik ekranı kapatıldı. “Kilitle”ye dokunursanız gizlilik ekranı yeniden açılır ve uzak cihazda kısayolla kilit açma engellenir."</string>
-    <string name="text_a569ce729c1d6e19" formatted="false">"Uzak cihazdaki sürüm çok eski. En son sürüme güncelleyin."</string>
     <string name="text_d814476826827b78" formatted="false">"Uzak kodlayıcı"</string>
     <string name="text_488402883e27f6f0" formatted="false">"Uzak cihaza gönderilecek metin"</string>
     <string name="text_c20f7618d330a854" formatted="false">"Video"</string>
@@ -242,7 +211,6 @@
     <string name="text_5e7628f043ce71d0" formatted="false">"Cihaz kimliği kaydedilemedi. Güvenli depolamayı kontrol edin"</string>
     <string name="text_5d35ee0d7945fcbc" formatted="false">"Cihaz kimliği ve kaydetmeyi seçtiğiniz erişim parolaları Android Keystore ile şifrelenir. Bağlantı kayıtları yalnızca bu cihazda saklanır ve cihaz yedeklerine dahil edilmez. Oturum sona erdiğinde pano temizlenir. Uygulamadan ayrıldığınızda oturum resim içinde resim veya bağlantı bildirimi aracılığıyla sürer. Bağlantıyı uygulamadan veya bildirimden kesebilirsiniz."</string>
     <string name="text_df3d58c7d84b85f2" formatted="false">"Ayarlar"</string>
-    <string name="text_4f8771952222a011" formatted="false">"Ayarlar, yeni sürüm mevcut"</string>
     <string name="text_f4f712d5be91721a" formatted="false">"Erişim parolası"</string>
     <string name="text_dd6c465847af1b60" formatted="false">"Erişim parolası yanlış. Yeniden girin"</string>
     <string name="text_defba1d2989bfab4" formatted="false">"Sertifika doğrulanamadı · Tekrar denemek için dokunun"</string>
@@ -258,7 +226,6 @@
     <string name="text_572cf45ba43634b3" formatted="false">"Geri"</string>
     <string name="text_7565f94031582c7c" formatted="false">"Denetim çubuğuna dön"</string>
     <string name="text_55113b6925c362fd" formatted="false">"Henüz bağlantı kaydı yok"</string>
-    <string name="text_3aa527b2106cc987" formatted="false">"Bu duyuru güncellendi veya silindi. Duyuru listesine dönün."</string>
     <string name="text_e357aa9a0fb28c16" formatted="false">"Uzak görev kapatıldı"</string>
     <string name="text_c255841f68096d3b" formatted="false">"Uzak masaüstü"</string>
     <string name="text_133f4c7dabd88b97" formatted="false">"Uzak masaüstü dokunma alanı"</string>
@@ -281,15 +248,11 @@
     <string name="text_39c8af4ccad1b4c1" formatted="false">"Ekranı otomatik döndür"</string>
     <string name="text_f741e0536210eafa" formatted="false">"Bağlantı bildirimi"</string>
     <string name="text_485a26050ce57431" formatted="false">"Bağlantı yöntemi"</string>
-    <string name="text_5a048351a77fe88d" formatted="false">"Sunucuya bağlan"</string>
-    <string name="text_5854c4add7ab0f7a" formatted="false">"En son duyuruları almak için sunucuya bağlanın."</string>
     <string name="text_32cd27b5a72515f3" formatted="false">"Bağlantı zaman aşımına uğradı. Cihaz kimliğini, sunucuyu ve uzak cihazın çevrimiçi olduğunu kontrol edin"</string>
     <string name="text_6edc4b54cc1a9838" formatted="false">"Uzak masaüstüne bağlan"</string>
     <string name="text_d5407b4f3c666681" formatted="false">"Geri sil"</string>
-    <string name="text_e02926784fcedb91" formatted="false">"Duyurular"</string>
     <string name="text_465a092680d132b3" formatted="false">"Bazı önizlemeler temizlenemedi. Tekrar deneyin."</string>
     <string name="text_b8784c8dd5636ff2" formatted="false">"Tekrar dene"</string>
-    <string name="text_a504fb6f162bdb20" formatted="false">"Okunma durumunu kaydetmeyi yeniden dene"</string>
     <string name="text_ff9872a023e3a8aa" formatted="false">"Kilitle"</string>
     <string name="text_864200bbb241e067" formatted="false">"Klavye"</string>
     <string name="text_1f0f014d4177a0cc" formatted="false">"Oku ve izin ver"</string>
@@ -309,7 +272,6 @@
     <string name="text_554e957e8e3c00af" formatted="false">"Gizlilik politikası şu anda okunamıyor. Ağ erişimini reddedin ve uygulamayı yeniden kurun."</string>
     <string name="text_7db2e189ecb01065" formatted="false">"Sesi kapat"</string>
     <string name="text_296c632ec857a0ba" formatted="false">"Ses"</string>
-    <string name="text_0cadb49096a382e0" formatted="false">"Projenin ana sayfası"</string>
     <string name="text_3beca60bd0c654f7" formatted="false">"Önizlemeler uzak bilgisayardaki kişisel veya işle ilgili bilgileri içerebilir. Etkinleştirirseniz her bağlantıda bir ekran görüntüsü bu cihaza kaydedilir ve son bağlantılarda gösterilir. Bu özelliği istediğiniz zaman kapatabilir ve önizlemeleri silebilirsiniz."</string>
     <string name="text_b1c27820fec23edb" formatted="false">"Yüksek"</string>
     <string name="text_844b8cc8dff7c1d8" formatted="false">"Varsayılan"</string>
@@ -469,4 +431,29 @@
     <string name="text_cb448b26e6e4220f" formatted="false">"Bu cihazı başka denetleyiciler kullanıyor"</string>
     <string name="text_03a6c091cc4ad892" formatted="false">"Ekran kilidi isteniyor…"</string>
     <string name="text_e0b8bcd2c9b2d98d" formatted="false">"Ekran kilidi doğrulanamadı. Bağlantı sürüyor."</string>
+    <string name="text_651f274470153a05" formatted="false">"Yazılım güncellemesi"</string>
+    <string name="text_e27c0d10457d5975" formatted="false">"CrossDesk Personal güncellemelerini denetleyin"</string>
+    <string name="text_fb11aa6f29827095" formatted="false">"Denetleniyor…"</string>
+    <string name="text_ac217e4d1ca410f1" formatted="false">"Güncelleme var"</string>
+    <string name="text_8c3b31fa9b1f663d" formatted="false">"Güncelleme var: v{0} (b{1})"</string>
+    <string name="text_fe31585819ad9445" formatted="false">"İndir ve yükle"</string>
+    <string name="text_bf98374647d124a5" formatted="false">"Güncellemeyi yükle"</string>
+    <string name="text_346351b91e4822fe" formatted="false">"Yüklemeye izin ver ve devam et"</string>
+    <string name="text_5bddde0d22ee4a66" formatted="false">"Güncelleme indiriliyor… %{0} ({1} / {2})"</string>
+    <string name="text_c84d736575490075" formatted="false">"Yükleme paketi doğrulanıyor…"</string>
+    <string name="text_7e392bb9d879667c" formatted="false">"Paket doğrulandı ve yüklemeye hazır"</string>
+    <string name="text_b2dddd6fac065e72" formatted="false">"Bu uygulamanın güncelleme yüklemesine izin verin ve devam etmek için geri dönün."</string>
+    <string name="text_4507e6d4440d44e6" formatted="false">"Güncellemeler denetlenemedi. Daha sonra tekrar deneyin."</string>
+    <string name="text_e1dc054c06cad694" formatted="false">"Güncelleme bildirimi geçersiz. Daha sonra tekrar deneyin."</string>
+    <string name="text_33af3f0a19af030a" formatted="false">"Güncelleme sunucusunun sertifikası doğrulanamıyor"</string>
+    <string name="text_127271a5edb73938" formatted="false">"Güncelleme indirilemedi. Daha sonra tekrar deneyin."</string>
+    <string name="text_08b8c29f2e74e6b4" formatted="false">"Paket doğrulanamadı. Geçici dosya silindi."</string>
+    <string name="text_c0d0cf686323ae37" formatted="false">"Paket kimliği, sürümü veya imzası eşleşmiyor. Geçici dosya silindi."</string>
+    <string name="text_191a098de4c95f6e" formatted="false">"Güncellemeyi indirmek için yeterli depolama alanı yok"</string>
+    <string name="text_beee0a29c044bf13" formatted="false">"Sistem yükleyicisi açılamıyor"</string>
+    <string name="text_5916a6c520433a95" formatted="false">"Güncelleme denetimleri ve indirmeler de durur."</string>
+    <string name="text_d774eb83849011ef" formatted="false">"Ayarlara git"</string>
+    <string name="text_3a0b11f9da0bef59" formatted="false">"Kaynak kodu referansı"</string>
+    <string name="text_d07b2359daadaa25" formatted="false">"Her bileşen belirtilen açık kaynak lisansına tabidir. Uygulamanın kullanım koşulları bu lisansların verdiği hakları sınırlamaz."</string>
+    <string name="text_167fd027ab477e5f" formatted="false">"Bu geliştirme derlemesi yayımlanmamış değişiklikler içerir. Kaynak kodu referansı temel revizyonu gösterir."</string>
 </resources>

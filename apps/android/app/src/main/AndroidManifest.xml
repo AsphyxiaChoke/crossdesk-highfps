@@ -10,14 +10,18 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.CAPTURE_KEYBOARD" />
     <!-- Keep physical Back key events (device and scan code) available to the remote controller. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <application android:name=".CrossDeskApplication" android:localeConfig="@xml/locales_config"
         android:enableOnBackInvokedCallback="false"
-        android:theme="@style/AppTheme" android:label="CrossDesk"
+        android:theme="@style/AppTheme" android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher" android:allowBackup="false"
         android:fullBackupContent="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:networkSecurityConfig="@xml/network_security_config"
         android:supportsRtl="false" android:usesCleartextTraffic="false">
+        <provider android:name="cn.crossdesk.mobile.PersonalUpdateApkProvider"
+            android:authorities="${applicationId}.ota.fileprovider"
+            android:exported="false" android:grantUriPermissions="true" />
         <service android:name=".RemoteSessionService" android:exported="false"
             android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"

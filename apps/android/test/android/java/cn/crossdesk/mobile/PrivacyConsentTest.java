@@ -15,6 +15,7 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import java.lang.reflect.Field;
 import java.util.Map;
 
 import static org.junit.Assert.*;
@@ -23,13 +24,22 @@ import static org.junit.Assert.*;
 public class PrivacyConsentTest {
     private SharedPreferences preferences;
     private Map<String,?> saved;
+    private PersonalUpdateManager updates;
+    private Field startupChecked;
+    private boolean previousStartupChecked;
 
-    @Before public void prepare(){
+    @Before public void prepare() throws ReflectiveOperationException {
         Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
         preferences=context.getSharedPreferences("settings",Context.MODE_PRIVATE);saved=preferences.getAll();
         preferences.edit().remove("networkConsent").putString("host","127.0.0.1").putInt("port",1).commit();
+        // 此用例只验证隐私和信令，更新联网门控由独立的环回用例验证。
+        updates=PersonalUpdateManager.get(context);
+        startupChecked=PersonalUpdateManager.class.getDeclaredField("startupChecked");
+        startupChecked.setAccessible(true);
+        previousStartupChecked=startupChecked.getBoolean(updates);
+        startupChecked.setBoolean(updates,true);
     }
-    @After public void restore(){
+    @After public void restore() throws IllegalAccessException {
         SharedPreferences.Editor edit=preferences.edit();
         for(String key:new String[]{"networkConsent","host","port"}){
             edit.remove(key);Object value=saved.get(key);
@@ -38,6 +48,7 @@ public class PrivacyConsentTest {
             else if(value instanceof Integer)edit.putInt(key,(Integer)value);
         }
         edit.commit();
+        if (startupChecked != null) startupChecked.setBoolean(updates,previousStartupChecked);
     }
     private static Object field(MainActivity activity,String name){
         try{var field=MainActivity.class.getDeclaredField(name);field.setAccessible(true);return field.get(activity);}

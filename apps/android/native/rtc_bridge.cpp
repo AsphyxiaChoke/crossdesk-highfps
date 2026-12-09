@@ -6,7 +6,6 @@
 #include <libyuv.h>
 #include <minirtc.h>
 #include <remote_action.h>
-#include <app_version.h>
 #include <stream_names.h>
 #include <display_stream_id.h>
 #include <nlohmann/json.hpp>
@@ -243,8 +242,7 @@ void SignalMessage(const char* data, size_t size, void* user) {
       ctx->owner->Event(11, message);
     return;
   }
-  if (type == "announcements" || type == "announcements_changed") ctx->owner->Event(8, data, size);
-  else if (type == "presence" || type == "presence_update") {
+  if (type == "presence" || type == "presence_update") {
     message["generation"] = generation;
     ctx->owner->Event(9, message);
   }
@@ -463,34 +461,6 @@ extern "C" JNIEXPORT jstring JNICALL JNI_METHOD(nTrustInfo)(
     return env->NewStringUTF(info.c_str());
   } catch (const std::exception&) { return nullptr; }
 }
-extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nValidAppVersion)(
-    JNIEnv* env, jclass, jstring version) {
-  return version && env->GetStringUTFLength(version) < 64 &&
-         crossdesk::IsValidAppVersion(String(env, version));
-}
-extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nHasAppUpdate)(
-    JNIEnv* env, jclass, jstring version, jbyteArray release_json) {
-  if (!release_json) return false;
-  const auto size = env->GetArrayLength(release_json);
-  if (size <= 0 || size > 256 * 1024) return false;
-  std::string data(size, '\0');
-  env->GetByteArrayRegion(release_json, 0, size, reinterpret_cast<jbyte*>(data.data()));
-  if (env->ExceptionCheck()) return false;
-  const auto latest = crossdesk::ParseVersionInfoJSON(data);
-  return latest && crossdesk::AvailableAppUpdate(String(env, version), *latest).has_value();
-}
-extern "C" JNIEXPORT jstring JNICALL JNI_METHOD(nCheckMobileUpdate)(
-    JNIEnv* env, jclass, jstring version, jbyteArray release_json) {
-  if (!version || !release_json) return nullptr;
-  const auto size = env->GetArrayLength(release_json);
-  if (size <= 0 || size > 256 * 1024) return nullptr;
-  std::string data(size, '\0');
-  env->GetByteArrayRegion(release_json, 0, size, reinterpret_cast<jbyte*>(data.data()));
-  if (env->ExceptionCheck()) return nullptr;
-  const auto result = crossdesk::CheckPlatformAppUpdate(
-      String(env, version), data, "android-arm64");
-  return result ? env->NewStringUTF(result->c_str()) : nullptr;
-}
 extern "C" JNIEXPORT jlong JNICALL JNI_METHOD(nCreate)(
     JNIEnv* env, jclass, jobject owner, jstring host, jint port, jstring identity,
     jstring log_path, jstring certificates, jstring trust_key, jboolean controller_only) {
@@ -534,8 +504,6 @@ extern "C" JNIEXPORT jlong JNICALL JNI_METHOD(nCreate)(
     auto params = Parameters(s.get(), false);
     s->identity = mobile_controller::CreateIdPeer(params, s->proxy, s->proxy_remote_session);
     MiniRtcSetDiagnosticDirectory(s->identity, (std::filesystem::path(s->log_path).parent_path() / "diagnostics").c_str());
-    const auto announcement_cache = std::filesystem::path(s->log_path).parent_path() / "announcement_catalog";
-    MiniRtcSetAnnouncementCacheDirectory(s->identity, announcement_cache.c_str());
     if (!s->identity || MiniRtcInit(s->identity) != 0) return 0;
     return reinterpret_cast<jlong>(s.release());
   } catch (const std::exception&) { return 0; }
@@ -754,20 +722,6 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nPumpFiles)(JNIEnv*, jclass, jl
   if (!s || s->stopping) return false;
   s->files.Pump();
   return s->files.Sending();
-}
-extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nAnnouncementRequest)(
-    JNIEnv* env, jclass, jlong handle, jbyteArray data) {
-  auto* s = From(handle);
-  if (!s || !s->identity || s->stopping || !data) return false;
-  const auto size = env->GetArrayLength(data);
-  if (size <= 0 || size > 4096) return false;
-  std::string bytes(size, '\0');
-  env->GetByteArrayRegion(data, 0, size, reinterpret_cast<jbyte*>(bytes.data()));
-  if (env->ExceptionCheck()) return false;
-  auto message = json::parse(bytes, nullptr, false);
-  if (!message.is_object() || !message.contains("type") ||
-      !message["type"].is_string() || message["type"] != "announcements_list") return false;
-  return MiniRtcSendSignalMessage(s->identity, bytes.data(), bytes.size()) == 0;
 }
 extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nPresenceRequest)(
     JNIEnv* env, jclass, jlong handle, jbyteArray data) {

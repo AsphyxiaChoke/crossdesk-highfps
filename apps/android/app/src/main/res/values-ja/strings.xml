@@ -11,7 +11,6 @@
     <string name="text_23ebae95d26dfe5e" formatted="false">" 台のデバイス"</string>
     <string name="text_a7f4dfd234a43b16" formatted="false">" 記事 ・ "</string>
     <string name="text_2c894057fc526576" formatted="false">" 未読項目"</string>
-    <string name="text_d0ac753c6681e578" formatted="false">"CrossDeskリモート接続"</string>
     <string name="text_0991c6fc1de4ffd6" formatted="false">"GNU GPL バージョン 3"</string>
     <string name="text_5ae7dc4079223967" formatted="false">"OpenFEC通知"</string>
     <string name="text_69ad29820a259526" formatted="false">"OpenFECライセンスとソース"</string>
@@ -20,10 +19,8 @@
     <string name="text_ef813fec7d6d8a3b" formatted="false">"ターンリレー"</string>
     <string name="text_ebede975edd52aee" formatted="false">"{0}送信失敗"</string>
     <string name="text_b3ffb6e982ecf5df" formatted="false">"デバイス数: {0}"</string>
-    <string name="text_fc66a78b9e27fecf" formatted="false">"{0}の未読アイテム"</string>
     <string name="text_dcb59cdcf66150a1" formatted="false">"{0}、受信{1}、送信{2}、パケットロス率{3}"</string>
     <string name="text_01965b3249458d01" formatted="false">"● 接続されました"</string>
-    <string name="text_eb4236fe6a926a5a" formatted="false">"プルダウンして更新します"</string>
     <string name="text_37772187ab854191" formatted="false">"損失率"</string>
     <string name="text_a567bdaa11367f26" formatted="false">"中"</string>
     <string name="text_e6ff95a9fe6acc7f" formatted="false">"画像を滑らかに保つことを優先し、帯域幅やエンコード圧力が高い場合には、より積極的に解像度を下げます。"</string>
@@ -34,29 +31,17 @@
     <string name="text_3bcdcd330bb3044c" formatted="false">"リモート画面のプレビューを保存する"</string>
     <string name="text_0f197074373e38fd" formatted="false">"リモート画面のプレビューを保存しますか?"</string>
     <string name="text_71ca53f95a8484da" formatted="false">"信号接続が中断されました。再接続してください。"</string>
-    <string name="text_231cbc4337c5a60c" formatted="false">"すべて既読にする"</string>
-    <string name="text_789f22a8b1b34797" formatted="false">"お知らせを読み込めませんでした。再試行してください。"</string>
-    <string name="text_00554b17c432937e" formatted="false">"発表内容"</string>
     <string name="text_2428420e407fe2e8" formatted="false">"合計 "</string>
-    <string name="text_d977c7568cc5201e" formatted="false">"合計{0}個のアイテム ·{1}個の未読アイテム"</string>
     <string name="text_52d25a9e30ba94f1" formatted="false">"概要"</string>
-    <string name="text_459c1e980c1c8ce2" formatted="false">"CrossDesk について"</string>
-    <string name="text_390a95b65eb33052" formatted="false">"について、新しいバージョンがあります"</string>
     <string name="text_3fd47edce45b3603" formatted="false">"閉じる"</string>
     <string name="text_56a18c93e12fdc4e" formatted="false">"コントロールバーを閉じる"</string>
     <string name="text_4eb0565cc4658d7f" formatted="false">"プライバシー画面を無効にする"</string>
     <string name="text_7d466b69be42fc43" formatted="false">"明瞭さと滑らかさのバランスを保ち、一定の圧力下で解像度を徐々に低下させるだけです。"</string>
     <string name="text_b92421822c213c2b" formatted="false">"解像度"</string>
     <string name="text_2f9daa828907b93f" formatted="false">"削除"</string>
-    <string name="text_0e46cdb3442edfba" formatted="false">"お知らせの削除"</string>
     <string name="text_f2cf9101bb2d8816" formatted="false">"レコードの削除"</string>
-    <string name="text_d087671ca7df7f0f" formatted="false">"このお知らせを削除しますか?"</string>
-    <string name="text_33e7584cd5c252d7" formatted="false">"リフレッシュのお知らせ"</string>
     <string name="text_8c10e2c1728ddf8e" formatted="false">"クリップボード"</string>
     <string name="text_517405bc78cc0f2f" formatted="false">"クリップボードにテキストがありません"</string>
-    <string name="text_4927a53bcc886afb" formatted="false">"読み込み中…"</string>
-    <string name="text_af90a08fec8ee28d" formatted="false">"さらに読み込む"</string>
-    <string name="text_a739f24a9fd8a5d9" formatted="false">"更新のご案内"</string>
     <string name="text_861521c9e107c648" formatted="false">"ネイティブ接続の初期化に失敗しました"</string>
     <string name="text_edecf0ae6e5144f9" formatted="false">"送信"</string>
     <string name="text_43b7b60867ca51e7" formatted="false">"送信 "</string>
@@ -65,7 +50,6 @@
     <string name="text_ce6c02d19022e016" formatted="false">"テキストを送信する"</string>
     <string name="text_2cd0f3be8738a86c" formatted="false">"キャンセル"</string>
     <string name="text_3687f953cfe85fb8" formatted="false">"接続をキャンセルする"</string>
-    <string name="text_72814b15a6fa152c" formatted="false">"各コンポーネントは、リストされているオープン ソース ライセンスの対象となり、付与された権利は、このアプリケーションの一般的な使用条件の対象ではありません。ソース コードを表示するには、インターネット接続が必要です。"</string>
     <string name="text_e009c148d1890dac" formatted="false">"合計"</string>
     <string name="text_81c92013219dd115" formatted="false">"同意して続行"</string>
     <string name="text_409696774c9998ce" formatted="false">"バックグラウンドで接続を維持し、クリックしてリモート デスクトップに戻ります"</string>
@@ -83,7 +67,6 @@
     <string name="text_22dc6217af77bc37" formatted="false">"英数字"</string>
     <string name="text_9ca1cdaf831182e3" formatted="false">"安全なストレージまたは証明書の初期化に失敗しました。再試行するか、アプリケーション データをクリアしてください。"</string>
     <string name="text_c0b3fbff51ccc40b" formatted="false">"完了"</string>
-    <string name="text_678328f6f02881c7" formatted="false">"プライバシー認証を完了すると、アップデートを確認できます"</string>
     <string name="text_c4361f9abdba4882" formatted="false">"プライバシー認証完了後、ローカル ID を登録します"</string>
     <string name="text_c29b888e357d727d" formatted="false">"パスワードの保存に失敗しました。この接続はまだ使用できます"</string>
     <string name="text_3f31300a23afb390" formatted="false">"パスワードは暗号化されてネイティブ Android キーストアに保存されます"</string>
@@ -102,14 +85,12 @@
     <string name="text_c28d86acbedba3b6" formatted="false">"バックグラウンドキープアライブが有効になり、アプリケーションを切り替えて接続を維持し続けることができます。"</string>
     <string name="text_506409ec08cb2a79" formatted="false">"バックグラウンドキープアライブを有効にして、接続通知を返すか接続を切断することができます"</string>
     <string name="text_521e65ffc7d0ff2d" formatted="false">"許可済み"</string>
-    <string name="text_efdd1a47e4beb2f9" formatted="false">"読む"</string>
     <string name="text_1f672b9b18d18e87" formatted="false">"接続されました "</string>
     <string name="text_9c05d9d7fa1b0abd" formatted="false">"サーバーに接続しました"</string>
     <string name="text_f9404bf335bc14cf" formatted="false">"フレームレート"</string>
     <string name="text_9ae0c69e26db1d6a" formatted="false">"滑らかさ"</string>
     <string name="text_df544e46aa4d5c17" formatted="false">"バランス"</string>
     <string name="text_3362e8fa7f65cc2f" formatted="false">"アプリケーション内のライセンス ファイルが見つからないか破損しています。アプリケーションを再インストールしてください。"</string>
-    <string name="text_3f2904435942cc0f" formatted="false">"開発バージョンには、まだリリースされていない修正が含まれています。以下のリンクは基本バージョンのソースコードです。"</string>
     <string name="text_4338afaad52ea445" formatted="false">"保存を有効にする"</string>
     <string name="text_c8bb8255390df3b6" formatted="false">"プライバシー画面を有効にする"</string>
     <string name="text_c6ecaca362ae1c80" formatted="false">"オープンソースコンポーネント"</string>
@@ -142,18 +123,12 @@
     <string name="text_09b1395f50589327" formatted="false">"切断後ホームページに戻ります"</string>
     <string name="text_a73c0680db0d2e06" formatted="false">"リモート接続を切断しますか?"</string>
     <string name="text_a33f3804768e68ee" formatted="false">"切断"</string>
-    <string name="text_47ceaf502c5a05d6" formatted="false">"新しいバージョン"</string>
     <string name="text_78823e6cf1a8afe5" formatted="false">"利用可能な新しいバージョン: v"</string>
-    <string name="text_b7e58b67fa8f7e78" formatted="false">"利用可能な新しいバージョン: v{0}"</string>
-    <string name="text_ef23787ec32c5588" formatted="false">"未読のお知らせはありません"</string>
-    <string name="text_dca2c418ac967366" formatted="false">"読み取りステータスをローカルに保存できません。もう一度試してください。"</string>
-    <string name="text_5c92da76360056cc" formatted="false">"このお知らせは削除できません。もう一度試してください。"</string>
     <string name="text_615709dd3129313c" formatted="false">"リモート接続を開始できません"</string>
     <string name="text_a5c4f4ad79a640ae" formatted="false">"オープンソースライセンスを読み取れません"</string>
     <string name="text_1a13ea5910a0c5e6" formatted="false">"ディスプレイ"</string>
     <string name="text_ffe21a671190323e" formatted="false">"パスワードを表示"</string>
     <string name="text_a94460e8a04f04c5" formatted="false">"今は同意しない"</string>
-    <string name="text_6d9a7758610a2432" formatted="false">"アナウンスはありません"</string>
     <string name="text_0b290c6600d92f43" formatted="false">"最近の接続"</string>
     <string name="text_2388cbc6a486af9f" formatted="false">"サーバー"</string>
     <string name="text_dfe408e686175095" formatted="false">"ServerTLS証明書の検証に失敗しました"</string>
@@ -162,9 +137,7 @@
     <string name="text_d270868960e68629" formatted="false">"サーバーポート"</string>
     <string name="text_7a4e4a6a1b479a52" formatted="false">"サーバー接続がタイムアウトしました。サーバーのアドレスとネットワークを確認してください。"</string>
     <string name="text_f95ea7f4c063eea7" formatted="false">"有効ではありません"</string>
-    <string name="text_c8f7ed6f2186fb98" formatted="false">"リンクを開くブラウザが見つかりませんでした"</string>
     <string name="text_94bc3d40defef3e9" formatted="false">"無許可"</string>
-    <string name="text_4d0680f9efaef147" formatted="false">"未読"</string>
     <string name="text_d1fcb66a323a16f5" formatted="false">"サーバーが接続されていません · クリックして再試行してください"</string>
     <string name="text_7eea7966c0b746c5" formatted="false">"このアプリケーションは、限定保証を提供し、責任を制限するCeCILL-C 1.0 に基づく前方誤り訂正にOpenFECを使用します。詳細については、完全なライセンスを参照してください。"</string>
     <string name="text_c611b4e50b0dbc08" formatted="false">"ローカルID "</string>
@@ -172,11 +145,8 @@
     <string name="text_fc18a78418c04350" formatted="false">"この端末は他の端末を操作するためのもので、アクセスパスワードはありません。"</string>
     <string name="text_91f15d505770d7a0" formatted="false">"このバージョンのソース コードとビルド手順"</string>
     <string name="text_5b2c8ca2c5a87241" formatted="false">"このビルドではソース リビジョンが利用できません。"</string>
-    <string name="text_f0e274aa130e08a2" formatted="false">"放してリフレッシュ"</string>
     <string name="text_47077144715b7074" formatted="false">"組み立て説明書"</string>
     <string name="text_837ab2d0b2f4cb98" formatted="false">"ビルドレシピとプロジェクトパッチ"</string>
-    <string name="text_921c3b62f1f7d6f4" formatted="false">"ソースコードを表示する"</string>
-    <string name="text_fdd1059f10c4b979" formatted="false">"チェックに失敗しました。後でもう一度試してください。"</string>
     <string name="text_7f68ebad19ba6bcd" formatted="false">"アップデートを確認する"</string>
     <string name="text_4f4d1e704e38c161" formatted="false">"プライバシー画面を閉じています…"</string>
     <string name="text_2a05f6fbd3f4436e" formatted="false">"安全な接続を確立中…"</string>
@@ -232,7 +202,6 @@
     <string name="text_98bb56f75aa477fa" formatted="false">"仮想マウスのボタンをポインタに追従させる"</string>
     <string name="text_537f1d58c460e682" formatted="false">"仮想マウスをドラッグ"</string>
     <string name="text_62c199f37bf95869" formatted="false">"ローカル ショートカットを使用してリモート プライバシー画面のロックが解除されました。再度ロックするとプライバシーが回復され、ローカル ショートカットのロック解除が無効になります。"</string>
-    <string name="text_a569ce729c1d6e19" formatted="false">"管理されているバージョンが低すぎるため、最新バージョンにアップグレードしてください。"</string>
     <string name="text_d814476826827b78" formatted="false">"リモートエンコーダー"</string>
     <string name="text_488402883e27f6f0" formatted="false">"相手側に送信するテキスト"</string>
     <string name="text_c20f7618d330a854" formatted="false">"ビデオ"</string>
@@ -242,7 +211,6 @@
     <string name="text_5e7628f043ce71d0" formatted="false">"デバイス ID を保存できませんでした。安全なストレージを確認してください。"</string>
     <string name="text_5d35ee0d7945fcbc" formatted="false">"デバイス ID と選択された保存されたアクセス パスワードは、Android キーストアを使用して暗号化されます。接続記録はローカルにのみ保存され、デバイスのバックアップには含まれません。クリップボードの内容はセッションが終了するとクリアされます。アプリを終了した後もピクチャーインピクチャーまたは接続された通知でセッションを維持し、アプリまたは通知内で切断します。"</string>
     <string name="text_df3d58c7d84b85f2" formatted="false">"設定"</string>
-    <string name="text_4f8771952222a011" formatted="false">"設定、新しいバージョンがあります"</string>
     <string name="text_f4f712d5be91721a" formatted="false">"アクセスパスワード"</string>
     <string name="text_dd6c465847af1b60" formatted="false">"アクセスパスワードが間違っていますので、再度入力してください。"</string>
     <string name="text_defba1d2989bfab4" formatted="false">"証明書の検証に失敗しました · クリックして再試行してください"</string>
@@ -258,7 +226,6 @@
     <string name="text_572cf45ba43634b3" formatted="false">"戻る"</string>
     <string name="text_7565f94031582c7c" formatted="false">"コントロールバーに戻る"</string>
     <string name="text_55113b6925c362fd" formatted="false">"まだ接続実績がありません"</string>
-    <string name="text_3aa527b2106cc987" formatted="false">"このお知らせは更新または削除されました。表示するにはお知らせリストに戻ってください。"</string>
     <string name="text_e357aa9a0fb28c16" formatted="false">"リモートタスクが終了しました"</string>
     <string name="text_c255841f68096d3b" formatted="false">"リモートデスクトップ"</string>
     <string name="text_133f4c7dabd88b97" formatted="false">"リモートデスクトップタッチエリア"</string>
@@ -281,15 +248,11 @@
     <string name="text_39c8af4ccad1b4c1" formatted="false">"画面の自動回転"</string>
     <string name="text_f741e0536210eafa" formatted="false">"接続プロンプト"</string>
     <string name="text_485a26050ce57431" formatted="false">"接続方法"</string>
-    <string name="text_5a048351a77fe88d" formatted="false">"サーバーに接続する"</string>
-    <string name="text_5854c4add7ab0f7a" formatted="false">"サーバーに接続して最新のお知らせを取得します。"</string>
     <string name="text_32cd27b5a72515f3" formatted="false">"接続がタイムアウトしました。デバイス ID、サーバー、リモートのオンライン ステータスを確認してください。"</string>
     <string name="text_6edc4b54cc1a9838" formatted="false">"リモートデスクトップに接続する"</string>
     <string name="text_d5407b4f3c666681" formatted="false">"バックスペース"</string>
-    <string name="text_e02926784fcedb91" formatted="false">"お知らせ"</string>
     <string name="text_465a092680d132b3" formatted="false">"一部のプレビューをクリアできませんでした。もう一度お試しください。"</string>
     <string name="text_b8784c8dd5636ff2" formatted="false">"もう一度お試しください"</string>
-    <string name="text_a504fb6f162bdb20" formatted="false">"読み取りステータスの保存をリトライする"</string>
     <string name="text_ff9872a023e3a8aa" formatted="false">"ロック"</string>
     <string name="text_864200bbb241e067" formatted="false">"キーボード"</string>
     <string name="text_1f0f014d4177a0cc" formatted="false">"読んで承認する"</string>
@@ -309,7 +272,6 @@
     <string name="text_554e957e8e3c00af" formatted="false">"一時的にプライバシーポリシーが閲覧できなくなります。インターネットへの接続を拒否し、アプリケーションを再インストールしてください。"</string>
     <string name="text_7db2e189ecb01065" formatted="false">"ミュート"</string>
     <string name="text_296c632ec857a0ba" formatted="false">"オーディオ"</string>
-    <string name="text_0cadb49096a382e0" formatted="false">"プロジェクトWebサイト"</string>
     <string name="text_3beca60bd0c654f7" formatted="false">"プレビューには、リモート コンピューターからの個人情報または仕事情報が含まれる場合があります。オンにすると、接続するたびにマシンに写真が自動的に保存され、最近の接続で表示されます。いつでも閉じてクリアできます。"</string>
     <string name="text_b1c27820fec23edb" formatted="false">"高"</string>
     <string name="text_844b8cc8dff7c1d8" formatted="false">"デフォルト"</string>
@@ -469,4 +431,29 @@
     <string name="text_cb448b26e6e4220f" formatted="false">"他の操作端末がこのデバイスを使用中です"</string>
     <string name="text_03a6c091cc4ad892" formatted="false">"画面ロックを要求中…"</string>
     <string name="text_e0b8bcd2c9b2d98d" formatted="false">"ロックを確認できませんでした。接続は継続しています。"</string>
+    <string name="text_651f274470153a05" formatted="false">"ソフトウェアアップデート"</string>
+    <string name="text_e27c0d10457d5975" formatted="false">"自用版のアップデートを確認できます"</string>
+    <string name="text_fb11aa6f29827095" formatted="false">"確認中…"</string>
+    <string name="text_ac217e4d1ca410f1" formatted="false">"アップデートがあります"</string>
+    <string name="text_8c3b31fa9b1f663d" formatted="false">"アップデートあり：v{0} (b{1})"</string>
+    <string name="text_fe31585819ad9445" formatted="false">"ダウンロードしてインストール"</string>
+    <string name="text_bf98374647d124a5" formatted="false">"アップデートをインストール"</string>
+    <string name="text_346351b91e4822fe" formatted="false">"インストールを許可して続ける"</string>
+    <string name="text_5bddde0d22ee4a66" formatted="false">"アップデートをダウンロード中… {0}%（{1} / {2}）"</string>
+    <string name="text_c84d736575490075" formatted="false">"インストールパッケージを検証中…"</string>
+    <string name="text_7e392bb9d879667c" formatted="false">"検証済みのパッケージをインストールできます"</string>
+    <string name="text_b2dddd6fac065e72" formatted="false">"このアプリからのインストールを許可してから戻ってください。"</string>
+    <string name="text_4507e6d4440d44e6" formatted="false">"アップデートを確認できませんでした。後でもう一度お試しください。"</string>
+    <string name="text_e1dc054c06cad694" formatted="false">"アップデート情報が無効です。後でもう一度お試しください。"</string>
+    <string name="text_33af3f0a19af030a" formatted="false">"アップデートサーバーの証明書を検証できません"</string>
+    <string name="text_127271a5edb73938" formatted="false">"アップデートをダウンロードできませんでした。後でもう一度お試しください。"</string>
+    <string name="text_08b8c29f2e74e6b4" formatted="false">"パッケージを検証できなかったため、一時ファイルを削除しました。"</string>
+    <string name="text_c0d0cf686323ae37" formatted="false">"パッケージ名、バージョン、署名のいずれかが一致しないため、一時ファイルを削除しました。"</string>
+    <string name="text_191a098de4c95f6e" formatted="false">"空き容量が不足しているため、ダウンロードできません"</string>
+    <string name="text_beee0a29c044bf13" formatted="false">"システムのインストーラーを開けませんでした"</string>
+    <string name="text_5916a6c520433a95" formatted="false">"アップデートの確認とダウンロードも停止します。"</string>
+    <string name="text_d774eb83849011ef" formatted="false">"設定を開く"</string>
+    <string name="text_3a0b11f9da0bef59" formatted="false">"ソースコードの出典"</string>
+    <string name="text_d07b2359daadaa25" formatted="false">"各コンポーネントには記載のオープンソースライセンスが適用されます。アプリの利用規約は各ライセンスが付与する権利を制限しません。"</string>
+    <string name="text_167fd027ab477e5f" formatted="false">"この開発ビルドには未公開の変更が含まれます。ソースコードの出典はベースのリビジョンを示しています。"</string>
 </resources>
