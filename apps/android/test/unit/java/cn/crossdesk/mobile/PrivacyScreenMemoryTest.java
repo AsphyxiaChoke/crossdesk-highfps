@@ -23,26 +23,23 @@ public class PrivacyScreenMemoryTest {
                 .put("reason", "").put("local_unlock_revision", unlockRevision));
     }
 
-    private Boolean status(int state, long revision, boolean supported, long unlockRevision, long receivedAt, long now) {
+    private void status(int state, long revision, boolean supported, long unlockRevision) {
         boolean unlocked = screen.received && (int)(unlockRevision - screen.localUnlockRevision) > 0;
-        assertTrue(screen.receive(report(state, revision, supported, unlockRevision), receivedAt));
-        return memory.observe(screen, unlocked, screen.desktopAvailable, now);
+        assertTrue(screen.receive(report(state, revision, supported, unlockRevision), NOW, memory.canConfirmPending()));
+        memory.observe(screen, unlocked, NOW);
     }
 
-    private void status(int state, long revision) { assertNull(status(state, revision, true, 0, NOW, NOW)); }
+    private void status(int state, long revision) { status(state, revision, true, 0); }
 
     private boolean restores(Boolean choice) { return memory.shouldRestore(choice, true, false, screen, NOW); }
 
-    private void windows(boolean known, boolean others) { memory.hostInformation("windows", known, others); }
-
     @Test public void restoreRequiresSavedOnConnectedControlFreshOffAndInteractiveHost() {
         assertFalse(restores(true));
-        windows(true, false);
+        memory.hostInformation("windows");
         memory.firstFrame();
         status(1, 20);
         assertFalse(restores(true));
         memory.interactiveStage("credential-ui");
-        memory.interactiveStage("");
         assertFalse(restores(true));
         memory.interactiveStage("user-desktop");
         assertFalse(restores(null));
@@ -50,172 +47,161 @@ public class PrivacyScreenMemoryTest {
         assertFalse(memory.shouldRestore(true, false, false, screen, NOW));
         assertFalse(memory.shouldRestore(true, true, true, screen, NOW));
         assertFalse(memory.shouldRestore(true, true, false, screen, NOW + 5001));
-        assertNull(status(1, 20, false, 0, NOW, NOW));
+        status(1, 20, false, 0);
         assertFalse(restores(true));
         status(1, 20);
         screen.pending = true;
         assertFalse(restores(true));
         screen.pending = false;
         assertTrue(restores(true));
-        memory.automaticRequested();
+        memory.finishRestoration();
         status(1, 20);
         assertFalse(restores(true));
     }
 
-    @Test public void frameMakesNonWindowsReadyAndNewSessionCanRestoreIndependently() {
-        memory.hostInformation("macos", true, false);
+    @Test public void windowsEmptyNullAndUnknownStagesInvalidatePreviousDesktopUntilNewReport() {
+        memory.hostInformation("windows");
+        memory.firstFrame();
+        memory.interactiveStage("user-desktop");
+        for (String stage : new String[]{"", null, "future-stage"}) {
+            assertTrue(memory.canConfirmPending());
+            memory.interactiveStage(stage);
+            assertFalse(memory.canConfirmPending());
+            status(1, 21);
+            assertFalse(restores(true));
+            memory.interactiveStage("user-desktop");
+            assertTrue(restores(true));
+        }
+        memory.finishRestoration();
+        status(1, 22);
+        assertFalse(restores(true));
+    }
+
+    @Test public void invalidWindowsStageDoesNotConfirmPendingCommand() {
+        memory.hostInformation("windows");
+        memory.interactiveStage("user-desktop");
+        status(1, 20);
+        assertTrue(screen.begin(NOW) > 0);
+        memory.finishRestoration();
+        memory.interactiveStage(null);
+        status(3, 21);
+        assertTrue(screen.pending);
+        memory.interactiveStage("user-desktop");
+        status(3, 21);
+        assertFalse(screen.pending);
+        assertFalse(restores(true));
+    }
+
+    @Test public void firstFrameMakesNonWindowsReadyOnlyWithoutStageReports() {
         status(1, 1);
         assertFalse(restores(true));
         memory.firstFrame();
-        assertTrue(restores(true));
-        memory.automaticRequested();
+        memory.hostInformation("unknown");
         assertFalse(restores(true));
-        PrivacyScreenMemory next = new PrivacyScreenMemory();
-        next.hostInformation("macos", true, false);
-        next.firstFrame();
-        assertFalse(next.shouldRestore(true, true, false, new RemotePrivacyScreen(), NOW));
-        assertTrue(next.shouldRestore(true, true, false, screen, NOW));
+        assertFalse(memory.canConfirmPending());
+        memory.hostInformation("macos");
+        assertTrue(restores(true));
+        memory.interactiveStage("secure-desktop");
+        memory.interactiveStage("");
+        assertFalse(restores(true));
     }
 
     @Test public void existingProtectionAndPhysicalUnlockNeverAutoReopenInThisSession() {
-        windows(true, false);
+        memory.hostInformation("windows");
         memory.interactiveStage("user-desktop");
         status(3, 20);
         status(1, 21);
         assertFalse(restores(true));
-
         PrivacyScreenMemory unlocked = new PrivacyScreenMemory();
-        unlocked.hostInformation("windows", true, false);
+        unlocked.hostInformation("windows");
         unlocked.interactiveStage("user-desktop");
-        unlocked.observe(screen, true, true, NOW);
+        unlocked.observe(screen, true, NOW);
         assertFalse(unlocked.shouldRestore(true, true, false, screen, NOW));
     }
 
-    @Test public void manualPersistsOnlyNewerMatchingTerminalAfterSubmission() {
-        windows(true, false);
-        status(1, 20);
-        memory.manualRequest(1, true, screen, NOW);
-        memory.submitted(1, true);
-        status(1, 20);
-        assertFalse(screen.receive(report(3, 19, true, 0), NOW));
-        assertFalse(screen.receive(new JSONObject().put("type", 10), NOW));
-        status(2, 21);
-        assertEquals(Boolean.TRUE, status(3, 22, true, 0, NOW, NOW));
-        status(3, 22);
-        memory.manualRequest(2, false, screen, NOW);
-        memory.submitted(2, true);
-        status(4, 23);
-        assertEquals(Boolean.FALSE, status(1, 24, true, 0, NOW, NOW));
-        assertFalse(restores(true));
-    }
-
-    @Test public void wrongRequestPrematureStatusAndSendFailureDoNotPersist() {
-        windows(true, false);
-        status(1, 20);
-        memory.manualRequest(1, true, screen, NOW);
-        memory.submitted(9, true);
-        status(2, 21);
-        memory.submitted(1, true);
-        status(3, 22);
-        memory.manualRequest(2, false, screen, NOW);
-        memory.submitted(2, false);
-        status(1, 23);
-        memory.manualRequest(3, true, screen, NOW);
-        memory.submitted(3, true);
-        status(1, 24);
-        status(3, 25);
-    }
-
-    @Test public void ambiguousMissingOrOtherControllerNeverPersistsEvenIfItLeaves() {
-        status(1, 1);
-        windows(false, false);
-        memory.manualRequest(1, true, screen, NOW);
-        memory.submitted(1, true);
-        windows(true, false);
-        status(3, 2);
-        memory.manualRequest(2, false, screen, NOW);
-        memory.submitted(2, true);
-        windows(true, true);
-        windows(true, false);
-        status(1, 3);
-    }
-
-    @Test public void rejectionUnsupportedTimeoutStaleAndLocalUnlockCancelPersistence() {
-        windows(true, false);
-        status(1, 1);
-        memory.manualRequest(1, true, screen, NOW);
-        memory.submitted(1, true);
-        status(5, 2);
-        status(1, 3);
-        memory.manualRequest(2, true, screen, NOW);
-        memory.submitted(2, true);
-        assertNull(status(0, 3, false, 0, NOW, NOW));
-        status(3, 4);
-        memory.manualRequest(3, false, screen, NOW);
-        memory.submitted(3, true);
-        assertNull(status(1, 5, true, 0, NOW, NOW + 5001));
-        memory.manualRequest(4, true, screen, NOW);
-        memory.submitted(4, true);
-        assertNull(status(3, 6, true, 0, NOW + 15000, NOW + 15000));
-        memory.manualRequest(5, false, screen, NOW);
-        memory.submitted(5, true);
-        assertNull(status(1, 7, true, 1, NOW, NOW));
-    }
-
-    @Test public void relockViewOnlyDesktopTransitionAndAnotherSessionDoNotSave() {
-        windows(true, false);
-        status(1, 1);
-        memory.manualRequest(1, null, screen, NOW);
-        memory.submitted(1, true);
-        status(3, 2);
-        memory.manualRequest(2, false, screen, NOW);
-        memory.submitted(2, true);
-        memory.cancelManual();
-        status(1, 3);
-        memory.manualRequest(3, true, screen, NOW);
-        memory.submitted(3, true);
-        memory.interactiveStage("secure-desktop");
+    @Test public void secondControllersMatchingBroadcastCannotWriteDevicePreference() {
+        Profile profile = new Profile();
+        memory.hostInformation("windows");
         memory.interactiveStage("user-desktop");
-        status(3, 4);
-        memory.manualRequest(4, false, screen, NOW);
-        memory.submitted(4, true);
-        PrivacyScreenMemory next = new PrivacyScreenMemory();
-        next.hostInformation("windows", true, false);
-        RemotePrivacyScreen freshScreen = new RemotePrivacyScreen();
-        assertTrue(freshScreen.receive(report(1, 5, true, 0), NOW));
-        assertNull(next.observe(freshScreen, false, true, NOW));
+        status(1, 20);
+        assertTrue(screen.begin(NOW) > 0);
+        memory.finishRestoration();
+        // A 已发出人工请求，B 随后开启保护；A 没有收到新的控制端数量快照。
+        status(2, 21);
+        status(3, 22);
+        assertTrue(screen.enabled(NOW));
+        assertFalse(screen.pending);
+        assertNull(RecentConnections.privacyScreenChoice(profile.preferences));
+        assertEquals(0, profile.writes);
+        RecentConnections.setPrivacyScreenChoice(profile.preferences, false);
+        status(1, 23, true, 1);
+        assertEquals(Boolean.FALSE, RecentConnections.privacyScreenChoice(profile.preferences));
+        assertEquals(1, profile.writes);
     }
 
-    @Test public void privacyChoiceIsTriStateAndProfileSeparatesServersDevicesAndLan() {
-        Map<String, Map<String, Boolean>> profiles = new HashMap<>();
+    @Test public void deviceSettingSetClearAndNewSessionRestoreAreIndependent() {
+        Profile profile = new Profile();
+        assertNull(RecentConnections.privacyScreenChoice(profile.preferences));
+        RecentConnections.setPrivacyScreenChoice(profile.preferences, true);
+        assertEquals(Boolean.TRUE, RecentConnections.privacyScreenChoice(profile.preferences));
+        for (int session = 0; session < 2; ++session) {
+            PrivacyScreenMemory next = new PrivacyScreenMemory();
+            RemotePrivacyScreen current = new RemotePrivacyScreen();
+            next.hostInformation("windows");
+            next.interactiveStage("user-desktop");
+            assertFalse(next.shouldRestore(true, true, false, current, NOW));
+            assertTrue(current.receive(report(1, 1, true, 0), NOW, next.canConfirmPending()));
+            assertTrue(next.shouldRestore(RecentConnections.privacyScreenChoice(profile.preferences),
+                    true, false, current, NOW));
+            next.finishRestoration();
+            assertFalse(next.shouldRestore(true, true, false, current, NOW));
+        }
+        RecentConnections.setPrivacyScreenChoice(profile.preferences, false);
+        assertEquals(Boolean.FALSE, RecentConnections.privacyScreenChoice(profile.preferences));
+        RecentConnections.setPrivacyScreenChoice(profile.preferences, null);
+        assertNull(RecentConnections.privacyScreenChoice(profile.preferences));
+    }
+
+    @Test public void profileSeparatesServersDevicesAndLan() {
+        Map<String, Profile> profiles = new HashMap<>();
         String server = "Example.test:9099";
         String first = RecentConnections.deviceProfileName(server, "123456789");
         assertEquals(first, RecentConnections.deviceProfileName("example.test:9099", "123456789"));
-        Map<String, Boolean> firstValues = profiles.computeIfAbsent(first, key -> new HashMap<>());
-        SharedPreferences firstProfile = preferences(firstValues);
-        assertNull(RecentConnections.privacyScreenChoice(firstProfile));
-        firstValues.put(PrivacyScreenMemory.KEY, true);
-        assertEquals(Boolean.TRUE, RecentConnections.privacyScreenChoice(firstProfile));
+        Profile firstProfile = profiles.computeIfAbsent(first, key -> new Profile());
+        RecentConnections.setPrivacyScreenChoice(firstProfile.preferences, true);
         for (String isolated : new String[]{RecentConnections.deviceProfileName(server, "987654321"),
                 RecentConnections.deviceProfileName("example.test:9098", "123456789"),
                 RecentConnections.deviceProfileName("another.test:9099", "123456789"),
                 RecentConnections.deviceProfileName(server, "192.0.2.1:9099")}) {
             assertNotEquals(first, isolated);
             assertNull(RecentConnections.privacyScreenChoice(
-                    preferences(profiles.computeIfAbsent(isolated, key -> new HashMap<>()))));
+                    profiles.computeIfAbsent(isolated, key -> new Profile()).preferences));
         }
-        firstValues.put(PrivacyScreenMemory.KEY, false);
-        assertEquals(Boolean.FALSE, RecentConnections.privacyScreenChoice(firstProfile));
-        firstValues.remove(PrivacyScreenMemory.KEY);
-        assertNull(RecentConnections.privacyScreenChoice(firstProfile));
+        assertEquals(Boolean.TRUE, RecentConnections.privacyScreenChoice(firstProfile.preferences));
     }
 
-    private static SharedPreferences preferences(Map<String, Boolean> values) {
-        return (SharedPreferences)Proxy.newProxyInstance(SharedPreferences.class.getClassLoader(),
-                new Class<?>[]{SharedPreferences.class}, (obj, method, args) -> {
-                    if ("contains".equals(method.getName())) return values.containsKey(args[0]);
-                    if ("getBoolean".equals(method.getName())) return values.getOrDefault(args[0], (Boolean)args[1]);
-                    throw new UnsupportedOperationException(method.getName());
+    private static final class Profile {
+        final Map<String, Boolean> values = new HashMap<>();
+        int writes;
+        final SharedPreferences preferences = (SharedPreferences) Proxy.newProxyInstance(
+                SharedPreferences.class.getClassLoader(), new Class<?>[]{SharedPreferences.class}, (obj, method, args) -> {
+                    switch (method.getName()) {
+                        case "contains": return values.containsKey(args[0]);
+                        case "getBoolean": return values.getOrDefault(args[0], (Boolean)args[1]);
+                        case "edit": return editor();
+                        default: throw new UnsupportedOperationException(method.getName());
+                    }
                 });
+        SharedPreferences.Editor editor() {
+            return (SharedPreferences.Editor) Proxy.newProxyInstance(SharedPreferences.Editor.class.getClassLoader(),
+                    new Class<?>[]{SharedPreferences.Editor.class}, (obj, method, args) -> {
+                        switch (method.getName()) {
+                            case "putBoolean": values.put((String)args[0], (Boolean)args[1]); return obj;
+                            case "remove": values.remove(args[0]); return obj;
+                            case "apply": ++writes; return null;
+                            default: throw new UnsupportedOperationException(method.getName());
+                        }
+                    });
+        }
     }
 }

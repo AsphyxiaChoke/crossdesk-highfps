@@ -17205,6 +17205,20 @@
       "pt-BR": "Apagar a escolha da tela de privacidade",
       "tr": "Kayıtlı gizlilik ekranı seçimini unut",
       "he": "שכיחת הבחירה השמורה למסך הפרטיות"
+    },
+    "连接后自动开启隐私屏": {
+      "zh-Hans": "连接后自动开启隐私屏",
+      "en": "Turn on privacy screen automatically after connecting",
+      "ru": "Автоматически включать экран конфиденциальности после подключения",
+      "zh-Hant": "連線後自動開啟隱私螢幕",
+      "ja": "接続後にプライバシースクリーンを自動でオンにする",
+      "ko": "연결 후 개인정보 보호 화면 자동 켜기",
+      "de": "Sichtschutz nach dem Verbinden automatisch einschalten",
+      "fr": "Activer automatiquement l’écran de confidentialité après la connexion",
+      "es": "Activar automáticamente la pantalla de privacidad tras conectar",
+      "pt-BR": "Ativar automaticamente a tela de privacidade após conectar",
+      "tr": "Bağlantıdan sonra gizlilik ekranını otomatik olarak aç",
+      "he": "הפעלת מסך הפרטיות אוטומטית לאחר ההתחברות"
     }
   },
   "desktop": {
@@ -19056,7 +19070,8 @@
       "源码出处",
       "各组件遵循所列开源许可证，其授予的权利不受本应用普通使用条款限制。",
       "开发版本包含尚未发布的修改，所列源码出处为基础版本。",
-      "清除隐私屏记忆"
+      "清除隐私屏记忆",
+      "连接后自动开启隐私屏"
     ],
     "ios": [
       "切换应用时进入画中画",

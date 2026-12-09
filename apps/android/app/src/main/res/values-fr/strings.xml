@@ -457,4 +457,5 @@
     <string name="text_d07b2359daadaa25" formatted="false">"Chaque composant est régi par la licence libre indiquée. Les conditions d’utilisation de l’application ne limitent pas les droits accordés par ces licences."</string>
     <string name="text_167fd027ab477e5f" formatted="false">"Cette version de développement contient des modifications non publiées. La référence du code source indique la révision de base."</string>
     <string name="text_3d081af0deeebbbe" formatted="false">"Effacer le choix de l’écran de confidentialité"</string>
+    <string name="text_1d9401d72e11648a" formatted="false">"Activer automatiquement l’écran de confidentialité après la connexion"</string>
 </resources>

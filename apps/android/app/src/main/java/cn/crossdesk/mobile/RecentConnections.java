@@ -36,9 +36,17 @@ final class RecentConnections {
     SharedPreferences deviceProfile(String server, String id) {
         return context.getSharedPreferences(deviceProfileName(server, id), Context.MODE_PRIVATE);
     }
+    private static final String PRIVACY_SCREEN_ENABLED = "privacyScreenEnabled";
+
     static Boolean privacyScreenChoice(SharedPreferences profile) {
-        return profile != null && profile.contains(PrivacyScreenMemory.KEY)
-                ? profile.getBoolean(PrivacyScreenMemory.KEY, false) : null;
+        return profile != null && profile.contains(PRIVACY_SCREEN_ENABLED)
+                ? profile.getBoolean(PRIVACY_SCREEN_ENABLED, false) : null;
+    }
+    static void setPrivacyScreenChoice(SharedPreferences profile, Boolean choice) {
+        SharedPreferences.Editor edit = profile.edit();
+        if (choice == null) edit.remove(PRIVACY_SCREEN_ENABLED);
+        else edit.putBoolean(PRIVACY_SCREEN_ENABLED, choice);
+        edit.apply();
     }
     JSONArray list(String server){
         try {

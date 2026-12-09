@@ -457,4 +457,5 @@
     <string name="text_d07b2359daadaa25" formatted="false">"Cada componente se rige por la licencia de código abierto indicada. Las condiciones de uso de la aplicación no limitan los derechos concedidos por esas licencias."</string>
     <string name="text_167fd027ab477e5f" formatted="false">"Esta compilación de desarrollo contiene cambios inéditos. La referencia del código fuente identifica la revisión base."</string>
     <string name="text_3d081af0deeebbbe" formatted="false">"Olvidar la opción de pantalla de privacidad"</string>
+    <string name="text_1d9401d72e11648a" formatted="false">"Activar automáticamente la pantalla de privacidad tras conectar"</string>
 </resources>

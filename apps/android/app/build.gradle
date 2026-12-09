@@ -1,5 +1,7 @@
 plugins { id 'com.android.application' }
 
+def personalEdition = providers.gradleProperty('crossdeskPersonalEdition').map { it.toBoolean() }.getOrElse(false)
+
 android {
     namespace = 'cn.crossdesk.mobile'
     compileSdk {
@@ -7,7 +9,7 @@ android {
     }
     ndkVersion = '28.2.13676358'
     defaultConfig {
-        applicationId = 'io.github.asphyxiachoke.crossdesk.personal'
+        applicationId = personalEdition ? 'io.github.asphyxiachoke.crossdesk.personal' : 'cn.crossdesk.mobile'
         minSdk = 26
         targetSdk = 36
         versionCode = providers.gradleProperty('crossdeskVersionCode').get().toInteger()
@@ -20,7 +22,12 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     sourceSets.main.jniLibs.srcDirs = [layout.buildDirectory.dir('native')]
-    sourceSets.main.res.srcDirs += [layout.buildDirectory.dir('generated/cursors/res')]
+    sourceSets.main.res.srcDirs += [personalEdition ? 'src/personal/res' : 'src/official/res',
+                                    layout.buildDirectory.dir('generated/cursors/res')]
+    if (personalEdition) {
+        sourceSets.debug.manifest.srcFile 'src/personal/AndroidManifest.xml'
+        sourceSets.release.manifest.srcFile 'src/personal/AndroidManifest.xml'
+    }
     sourceSets.main.assets.srcDirs += [layout.buildDirectory.dir('generated/notices')]
     sourceSets.androidTest.java.srcDirs = ['../test/android/java']
     sourceSets.androidTest.assets.srcDirs = ['../test/android/assets']
@@ -46,6 +53,7 @@ tasks.named('preBuild').configure { dependsOn 'buildMiniRtc' }
 tasks.register('generateNotices', Exec) {
     workingDir rootProject.projectDir
     commandLine 'python3', 'scripts/generate_notices.py'
+    if (personalEdition) args '--personal'
 }
 tasks.named('preBuild').configure { dependsOn 'generateNotices' }
 

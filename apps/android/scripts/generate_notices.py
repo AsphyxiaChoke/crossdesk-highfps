@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Package existing reviewed notices for the Android runtime dependency set."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import subprocess
 
 ANDROID = Path(__file__).resolve().parents[1]
 ROOT = ANDROID.parents[1]
+OFFICIAL = "https://github.com/kunkundi/crossdesk"
 FORK = "https://github.com/AsphyxiaChoke/crossdesk-highfps"
 MINIRTC = "deps/submodules/minirtc"
 MINIRTC_REPOSITORY = "https://github.com/kunkundi/minirtc"
@@ -22,9 +24,9 @@ def git(*args, cwd=ROOT):
     return subprocess.check_output(['git', *args], cwd=cwd, encoding="utf-8").strip()
 
 
-def write_pages(output, catalog, additional, revision, minirtc):
+def write_pages(output, catalog, additional, revision, minirtc, repository):
     """Small navigation catalog and separate, offline-selectable license documents."""
-    source = f'{FORK}/tree/{revision}'
+    source = f'{repository}/tree/{revision}'
     mini_source = f'{MINIRTC_REPOSITORY}/tree/{minirtc}'
     components = []
     for entry in catalog['components']:
@@ -88,16 +90,23 @@ def write_pages(output, catalog, additional, revision, minirtc):
         'schemaVersion': 1, 'revision': revision, 'tag': tag,
         'isModified': dirty,
         'sourceURL': source,
-        'buildInstructionsURL': f'{FORK}/blob/{revision}/apps/android/README.md',
+        'buildInstructionsURL': f'{repository}/blob/{revision}/apps/android/README.md',
         'buildDocuments': build_documents, 'miniRTCRevision': minirtc, 'miniRTCSourceURL': mini_source,
     }
     (output / 'SourceMetadata.json').write_text(json.dumps(metadata, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
 
 
 def main():
-    output = ANDROID / 'app/build/generated/notices'
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--personal', action='store_true', help='生成自用版隐私政策及源码资料')
+    parser.add_argument('--output', type=Path, default=ANDROID / 'app/build/generated/notices')
+    args = parser.parse_args()
+    output = args.output
     output.mkdir(parents=True, exist_ok=True)
-    (output / 'PRIVACY.md').write_text((ANDROID / '隐私政策.md').read_text(encoding='utf-8'), encoding='utf-8')
+    policy = ANDROID / '隐私政策.md' if args.personal else ROOT / 'PRIVACY.md'
+    (output / 'PRIVACY.md').write_bytes(policy.read_bytes())
+    repository = FORK if args.personal else OFFICIAL
+    title = 'CrossDesk Personal for Android' if args.personal else 'CrossDesk for Android'
     catalog = json.loads((ROOT / 'apps/ios/CrossDeskMobile/Resources/ThirdPartyLicenses.json').read_text(encoding="utf-8"))
     revision = git('rev-parse', 'HEAD')
     mode, kind, minirtc = git('ls-tree', revision, '--', MINIRTC).split('\t', 1)[0].split()
@@ -106,13 +115,13 @@ def main():
         raise ValueError('MiniRTC must be initialized at the commit recorded by the gitlink')
     mini_source = f'{MINIRTC_REPOSITORY}/tree/{minirtc}'
     parts = [
-        'CrossDesk Personal for Android — open-source notices\n',
+        f'{title} — open-source notices\n',
         'CrossDesk: GPL-3.0-only; MiniRTC: LGPL-3.0-only. Other components retain their own licenses.\n'
         'Open-source licenses govern use, modification and redistribution; their warranty limitations apply.\n'
         'You can rebuild/relink modified libraries and install an APK signed with your own key.\n',
         f'Application base revision: {revision}\nMiniRTC base revision: {minirtc}\n'
         'This development build may contain local changes in CrossDesk and the MiniRTC submodule.\n'
-        f'Source: {FORK}/tree/{revision}\nMiniRTC: {mini_source}\n'
+        f'Source: {repository}/tree/{revision}\nMiniRTC: {mini_source}\n'
         'Build: apps/android/README.md; native source: deps/submodules/minirtc\n',
         (ROOT / 'LICENSE').read_text(encoding="utf-8"),
     ]
@@ -129,7 +138,7 @@ def main():
         for document in component['documents']:
             parts.extend([document['title'], document['text']])
     (output / 'THIRD_PARTY_NOTICES.txt').write_text('\n\n'.join(parts), encoding='utf-8')
-    write_pages(output, catalog, additional, revision, minirtc)
+    write_pages(output, catalog, additional, revision, minirtc, repository)
 
 
 if __name__ == '__main__':

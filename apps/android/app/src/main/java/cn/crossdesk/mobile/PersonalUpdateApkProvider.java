@@ -28,8 +28,12 @@ public final class PersonalUpdateApkProvider extends ContentProvider {
     static Uri uriFor(Context context, File file) throws IOException {
         File target = resolve(context, file.getName());
         if (!target.equals(file.getCanonicalFile())) throw new FileNotFoundException();
+        return cacheUri(context).buildUpon().appendPath(file.getName()).build();
+    }
+
+    static Uri cacheUri(Context context) {
         return new Uri.Builder().scheme("content").authority(context.getPackageName() + AUTHORITY_SUFFIX)
-                .appendPath(DIRECTORY).appendPath(file.getName()).build();
+                .appendPath(DIRECTORY).build();
     }
 
     private static File resolve(Context context, String name) throws IOException {

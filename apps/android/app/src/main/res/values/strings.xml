@@ -457,4 +457,5 @@
     <string name="text_d07b2359daadaa25" formatted="false">"Each component is governed by its listed open-source license. The application\'s terms do not restrict the rights granted by those licenses."</string>
     <string name="text_167fd027ab477e5f" formatted="false">"This development build contains unpublished changes. The source reference identifies the base revision."</string>
     <string name="text_3d081af0deeebbbe" formatted="false">"Forget saved privacy screen choice"</string>
+    <string name="text_1d9401d72e11648a" formatted="false">"Turn on privacy screen automatically after connecting"</string>
 </resources>

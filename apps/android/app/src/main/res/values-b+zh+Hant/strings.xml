@@ -457,4 +457,5 @@
     <string name="text_d07b2359daadaa25" formatted="false">"各元件遵循所列開放原始碼授權，其授予的權利不受本應用一般使用條款限制。"</string>
     <string name="text_167fd027ab477e5f" formatted="false">"開發版本包含尚未發布的修改，所列原始碼出處為基礎版本。"</string>
     <string name="text_3d081af0deeebbbe" formatted="false">"清除隱私螢幕記憶"</string>
+    <string name="text_1d9401d72e11648a" formatted="false">"連線後自動開啟隱私螢幕"</string>
 </resources>

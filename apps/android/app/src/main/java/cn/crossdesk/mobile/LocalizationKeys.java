@@ -463,6 +463,7 @@ final class LocalizationKeys {
         IDS.put("各组件遵循所列开源许可证，其授予的权利不受本应用普通使用条款限制。", R.string.text_d07b2359daadaa25);
         IDS.put("开发版本包含尚未发布的修改，所列源码出处为基础版本。", R.string.text_167fd027ab477e5f);
         IDS.put("清除隐私屏记忆", R.string.text_3d081af0deeebbbe);
+        IDS.put("连接后自动开启隐私屏", R.string.text_1d9401d72e11648a);
     }
     private LocalizationKeys() {}
 }

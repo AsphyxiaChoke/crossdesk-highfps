@@ -28,10 +28,12 @@ final class AboutPages {
         LinearLayout content=activity.formPage("about",activity.getString(R.string.app_name),settings);
         String installedVersion = applicationVersion();
         long installedCode = PersonalUpdateInstaller.currentVersionCode(activity);
-        if (installedCode > 0) installedVersion += " (b" + installedCode + ")";
+        if (updates != null && installedCode > 0) installedVersion += " (b" + installedCode + ")";
         LinearLayout version=activity.section(content,"");value(version,L10n.tr("版本"),installedVersion);
-        ui.gap(content,16);
-        addUpdateCard(content);
+        if (updates != null) {
+            ui.gap(content,16);
+            addUpdateCard(content);
+        }
         ui.gap(content,28);
         actionLink(version,L10n.tr("复制诊断 ID"),()->activity.copyDiagnostics(false));
         actionLink(version,L10n.tr("复制最近故障信息"),()->activity.copyDiagnostics(true));

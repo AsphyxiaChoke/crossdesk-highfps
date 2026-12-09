@@ -17,6 +17,10 @@ import java.util.Set;
 
 /** 使用系统包管理器预检覆盖升级，并交由安装器向用户确认。 */
 final class PersonalUpdateInstaller {
+    static boolean isPersonalEdition(Context context) {
+        return "io.github.asphyxiachoke.crossdesk.personal".equals(context.getPackageName());
+    }
+
     @SuppressWarnings("deprecation")
     private static PackageInfo installedPackage(Context context, int flags) throws PackageManager.NameNotFoundException {
         PackageManager packages = context.getPackageManager();
@@ -105,6 +109,11 @@ final class PersonalUpdateInstaller {
 
     static Intent unknownSourcesSettingsIntent(Context context) {
         return new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", context.getPackageName(), null));
+    }
+
+    static void revokeInstallReadPermissions(Context context) {
+        // 撤销 OTA 目录下的所有 APK URI 授权，包括应用重启前交给安装器的 URI。
+        context.revokeUriPermission(PersonalUpdateApkProvider.cacheUri(context), Intent.FLAG_GRANT_READ_URI_PERMISSION);
     }
 
     static Intent installApkIntent(Context context, File apk) throws IOException {

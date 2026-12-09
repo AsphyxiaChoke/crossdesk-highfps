@@ -20,11 +20,13 @@ import java.io.FileNotFoundException;
 import java.nio.file.Files;
 
 import static org.junit.Assert.*;
+import static org.junit.Assume.assumeTrue;
 
 @RunWith(AndroidJUnit4.class)
 public class PersonalUpdateInstrumentedTest {
     @Test public void providerIsReadOnlyAndUsesPersonalPackageAuthority() throws Exception {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        assumeTrue(PersonalUpdateInstaller.isPersonalEdition(context));
         File directory = PersonalUpdateApkProvider.directory(context);
         if (!directory.isDirectory()) assertTrue(directory.mkdirs());
         File file = File.createTempFile("provider-fixture-", ".apk", directory);

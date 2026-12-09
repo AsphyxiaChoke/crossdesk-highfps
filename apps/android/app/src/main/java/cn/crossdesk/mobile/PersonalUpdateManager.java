@@ -1,10 +1,8 @@
 package cn.crossdesk.mobile;
 
 import android.content.Context;
-import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemClock;
 import android.util.Log;
 
 import java.io.File;
@@ -14,8 +12,10 @@ import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.LinkedHashSet;
 import java.util.Set;
-import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import javax.net.ssl.SSLException;
 
 import cn.crossdesk.mobile.PersonalUpdateClient.Request;
@@ -53,13 +53,18 @@ final class PersonalUpdateManager {
         return instance;
     }
 
-    private final Context app;
-    private final SharedPreferences settings;
+    interface PackageAccess {
+        long currentVersionCode();
+        long cachedVersionCode(File file);
+        boolean verifyApk(File file, AndroidArtifact artifact);
+        void revokeInstallReadPermissions();
+    }
+
+    private final BooleanSupplier consent;
     private final File directory;
     private final PersonalUpdateClient client;
-    private final Handler main = new Handler(Looper.getMainLooper());
-    private final ExecutorService worker = Executors.newSingleThreadExecutor(
-            task -> new Thread(task, "CrossDesk personal-update"));
+    private final PackageAccess packages;
+    private final Executor main, worker;
     private final Set<Runnable> listeners = new LinkedHashSet<>();
     private Snapshot snapshot = new Snapshot(State.IDLE, null, 0, null, null);
     private Request active;
@@ -67,16 +72,38 @@ final class PersonalUpdateManager {
     private boolean installRequested;
 
     PersonalUpdateManager(Context context, PersonalUpdateClient client) {
-        app = context.getApplicationContext();
-        settings = app.getSharedPreferences("settings", Context.MODE_PRIVATE);
-        directory = PersonalUpdateApkProvider.directory(app);
+        this(context.getApplicationContext(), client, new Handler(Looper.getMainLooper()));
+    }
+
+    private PersonalUpdateManager(Context app, PersonalUpdateClient client, Handler main) {
+        this(PersonalUpdateApkProvider.directory(app), client,
+                () -> app.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("networkConsent", false),
+                new PackageAccess() {
+                    @Override public long currentVersionCode() { return PersonalUpdateInstaller.currentVersionCode(app); }
+                    @Override public long cachedVersionCode(File file) { return PersonalUpdateInstaller.cachedVersionCode(app, file); }
+                    @Override public boolean verifyApk(File file, AndroidArtifact artifact) {
+                        return PersonalUpdateInstaller.verifyApkForUpgrade(app, file, artifact);
+                    }
+                    @Override public void revokeInstallReadPermissions() {
+                        PersonalUpdateInstaller.revokeInstallReadPermissions(app);
+                    }
+                }, main::post, Executors.newSingleThreadExecutor(task -> new Thread(task, "CrossDesk personal-update")));
+    }
+
+    PersonalUpdateManager(File directory, PersonalUpdateClient client, BooleanSupplier consent,
+                          PackageAccess packages, Executor main, Executor worker) {
+        this.directory = directory;
         this.client = client;
+        this.consent = consent;
+        this.packages = packages;
+        this.main = main;
+        this.worker = worker;
     }
 
     Snapshot snapshot() { return snapshot; }
     void addListener(Runnable listener) { listeners.add(listener); }
     void removeListener(Runnable listener) { listeners.remove(listener); }
-    private boolean hasConsent() { return settings.getBoolean("networkConsent", false); }
+    private boolean hasConsent() { return consent.getAsBoolean(); }
 
     void checkOnStartupIfNeeded() {
         if (startupChecked || !hasConsent() || active != null) return;
@@ -95,7 +122,7 @@ final class PersonalUpdateManager {
         publish(State.CHECKING, null, 0, null, null);
         worker.execute(() -> {
             try {
-                long localCode = PersonalUpdateInstaller.currentVersionCode(app);
+                long localCode = packages.currentVersionCode();
                 if (localCode <= 0 || !hasConsent()) throw new IOException("Local update check unavailable");
                 AndroidArtifact artifact = client.fetchManifest(request);
                 if (PersonalUpdateManifest.isNewer(localCode, artifact)) {
@@ -144,7 +171,7 @@ final class PersonalUpdateManager {
             if (target.isFile()) {
                 progress(request, State.VERIFYING, artifact, 0);
                 if (PersonalUpdateClient.verifyFileSha256AndSize(target, artifact.size, artifact.sha256, request)) {
-                    if (!PersonalUpdateInstaller.verifyApkForUpgrade(app, target, artifact)) {
+                    if (!packages.verifyApk(target, artifact)) {
                         failure = delete(target) ? Failure.PACKAGE : Failure.DOWNLOAD;
                         finish(request, State.FAILED, artifact, null, failure);
                         return;
@@ -161,8 +188,8 @@ final class PersonalUpdateManager {
             partial = client.downloadAndVerify(artifact, directory, request, new PersonalUpdateClient.ProgressListener() {
                 private long lastReport;
                 @Override public void downloaded(long bytes) {
-                    long now = SystemClock.elapsedRealtime();
-                    if (bytes != artifact.size && now - lastReport < 100) return;
+                    long now = System.nanoTime();
+                    if (bytes != artifact.size && lastReport != 0 && now - lastReport < TimeUnit.MILLISECONDS.toNanos(100)) return;
                     lastReport = now;
                     progress(request, State.DOWNLOADING, artifact, bytes);
                 }
@@ -173,7 +200,7 @@ final class PersonalUpdateManager {
             });
             move(partial, candidate);
             request.requireActive();
-            if (!PersonalUpdateInstaller.verifyApkForUpgrade(app, candidate, artifact)) {
+            if (!packages.verifyApk(candidate, artifact)) {
                 failure = Failure.PACKAGE;
             } else {
                 request.requireActive();
@@ -197,13 +224,13 @@ final class PersonalUpdateManager {
     }
 
     private void progress(Request request, State state, AndroidArtifact artifact, long bytes) {
-        main.post(() -> {
+        main.execute(() -> {
             if (active == request && hasConsent()) publish(state, artifact, bytes, null, null);
         });
     }
 
     private void finish(Request request, State state, AndroidArtifact artifact, File file, Failure failure) {
-        main.post(() -> {
+        main.execute(() -> {
             // 已取消任务的进度和结果不能覆盖撤回授权或下一次操作的状态。
             if (active != request) return;
             active = null;
@@ -224,7 +251,25 @@ final class PersonalUpdateManager {
 
     void onConsentWithdrawn() {
         cancelActive();
+        // 排在旧下载之后、下一次检查或下载之前，覆盖取消发生在最后一次移入之后的情形。
+        worker.execute(this::purgeWithdrawnFiles);
         publish(State.IDLE, null, 0, null, null);
+    }
+
+    private void purgeWithdrawnFiles() {
+        try {
+            packages.revokeInstallReadPermissions();
+        } catch (RuntimeException error) {
+            Log.w(TAG, "Cannot revoke OTA URI permissions", error);
+        }
+        if (Files.isSymbolicLink(directory.toPath())) return;
+        File[] entries = directory.listFiles();
+        if (entries == null) return;
+        for (File entry : entries) {
+            String name = entry.getName();
+            if ((name.endsWith(".apk") || name.endsWith(".part")) &&
+                    (!entry.isDirectory() || Files.isSymbolicLink(entry.toPath()))) delete(entry);
+        }
     }
 
     private void cancelActive() {
@@ -252,10 +297,15 @@ final class PersonalUpdateManager {
 
     void cleanupStaleFilesAsync() {
         worker.execute(() -> {
+            // 重启后仍未授权时，补做可能被进程退出中断的撤回清理。
+            if (!hasConsent()) {
+                purgeWithdrawnFiles();
+                return;
+            }
             if (Files.isSymbolicLink(directory.toPath())) return;
             File[] files = directory.listFiles();
             if (files == null) return;
-            long localCode = PersonalUpdateInstaller.currentVersionCode(app);
+            long localCode = packages.currentVersionCode();
             long oldest = System.currentTimeMillis() - CACHE_AGE_MS;
             File newest = null;
             long newestCode = 0;
@@ -265,7 +315,7 @@ final class PersonalUpdateManager {
                     delete(file);
                     continue;
                 }
-                long code = PersonalUpdateInstaller.cachedVersionCode(app, file);
+                long code = packages.cachedVersionCode(file);
                 if (code <= localCode || code <= 0) {
                     delete(file);
                 } else if (code > newestCode || (code == newestCode && file.lastModified() > newest.lastModified())) {

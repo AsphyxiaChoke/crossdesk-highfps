@@ -19,7 +19,7 @@ final class RemotePrivacyScreen {
                 !"credential-ui".equals(stage) && !"secure-desktop".equals(stage);
     }
 
-    boolean receive(JSONObject message, long now) {
+    boolean receive(JSONObject message, long now, boolean canConfirmPending) {
         try {
             if (message.getInt("type") != 10) return false;
             JSONObject value = message.getJSONObject("privacy_status");
@@ -49,7 +49,7 @@ final class RemotePrivacyScreen {
             state = next; revision = rev; supported = support; overlay = cover; remotePaused = paused;
             inputBlockSupported = blockSupport; inputBlocked = blocked; reason = detail;
             received = true; receivedAt = now; failure = "";
-            if (pending && (int)(revision - requestRevision) > 0 && state != 2 && state != 4) pending = false;
+            if (canConfirmPending && pending && (int)(revision - requestRevision) > 0 && state != 2 && state != 4) pending = false;
             return true;
         } catch (org.json.JSONException ignored) { return false; }
     }

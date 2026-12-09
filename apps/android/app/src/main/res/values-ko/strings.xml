@@ -457,4 +457,5 @@
     <string name="text_d07b2359daadaa25" formatted="false">"각 구성 요소에는 표시된 오픈 소스 라이선스가 적용됩니다. 앱 이용 약관은 해당 라이선스가 부여하는 권리를 제한하지 않습니다."</string>
     <string name="text_167fd027ab477e5f" formatted="false">"이 개발 빌드에는 공개되지 않은 변경 사항이 포함되어 있습니다. 출처는 기준 리비전을 가리킵니다."</string>
     <string name="text_3d081af0deeebbbe" formatted="false">"저장된 개인정보 보호 화면 설정 지우기"</string>
+    <string name="text_1d9401d72e11648a" formatted="false">"연결 후 개인정보 보호 화면 자동 켜기"</string>
 </resources>

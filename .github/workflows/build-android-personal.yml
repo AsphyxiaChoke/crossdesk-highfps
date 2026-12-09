@@ -203,6 +203,7 @@ jobs:
           log="$RUNNER_TEMP/crossdesk-gradle.log"
           for attempt in 1 2 3; do
             if bash ./gradlew --no-daemon --stacktrace --console=plain \
+              -PcrossdeskPersonalEdition=true \
               -PcrossdeskVersionName="$VERSION_NAME" -PcrossdeskVersionCode="$VERSION_CODE" \
               "$task" :app:testDebugUnitTest 2>&1 | tee "$log"; then
               break
