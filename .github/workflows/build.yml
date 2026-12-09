@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - "**"
+      - "!AsphyxiaChoke/android-clean-apk"
       - "!ci/linux-build-image"
     tags:
       - "*"

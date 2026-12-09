@@ -59,3 +59,19 @@
 - `apps/android/隐私政策.md`：同步个人版构建、隐私政策或源码披露。
 - `docs/安卓自用版构建与交付.md`：同步个人版构建、隐私政策或源码披露。
 - `progress.md`：追加本轮验证和回滚依据。
+
+## 2026-12-09 - Task: 隔离 Android 个人版 CI 与 APK 验证
+
+### What was done
+独立构建并签名个人 APK，按 b10 证书固定升级身份；全平台工作流排除 Android 专线推送。
+
+### Testing
+解析两个工作流与相关 Python AST；验证官方和个人包名默认值、OTA Manifest 授权门禁及 `1.7.9-1`/`11` 版本解析。未执行 GitHub Actions。
+
+### Notes
+回滚点为前一提交 `Port the personal Android edition and HTTPS updates`。
+- `.github/workflows/build-android-personal.yml`：新增个人版独立构建、测试和签名门禁。
+- `.github/workflows/build.yml`：过滤 Android 专线推送。
+- `apps/android/test/verify_apk.py`：按显式个人包名启用 OTA、Git 源码及 MiniRTC 校验。
+- `apps/android/README.md`、`docs/安卓自用版构建与交付.md`：说明个人构建和交付入口。
+- `progress.md`：记录验证和回滚点。
