@@ -221,6 +221,9 @@ installApp:
     StrCpy $InstallFailureCode 45
     SetErrorLevel $InstallFailureCode
     ClearErrors
+    ; 避免静默安装遇到占用时弹出重试对话框。try 会设置错误标记，
+    ; 每组 File 紧随 IfErrors，写入失败必须中止。
+    SetOverwrite try
     SetOutPath "$INSTDIR"
     File "/oname=${REPAIR_FILENAME}" "${REPAIR_SCRIPT}"
     IfErrors failed_payload
@@ -228,20 +231,22 @@ installApp:
     CreateShortCut "$SMPROGRAMS\${REPAIR_SHORTCUT}" "$INSTDIR\${REPAIR_FILENAME}" "" "$INSTDIR\CrossDesk.exe"
     SetShellVarContext current
     ClearErrors
-    ; The signed release determines file versions, not filesystem timestamps.
-    SetOverwrite on
-
     ; Main application executable path
     File /oname=CrossDesk.exe "${APP_BUILD_DIR}\crossdesk.exe"
+    IfErrors failed_payload
     ; Bundle service-side binaries required by the Windows service flow
     File "${APP_BUILD_DIR}\crossdesk_service.exe"
+    IfErrors failed_payload
     File "${APP_BUILD_DIR}\crossdesk_session_helper.exe"
+    IfErrors failed_payload
     File "${APP_BUILD_DIR}\crossdesk_privacy_cursor_helper.exe"
     File "${APP_BUILD_DIR}\crossdesk_privacy_window.dll"
+    IfErrors failed_payload
     ; Require the Slint runtime so an incomplete build cannot be packaged.
     File "${APP_BUILD_DIR}\slint_cpp.dll"
     ; Bundle the remaining runtime DLLs from the release output directory
     File "${APP_BUILD_DIR}\wgc_plugin.dll"
+    IfErrors failed_payload
     File /nonfatal /x crossdesk_unlock.dll /x crossdesk_privacy_window.dll /x slint_cpp.dll /x wgc_plugin.dll "${APP_BUILD_DIR}\*.dll"
     ; Amyuni usbmmidd_v2 virtual display driver for headless hosts. xmake
     ; copies apps\desktop\resources\windows\usbmmidd_v2 into the release
@@ -273,6 +278,7 @@ installApp:
     !else
         ${EndIf}
     !endif
+    SetOverwrite on
     SetErrorLevel 0
 
     ${If} $OtaMode = 0

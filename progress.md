@@ -161,3 +161,4 @@ MSVC 构建并运行 `repository_structure_test`，通过。双物理屏切换�
 - `progress.md`：追加本轮记录。
 - 回滚点：`17cc999103f6e8dc06595dfbff035695da29c9cb`；在复审分支对本轮提交执行 `git revert <本轮提交 SHA>`。
 - 复验过程中补强：只看模式须成功发出能力同步再切换；显式锁定独立于自动恢复；NSIS 事件名经寄存器传入；发布工具拒绝必需负载重复；CLI/MCP 的 PR 也按相关路径过滤。
+- 补测 NSIS 3.11 的覆写方式：`SetOverwrite try` 在 `File` 无法写入时设置错误标记，随后立即中止；安装核心文件沿用 `AllowSkipFiles off`。预处理已核对。
