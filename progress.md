@@ -72,3 +72,14 @@ MSVC 独立编译并通过 remote_stream_preferences_test、remote_privacy_prefe
 - `apps/desktop/src/gui/ui/stream_window.slint`
 - `apps/desktop/src/gui/ui/ui_localization.h`
 - `apps/desktop/xmake/targets.lua`
+
+## 2026-12-09 - Task: 核查原生多屏、游戏输入和拖放
+
+### What was done
+保留官方相对鼠标、焦点释放、原生文件拖放和多屏分窗。源码确认焦点离开时仍先释放本窗口按键与相对按钮，再清除控制目标；恢复设置仅打开游戏模式选项，实际捕获仍要求在视频上点击。未发现可复现的窄修复依据。收紧 HDR 实现头文件的公开范围，使 WGC 插件边界符合仓库检查。
+
+### Testing
+MSVC 构建并运行 `repository_structure_test`，通过。双物理屏切换、游戏切走焦点再返回和目标目录拖放需另用隔离控制端与被控端验收。
+
+### Notes
+改动 `apps/desktop/xmake/targets.lua`（消除 HDR 实现路径的公开传递）和 `progress.md`（记录核查）；回滚点 `b0633de15`。
