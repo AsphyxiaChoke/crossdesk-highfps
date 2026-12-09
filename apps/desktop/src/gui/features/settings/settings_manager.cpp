@@ -784,7 +784,7 @@ bool SettingsManager::SelectHistoryServer() {
   if (!store) {
     store = std::make_shared<Thumbnail>((directory / "thumbnails").string(),
                                         owner_.aes128_key_, owner_.aes128_iv_);
-    store->SetSavePreviews(owner_.config_center_->IsSaveRemotePreviews());
+    store->SetSavePreviews(false);
   }
   owner_.thumbnail_ = store;
   history_directory_ = directory;
@@ -793,7 +793,7 @@ bool SettingsManager::SelectHistoryServer() {
 }
 
 void SettingsManager::ApplyPreviewPreference() {
-  const bool enabled = owner_.config_center_->IsSaveRemotePreviews();
+  const bool enabled = false;
   if (save_previews_ == enabled) return;
   // Directories that have not been opened in this process must also be cleared.
   bool success = true;

@@ -226,11 +226,19 @@ class ConfigCenter {
   bool disable_receiver_padding_probing_ = kDefaultDisableReceiverPaddingProbing;
   mutable std::mutex proxy_mutex_;
   ProxySettings proxy_;
-  std::string signal_server_host_ = "";
+#ifdef _WIN32
+  static constexpr const char* kPersonalSignalHost = "8.138.201.116";
+  std::string signal_server_host_ = kPersonalSignalHost;
+  std::string signal_server_host_default_ = kPersonalSignalHost;
+  int signal_server_port_ = 9099;
+  bool enable_self_hosted_ = true;
+#else
+  std::string signal_server_host_;
   std::string signal_server_host_default_ = "api.crossdesk.cn";
   int signal_server_port_ = 0;
-  int server_port_default_ = 9099;
   bool enable_self_hosted_ = false;
+#endif
+  int server_port_default_ = 9099;
   bool enable_autostart_ = false;
   bool enable_daemon_ = false;
   std::atomic<bool> enable_privacy_screen_{false};

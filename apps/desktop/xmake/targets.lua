@@ -927,7 +927,7 @@ function setup_targets()
     target("crossdesk")
         set_kind("binary")
         add_deps("rd_log", "desktop_common", "gui", "single_instance")
-        if not is_config("CROSSDESK_PORTABLE", true) then
+        if not is_plat("windows") and not is_config("CROSSDESK_PORTABLE", true) then
             add_deps("crossdesk_updater", {inherit = false})
         end
         add_files("apps/desktop/src/app/*.cpp")

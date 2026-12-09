@@ -34,7 +34,6 @@ namespace crossdesk::unlock { struct HostExchange; }
 #include "runtime/gui_state.h"
 #include "runtime/disconnect_lock_policy.h"
 #include "runtime/display_resolution_restoration.h"
-#include "runtime/announcement_inbox.h"
 #include "runtime/peer_event_handler.h"
 #include "runtime/peer_transport.h"
 #include "runtime/privacy_session_policy.h"
@@ -387,7 +386,6 @@ class GuiRuntime : protected gui_detail::GuiState {
     return !unattended_host_;
 #endif
   }
-  AnnouncementInbox announcements_;
   PrivacySessionPolicy privacy_sessions_;
   DisconnectLockPolicy disconnect_lock_;
   struct PendingDisconnectLock {

@@ -84,7 +84,6 @@ private:
   bool service_host_restarting_ = false;
   bool service_host_in_other_session_ = false;
 #endif
-  void PollUpdateCheck();
   std::string DiagnosticReport(bool failure) const;
   void ExportDiagnosticLogs();
   void PollDiagnosticExport();
@@ -93,13 +92,12 @@ private:
   void HandlePasswordChangeResult();
   void HandleCredentialRecovery();
   void SyncMainWindow();
-  void ShowGalleryWindow();
   void CloseGalleryWindow();
   void SyncWindowGeometry(bool gallery_window);
   void ToggleGalleryFullscreen();
   void RestoreWindowGeometry(bool before_show = false,
                              bool gallery_window = false);
-  void SyncGallery();
+  void SyncInteractiveVideo();
   void GalleryAction(const std::string& action, const std::string& value,
                      bool gallery_window = true);
   bool AddGalleryDevice(const std::string& id, const std::string& password,
@@ -118,7 +116,6 @@ private:
   void ReleaseControl(bool preserve_local_ui = false);
   void SyncAudioPlayback();
   void SaveGalleryWindowState();
-  void SyncAnnouncements();
   void SyncConnectionDialog();
   void SyncPlatformDialogs();
   void SyncStreamWindows();
@@ -213,10 +210,6 @@ private:
   bool OpenUrl(const std::string &url);
 
   std::unique_ptr<SlintUi> ui_;
-  std::unique_ptr<UpdateChecker> update_checker_;
-#if CROSSDESK_HAS_UPDATER
-  std::unique_ptr<updater::Controller> updater_;
-#endif
   CursorStateProvider cursor_state_provider_;
   std::unordered_map<std::string, CursorDeliveryState>
       cursor_delivery_states_;

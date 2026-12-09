@@ -1,0 +1,46 @@
+# 实施记录
+
+## 2026-12-09 - Task: Windows 自用纯净版
+
+### What was done
+断开桌面墙入口、任务和画面转换；保留原生交互流、近期记录和分组。停用官方公告、更新请求及推广入口，隔离官方自动工作流。Windows 默认使用自建信令，并迁移旧默认端点。
+
+### Testing
+官方 Slint 1.19.1 生成 C++ 成功；版本检查、NSIS 3.11 预处理与差异检查通过。正式桌面链接待固定工具链和子模块依赖准备。
+
+### Notes
+回滚点：`4a4723e47`，也可在候选线上逆转本提交。改动文件如下：
+- `.agents/plugins/marketplace.json`
+- `.claude-plugin/marketplace.json`
+- `.github/workflows/build.yml`
+- `.github/workflows/release-cli.yml`
+- `.github/workflows/release-mcp.yml`
+- `.github/workflows/release-mobile.yml`
+- `.github/workflows/update-version-json.yml`
+- `README.md`
+- `apps/desktop/scripts/windows/nsis_script.nsi`
+- `apps/desktop/scripts/windows/pkg.ps1`
+- `apps/desktop/src/config_center/config_center.cpp`
+- `apps/desktop/src/config_center/config_center.h`
+- `apps/desktop/src/gui/application/gui_application.cpp`
+- `apps/desktop/src/gui/application/gui_application.h`
+- `apps/desktop/src/gui/features/settings/settings_manager.cpp`
+- `apps/desktop/src/gui/runtime/connection_runtime.cpp`
+- `apps/desktop/src/gui/runtime/gui_runtime.cpp`
+- `apps/desktop/src/gui/runtime/gui_runtime.h`
+- `apps/desktop/src/gui/runtime/peer_event_handler.cpp`
+- `apps/desktop/src/gui/runtime/peer_media_callbacks.cpp`
+- `apps/desktop/src/gui/runtime/remote_session.h`
+- `apps/desktop/src/gui/runtime/runtime_state.h`
+- `apps/desktop/src/gui/ui/main_window.slint`
+- `apps/desktop/src/platform/windows/gui/application/local_host_application.cpp`
+- `apps/desktop/tests/slint_ui_smoke_test.cpp`
+- `apps/desktop/xmake/targets.lua`
+- `plugins/crossdesk/.claude-plugin/plugin.json`
+- `plugins/crossdesk/.codex-plugin/plugin.json`
+- `plugins/crossdesk/LICENSE`
+- `plugins/crossdesk/logo.png`
+- `plugins/crossdesk/skills/crossdesk-build/SKILL.md`
+- `plugins/crossdesk/skills/crossdesk-cli/SKILL.md`
+- `plugins/crossdesk/skills/crossdesk-mcp/SKILL.md`
+- `plugins/crossdesk/skills/crossdesk/SKILL.md`

@@ -511,34 +511,7 @@ void GuiRuntime::CloseRemoteSession(std::shared_ptr<RemoteSession> props) {
   props->connection_established_ = false;
   props->streaming_ = false;
   props->connection_status_.store(MiniRtcConnectionStatus::MiniRtcConnectionClosed);
-  std::shared_ptr<std::vector<unsigned char>> frame_snapshot;
-  int video_width = 0;
-  int video_height = 0;
-  const bool save_preview = config_center_->IsSaveRemotePreviews();
-  if (save_preview) {
-    std::lock_guard<std::mutex> lock(props->video_frame_mutex_);
-    frame_snapshot = props->front_frame_;
-    video_width = props->video_width_;
-    video_height = props->video_height_;
-    if ((!frame_snapshot || frame_snapshot->empty()) &&
-        props->thumbnail_frame_ && !props->thumbnail_frame_->empty()) {
-      frame_snapshot = props->thumbnail_frame_;
-      video_width = props->thumbnail_width_;
-      video_height = props->thumbnail_height_;
-    }
-  }
-  auto native_renderer = props->GetVideoRenderer();
-  if (save_preview && (!frame_snapshot || frame_snapshot->empty()) &&
-      native_renderer) {
-    auto native_snapshot = std::make_shared<std::vector<unsigned char>>();
-    if (native_renderer->CopyLatestNv12(props->remote_id_,
-                                        native_snapshot.get(), &video_width,
-                                        &video_height)) {
-      frame_snapshot = std::move(native_snapshot);
-    }
-  }
-
-  if (native_renderer) {
+  if (auto native_renderer = props->GetVideoRenderer()) {
     native_renderer->DiscardStream(props->remote_id_);
     NotifyVideoFrameReady(*props);
   }
@@ -559,13 +532,11 @@ void GuiRuntime::CloseRemoteSession(std::shared_ptr<RemoteSession> props) {
       ? QueueIdPeerClose(peer, props->peer_events_, props->remote_id_)
       : std::shared_future<void>{};
   session_cleanup_tasks_[props->remote_id_] = session_cleanup_queue_.PostTask(
-      [props, peer_closed, frame_snapshot, video_width, video_height, platform,
+      [props, peer_closed, platform,
        thumbnail = props->history_store_, queued_at]() mutable {
         if (peer_closed.valid()) peer_closed.get();
         else if (props->peer_events_) props->peer_events_->Deactivate();
         if (thumbnail && props->was_connected_) {
-          const char* nv12 = frame_snapshot && !frame_snapshot->empty()
-              ? reinterpret_cast<const char*>(frame_snapshot->data()) : nullptr;
           const auto direct = props->lan_session_;
           const Thumbnail::LanTarget target =
               direct ? Thumbnail::LanTarget{direct->target.address,
@@ -574,7 +545,7 @@ void GuiRuntime::CloseRemoteSession(std::shared_ptr<RemoteSession> props) {
                      : Thumbnail::LanTarget{};
           const auto& record_id = props->DeviceRecordId();
           if (thumbnail->SaveToThumbnail(
-                  nv12, video_width, video_height, record_id,
+                  nullptr, 0, 0, record_id,
                   props->remote_host_name_,
                   props->remember_password_ ? props->remote_password_ : "",
                   platform, direct ? &target : nullptr, props->history_generation_,
@@ -614,7 +585,6 @@ void GuiRuntime::CloseServerController(const std::string& remote_id) {
 void GuiRuntime::CloseConnectionPeer() {
   signal_retry_at_ = {};
   if (!peer_) {
-    announcements_.Reset();
     return;
   }
   {
@@ -625,7 +595,6 @@ void GuiRuntime::CloseConnectionPeer() {
   }
   peer_events_->StopAccepting();
   transfers_.Cancel(peer_events_.get());
-  announcements_.Reset();
   std::vector<std::string> controllers;
   {
     std::shared_lock lock(connection_status_mutex_);
@@ -764,10 +733,6 @@ void GuiRuntime::ResetRemoteSessionResources(
     props->video_frame_timing_ = {};
     props->front_frame_.reset();
     props->back_frame_.reset();
-    props->thumbnail_frame_.reset();
-    props->thumbnail_width_ = 0;
-    props->thumbnail_height_ = 0;
-    props->background_snapshot_time_ = {};
     props->video_width_ = 0;
     props->video_height_ = 0;
     props->video_size_ = 0;

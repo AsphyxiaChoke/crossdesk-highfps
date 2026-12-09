@@ -263,7 +263,7 @@ int ConfigCenter::Load(LoadMode mode) {
     }
   }
   enable_self_hosted_ =
-      ini_->GetBoolValue(section_, "enable_self_hosted", enable_self_hosted_);
+      ini_->GetBoolValue(section_, "enable_self_hosted", false);
 
   {
     std::lock_guard lock(proxy_mutex_);
@@ -295,6 +295,23 @@ int ConfigCenter::Load(LoadMode mode) {
   } else {
     signal_server_port_ = 0;
   }
+#ifdef _WIN32
+  if (!ini_->GetBoolValue(section_, "personal_signal_default_migrated", false)) {
+    // 只迁移原厂默认端点；保留自定义端点以及 LAN 模式。
+    if (signal_server_host_.empty() ||
+        (signal_server_host_ == "api.crossdesk.cn" &&
+         (signal_server_port_ == 0 || signal_server_port_ == server_port_default_))) {
+      signal_server_host_ = kPersonalSignalHost;
+      signal_server_port_ = server_port_default_;
+      enable_self_hosted_ = true;
+      ini_->SetValue(section_, "signal_server_host", signal_server_host_.c_str());
+      ini_->SetLongValue(section_, "signal_server_port", signal_server_port_);
+      ini_->SetBoolValue(section_, "enable_self_hosted", true);
+    }
+    ini_->SetBoolValue(section_, "personal_signal_default_migrated", true);
+    persist_config_migration = true;
+  }
+#endif
   enable_autostart_ =
       ini_->GetBoolValue(section_, "enable_autostart", enable_autostart_);
   enable_daemon_ = ini_->GetBoolValue(section_, "enable_daemon", enable_daemon_);
@@ -797,7 +814,9 @@ MiniRtcPeerPtr* ConfigCenter::CreateIdPeer(const MiniRtcParams* params, const ch
   if (!GetProxyPassword(p, password)) return nullptr;
   MiniRtcNetworkProxy route{sizeof(route), MiniRtcNetworkProxyVersion, p.url.c_str(), p.username.c_str(), password.c_str()};
   auto routed = *params;
+#ifndef _WIN32
   if (!IsSelfHosted()) routed.signal_server_port = PublicProxySignalPort();
+#endif
   return MiniRtcCreatePeerWithNetworkProxy(&routed, log, codec, &route);
 }
 

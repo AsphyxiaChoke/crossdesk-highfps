@@ -202,10 +202,6 @@ struct RemoteSession {
   std::shared_ptr<std::vector<unsigned char>> back_frame_;
   // Retains the most recent background CPU frame across disconnect cleanup
   // so closing a background window can still update its recent-item thumbnail.
-  std::shared_ptr<std::vector<unsigned char>> thumbnail_frame_;
-  int thumbnail_width_ = 0;
-  int thumbnail_height_ = 0;
-  std::chrono::steady_clock::time_point background_snapshot_time_;
   bool render_rect_dirty_ = false;
   bool stream_cleanup_pending_ = false;
   int video_width_ = 0;
