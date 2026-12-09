@@ -21,6 +21,10 @@ class Controller {
   void Check(bool silent);
   void Download();
   void Cancel();
+#ifdef _WIN32
+  bool PrepareInstall();
+  void AbandonInstall();
+#endif
   void Install();
   void Reveal();
   bool Poll();
@@ -50,6 +54,9 @@ class Controller {
   std::filesystem::path file_;
   Progress progress_;
   std::future<Completion> work_;
+#ifdef _WIN32
+  InstallationGate gate_;
+#endif
 };
 
 }  // namespace crossdesk::personal_update

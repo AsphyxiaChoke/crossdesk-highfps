@@ -169,32 +169,25 @@ bool RemoteDisplaySettingsStore::MigrateLegacy(const nlohmann::json &legacy) {
   if (document_.contains("legacy_stream_preferences_imported") &&
       document_["legacy_stream_preferences_imported"] == true) return true;
   auto updated = document_;
-  auto video = video_;
   for (const auto &[device, values] : legacy.items()) {
     if (device.empty() || !values.is_object()) continue;
+    // 旧 ID 键记录的是自建输入框，无法判断当时是否实际连接了该端点。
+    // LAN 键直接采用被控设备 ID，可以按原键迁移。
+    const auto key = nlohmann::json::parse(device, nullptr, false);
+    if (!key.is_array() || key.size() != 2 || key[0] != "lan" ||
+        !key[1].is_string() || key[1] == "") continue;
     auto &entry = updated["session_preferences"][device];
     if (!entry.is_object()) entry = nlohmann::json::object();
     for (const auto &[name, value] : values.items())
       if (!entry.contains(name) && ValidSessionPreference(name, value)) entry[name] = value;
     const auto game = values.find("game_mouse_mode");
     if (!entry.contains("game_mouse") && game != values.end() && game->is_number_integer() &&
-        (*game == 0 || *game == 1 || *game == 2)) entry["game_mouse"] = *game != 0;
-    if (!video.count(device)) {
-      const auto quality = values.find("quality"), rate = values.find("frame_rate"),
-                 preference = values.find("video_preference");
-      const auto valid = [&](auto it, int max) {
-        return it != values.end() && it->is_number_integer() && *it >= 0 && *it <= max;
-      };
-      if (valid(quality, 2) && valid(rate, kVideoFrameRates.back()) && valid(preference, 2)) {
-        const VideoSettings settings{quality->get<int>(), rate->get<int>(), preference->get<int>()};
-        if (ValidVideoSettings(settings)) video.emplace(device, settings);
-      }
-    }
+        (*game == 0 || *game == 1 || *game == 2)) entry["game_mouse"] = *game == 1;
+    // 视频三元组只有当前会话匹配的成功 ACK 才能写入。
   }
   updated["legacy_stream_preferences_imported"] = true;
-  if (!Save(resolutions_, video, updated)) return false;
+  if (!Save(resolutions_, video_, updated)) return false;
   document_ = std::move(updated);
-  video_ = std::move(video);
   return true;
 }
 

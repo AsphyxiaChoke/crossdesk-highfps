@@ -15,7 +15,6 @@
 | --- | --- |
 | 找到桌面上的操作入口 | [桌面使用指南](USER_GUIDE.md) |
 | 调整画面、声音，收发文件 | [会话操作](USER_GUIDE.md#session) |
-| 集中管理多台电脑 | [桌面墙](deskhub.md) |
 | 限制哪些设备可以连接 | [可信设备与配对](CONNECTIONS.md#trusted-devices) |
 | 重装或迁移本机身份 | [备份与迁移](CONNECTIONS.md#backup) |
 | 更新客户端 | [更新与故障处理](UPDATER.md) |
@@ -37,7 +36,6 @@
 | 桌面构建、打包与签名 | [中文](BUILD.md) · [English](BUILD_EN.md) · [Linux 构建镜像](../docker/linux-build/README.md) |
 | GUI 分层、状态与代码归属 | [GUI 架构](gui-architecture.md) |
 | ID / IP 寻址、认证与会话生命周期 | [连接架构](connection-architecture.md) |
-| 桌面墙订阅与带宽接口 | [预览和传输协议](deskhub.md#传输实现与接口) |
 | CLI 渲染、输入与终端适配 | [终端客户端](../apps/cli/docs/terminal-client.md) · [验证记录](../apps/cli/docs/validation.md#验证记录) |
 | 终端和自动化接入 | [Bridge](../apps/cli/docs/bridge-protocol.md) · [原生自动化接口](../apps/cli/docs/automation-protocol.md) |
 | MCP 工具与宿主集成 | [构建与集成](../apps/mcp/DEVELOPMENT.md) |

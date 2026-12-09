@@ -10,6 +10,7 @@
 #include <windows.h>
 #include <knownfolders.h>
 #include <shellapi.h>
+#include <sddl.h>
 #include <shlobj.h>
 #include <wincrypt.h>
 #include <winhttp.h>
@@ -325,6 +326,58 @@ bool RevealFileInExplorer(const fs::path& file) {
                                                  nullptr, SW_SHOWNORMAL)) > 32;
 }
 
+bool InstallationBlocksAdmission(const wchar_t* name) {
+  HANDLE event = OpenEventW(SYNCHRONIZE, FALSE, name);
+  if (!event) return GetLastError() != ERROR_FILE_NOT_FOUND;
+  const DWORD result = WaitForSingleObject(event, 0);
+  CloseHandle(event);
+  return result != WAIT_TIMEOUT;
+}
+
+bool HostServiceIsStopped() {
+  SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+  if (!scm) return false;
+  SC_HANDLE service = OpenServiceW(scm, L"CrossDeskService", SERVICE_QUERY_STATUS);
+  bool stopped = !service && GetLastError() == ERROR_SERVICE_DOES_NOT_EXIST;
+  if (service) {
+    SERVICE_STATUS status{};
+    stopped = QueryServiceStatus(service, &status) && status.dwCurrentState == SERVICE_STOPPED;
+    CloseServiceHandle(service);
+  }
+  CloseServiceHandle(scm);
+  return stopped;
+}
+
+InstallationGate::~InstallationGate() { Finish(false); }
+
+bool InstallationGate::Begin(const wchar_t* name) {
+  if (event_) return false;
+  // 前端和 SYSTEM 宿主共用门禁，只有管理员和 SYSTEM 可以操作。
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  if (std::wstring_view(name).starts_with(L"Global\\") &&
+      !ConvertStringSecurityDescriptorToSecurityDescriptorW(
+          L"D:P(A;;GA;;;SY)(A;;GA;;;BA)", SDDL_REVISION_1, &descriptor, nullptr)) return false;
+  SECURITY_ATTRIBUTES security{sizeof(security), descriptor, FALSE};
+  SetLastError(ERROR_SUCCESS);
+  HANDLE event = CreateEventW(descriptor ? &security : nullptr, TRUE, TRUE, name);
+  const DWORD error = GetLastError();
+  if (descriptor) LocalFree(descriptor);
+  if (!event) return false;
+  if (error == ERROR_ALREADY_EXISTS) {
+    CloseHandle(event);
+    return false;
+  }
+  event_ = event;
+  return true;
+}
+
+void InstallationGate::Finish(bool installer_took_over) {
+  if (!event_) return;
+  if (!installer_took_over) ResetEvent(event_);
+  CloseHandle(event_);
+  event_ = nullptr;
+}
+
 #if !defined(CROSSDESK_PORTABLE) || !CROSSDESK_PORTABLE
 static bool RegisteredInstallDirectory(const fs::path& directory) {
   constexpr auto key = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\CrossDesk";
@@ -368,11 +421,19 @@ Result LaunchVerifiedInstaller(const Artifact& artifact, const fs::path& file,
   }
 
   // NSIS 的 /D= 必须是最后一项，含空格时也不能加引号。
-  const std::wstring parameters = L"/S /CROSSDESK_OTA /OTA_PARENT=" +
-      std::to_wstring(GetCurrentProcessId()) + L" /D=" + exe.parent_path().native();
+  const auto pid = std::to_wstring(GetCurrentProcessId());
+  const auto ready_name = L"Local\\CrossDeskOtaReady-v1-" + pid;
+  HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, ready_name.c_str());
+  if (!ready) {
+    const DWORD error = GetLastError();
+    CloseHandle(lock);
+    return {Error::Launch, error};
+  }
+  const std::wstring parameters = L"/S /CROSSDESK_OTA /OTA_HANDOFF /OTA_PARENT=" +
+      pid + L" /D=" + exe.parent_path().native();
   SHELLEXECUTEINFOW shell{};
   shell.cbSize = sizeof(shell);
-  shell.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+  shell.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOCLOSEPROCESS;
   shell.lpVerb = L"runas";
   shell.lpFile = file.c_str();
   shell.lpParameters = parameters.c_str();
@@ -380,10 +441,19 @@ Result LaunchVerifiedInstaller(const Artifact& artifact, const fs::path& file,
   const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
   const bool com_ready = SUCCEEDED(com) || com == RPC_E_CHANGED_MODE;
   const bool launched = com_ready && ShellExecuteExW(&shell);
-  const DWORD error = !com_ready ? static_cast<DWORD>(com) : (launched ? 0 : GetLastError());
+  DWORD error = !com_ready ? static_cast<DWORD>(com) : (launched ? 0 : GetLastError());
   if (SUCCEEDED(com)) CoUninitialize();
   CloseHandle(lock);
-  if (launched) return {};
+  if (launched && shell.hProcess) {
+    const HANDLE handles[] = {ready, shell.hProcess};
+    if (WaitForMultipleObjects(2, handles, FALSE, 8000) != WAIT_OBJECT_0) error = ERROR_TIMEOUT;
+    CloseHandle(shell.hProcess);
+  } else if (launched) {
+    error = ERROR_INVALID_HANDLE;
+  }
+  CloseHandle(ready);
+  if (launched && !error && !cancelled.load()) return {};
+  if (cancelled.load()) return {Error::Cancelled, ERROR_CANCELLED};
   return {error == ERROR_CANCELLED ? Error::Cancelled : Error::Launch, error};
 }
 #endif

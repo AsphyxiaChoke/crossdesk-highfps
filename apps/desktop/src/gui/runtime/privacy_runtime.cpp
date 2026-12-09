@@ -46,7 +46,11 @@ void GuiRuntime::SetControllerPrivacySupport(const std::string& remote_id,
   }
 
   const bool automatic_enable =
-      privacy_sessions_.SetSupported(remote_id, supported);
+      privacy_sessions_.SetSupported(remote_id, supported
+#ifdef _WIN32
+          , PrivacyIdentityReady(remote_id)
+#endif
+      );
   ApplyPrivacyAdmission(remote_id, automatic_enable &&
 #ifdef _WIN32
                         ShouldAutoEnablePrivacy(remote_id)
@@ -59,7 +63,8 @@ void GuiRuntime::SetControllerPrivacySupport(const std::string& remote_id,
 void GuiRuntime::ApplyPrivacyAdmission(const std::string& remote_id, bool automatic_enable) {
 #ifdef _WIN32
   if (!privacy_automatic_owner_.empty() &&
-      !privacy_sessions_.IsOnlyController(privacy_automatic_owner_))
+      (!privacy_sessions_.IsOnlyController(privacy_automatic_owner_) ||
+       !privacy_sessions_.Supports(privacy_automatic_owner_)))
     ForgetPrivacyConnection(privacy_automatic_owner_);
   if (pending_privacy_preference_ &&
       !privacy_sessions_.IsOnlyController(pending_privacy_preference_->controller))
@@ -69,8 +74,7 @@ void GuiRuntime::ApplyPrivacyAdmission(const std::string& remote_id, bool automa
     privacy_.Disable();
   } else if (automatic_enable && privacy_sessions_.IsOnlyController(remote_id)) {
 #ifdef _WIN32
-    if (unattended_host_ || !config_center_->IsPrivacyLocalUnlockAllowed() ||
-        !IsWindowsPrivacyDesktopAvailable() ||
+    if (!AutomaticPrivacyAllowed(remote_id) ||
         privacy_.Snapshot().local_unlock_revision != privacy_preference_unlock_revision_) return;
     privacy_automatic_owner_ = remote_id;
     privacy_active_preference_key_ = PrivacyPreferenceKey(remote_id);
@@ -95,9 +99,21 @@ std::string GuiRuntime::PrivacyPreferenceKey(const std::string& remote_id) {
 }
 
 bool GuiRuntime::ShouldAutoEnablePrivacy(const std::string& remote_id) {
-  if (unattended_host_ || !config_center_->IsPrivacyLocalUnlockAllowed()) return false;
-  return config_center_->PrivacyLastEnabled(PrivacyPreferenceKey(remote_id))
-      .value_or(config_center_->IsEnablePrivacyScreen());
+  if (!PrivacyIdentityReady(remote_id)) return false;
+  return PrivacySessionPolicy::RememberedOrDefault(
+      config_center_->PrivacyLastEnabled(PrivacyPreferenceKey(remote_id)),
+      config_center_->IsEnablePrivacyScreen());
+}
+
+bool GuiRuntime::PrivacyIdentityReady(const std::string& remote_id) {
+  return remote_id.rfind("lan/", 0) != 0 || !PrivacyPreferenceKey(remote_id).empty();
+}
+
+bool GuiRuntime::AutomaticPrivacyAllowed(const std::string& remote_id) {
+  return !unattended_host_ && !PrivacySessionPolicy::IsWebController(remote_id) &&
+      PrivacyIdentityReady(remote_id) &&
+      privacy_sessions_.CanAutomaticallyEnable(remote_id, TrustedControllerAllowed(remote_id),
+          IsWindowsPrivacyDesktopAvailable(), config_center_->IsPrivacyLocalUnlockAllowed());
 }
 
 void GuiRuntime::ForgetPrivacyConnection(const std::string& remote_id) {
@@ -192,6 +208,8 @@ void GuiRuntime::HandlePrivacy() {
 #ifdef _WIN32
     const bool explicit_toggle = command.flag == PrivacyCommandFlag::enable ||
                                  command.flag == PrivacyCommandFlag::disable;
+    if (command.flag != PrivacyCommandFlag::query)
+      privacy_sessions_.CancelAutomatic(remote_id);
     const auto before = privacy_.Snapshot();
     auto key = explicit_toggle && !unattended_host_ && privacy_sessions_.IsOnlyController(remote_id)
         ? PrivacyPreferenceKey(remote_id) : std::string{};
@@ -234,14 +252,23 @@ void GuiRuntime::HandlePrivacy() {
   std::vector<std::string> controllers;
   {
     std::unique_lock lock(connection_status_mutex_);
-    if (!privacy_sessions_.CanEnable() ||
 #ifdef _WIN32
-        (!config_center_->IsEnablePrivacyScreen() &&
-         (privacy_automatic_owner_.empty() || !ShouldAutoEnablePrivacy(privacy_automatic_owner_)))
+    const auto waiting = privacy_sessions_.WaitingForAutomatic();
+    if (!waiting.empty() && privacy_sessions_.TakeAutomatic(waiting, PrivacyIdentityReady(waiting)))
+      ApplyPrivacyAdmission(waiting, ShouldAutoEnablePrivacy(waiting));
+    const auto owner = privacy_automatic_owner_;
+    if (!owner.empty() && (!config_center_->IsPrivacyLocalUnlockAllowed() ||
+        !TrustedControllerAllowed(owner) || !privacy_sessions_.IsOnlyController(owner) ||
+        !privacy_sessions_.Supports(owner) || !ShouldAutoEnablePrivacy(owner))) {
+      ForgetPrivacyConnection(owner);
+    } else if (!owner.empty() && privacy_.AutomaticRecoveryRequested() &&
+               privacy_.Snapshot().local_unlock_revision == privacy_preference_unlock_revision_) {
+      privacy_.ApplyAutomaticRecovery(AutomaticPrivacyAllowed(owner));
+    }
 #else
-        !config_center_->IsEnablePrivacyScreen()
+    if (!privacy_sessions_.CanEnable() || !config_center_->IsEnablePrivacyScreen())
+      privacy_.CancelAutomaticResume();
 #endif
-    ) privacy_.CancelAutomaticResume();
     status = privacy_.Snapshot();
 #ifdef _WIN32
     if (status.local_unlock_revision != privacy_preference_unlock_revision_) {

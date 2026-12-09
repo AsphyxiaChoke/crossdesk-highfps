@@ -14,6 +14,7 @@
 #include <vector>
 
 #include <web_clipboard_protocol.h>
+#include "config_center/signal_server_settings.h"
 #include "localization.h"
 #include "rd_log.h"
 #ifdef _WIN32
@@ -379,13 +380,9 @@ int GuiRuntime::CreateConnectionPeer() {
   }
   params_.use_cfg_file = false;
 
-  std::string signal_server_ip;
-  int signal_server_port;
-
-  if (config_center_->IsSelfHosted()) {
-    signal_server_ip = config_center_->GetSignalServerHost();
-    signal_server_port = config_center_->GetSignalServerPort();
-
+  const auto [self_hosted, signal_server_ip, signal_server_port] =
+      GetSignalServerSettings(*config_center_);
+  if (self_hosted) {
     std::string current_self_hosted_ip = config_center_->GetSignalServerHost();
     bool use_cached_id = false;
 #if defined(__linux__) && !defined(__OHOS__)
@@ -418,13 +415,10 @@ int GuiRuntime::CreateConnectionPeer() {
           "Using empty id for self-hosted server, server will assign new id");
     }
   } else {
-    signal_server_ip = config_center_->GetDefaultServerHost();
-    signal_server_port = config_center_->GetDefaultSignalServerPort();
     settings_.ActivateCachedPublicIdentity();
     params_.user_id = client_id_with_password_;
   }
 
-  const bool self_hosted = config_center_->IsSelfHosted();
   const std::string pending_identity =
       settings_.PendingPasswordChangeIdentity(
           self_hosted, signal_server_ip, signal_server_port);

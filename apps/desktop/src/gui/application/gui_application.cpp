@@ -2108,18 +2108,36 @@ void GuiApplication::InitializeUi() {
 
 #ifdef _WIN32
 void GuiApplication::InstallPersonalUpdate() {
-  using Status = RemoteSession::FileTransferStatus;
-  const auto tasks = transfers_.TransferTasks();
-  const bool busy = HasActiveSession() || !ui_->batch_operations.empty() ||
-      std::any_of(tasks.begin(), tasks.end(), [](const auto& task) {
-        return task.status != Status::Completed && task.status != Status::Failed &&
-               task.status != Status::Cancelled;
-      });
-  if (!busy) personal_updater_->Install();
+  if (!IdleForPersonalUpdate() || !ui_->batch_operations.empty()) return;
+  if (!personal_updater_->PrepareInstall()) return;
+  if (!IdleForPersonalUpdate() || !ui_->batch_operations.empty()) {
+    personal_updater_->AbandonInstall();
+    return;
+  }
+  if (personal_update::HostServiceIsStopped()) {
+    personal_updater_->Install();
+    return;
+  }
+  if (++ota_host_request_ == 0) ++ota_host_request_;
+  if (SendLocalHostCommand({{"op", "prepare_ota"}, {"request", ota_host_request_}}))
+    ota_host_deadline_ = SDL_GetTicks() + 5000;
+  else
+    personal_updater_->AbandonInstall();
+}
+
+void GuiApplication::FinishPersonalUpdatePreparation(uint64_t request, bool idle) {
+  if (request != ota_host_request_ || !ota_host_deadline_) return;
+  ota_host_deadline_ = 0;
+  if (idle && IdleForPersonalUpdate() && ui_->batch_operations.empty())
+    personal_updater_->Install();
+  else
+    personal_updater_->AbandonInstall();
 }
 
 void GuiApplication::PollPersonalUpdate() {
   if (!personal_updater_) return;
+  if (ota_host_deadline_ && SDL_GetTicks() >= ota_host_deadline_)
+    FinishPersonalUpdatePreparation(ota_host_request_, false);
   using personal_update::State;
   const auto old = personal_updater_->state();
   const bool completed = personal_updater_->Poll();
@@ -2136,8 +2154,8 @@ void GuiApplication::PollPersonalUpdate() {
   }
   const auto& artifact = personal_updater_->artifact();
   main->set_update_install_busy(state == State::Downloading || state == State::Verifying ||
-                                state == State::Launching);
-  main->set_update_install_available(state == State::ReadyToInstall);
+                                state == State::Launching || ota_host_deadline_ != 0);
+  main->set_update_install_available(state == State::ReadyToInstall && !ota_host_deadline_);
   main->set_update_check_status(state == State::Checking ? ui::UpdateCheckStatus::Checking :
       state == State::UpToDate ? ui::UpdateCheckStatus::UpToDate :
       artifact ? ui::UpdateCheckStatus::Available : ui::UpdateCheckStatus::Idle);
@@ -3206,7 +3224,7 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
   });
   stream->on_toggle_mouse_control([this, &view] {
     const auto& props = view.session;
-    if (!props->connection_established_) {
+    if (!props->connection_established_ || !props->peer_) {
       return;
     }
     const bool view_only = props->control_mouse_;
@@ -3221,6 +3239,11 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     if (view_only) clipboard_.RevokeSessionFileOffers(props->remote_id_);
     props->control_mouse_ = !view_only;
     props->enable_mouse_control_ = props->control_mouse_;
+    auto info = BuildHostInformation(true);
+    info["host_info"]["supports_privacy_screen"] = !view_only;
+    const auto message = info.dump();
+    MiniRtcSendReliableDataFrame(props->peer_, message.data(), message.size(),
+                                props->control_data_label_.c_str());
     SetStreamKeyboardFocus(view, true);
   });
   stream->on_change_video_settings([&view](int quality, int frame_rate_index,

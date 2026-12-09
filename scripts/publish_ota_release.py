@@ -208,33 +208,92 @@ def pe_versions(path):
     for i in range(0, length.value // 2 - 1, 2):
         prefix = f"\\StringFileInfo\\{translations[i]:04x}{translations[i + 1]:04x}\\"
         found = {}
-        for name in ("FileVersion", "SpecialBuild"):
+        for name in ("FileVersion", "SpecialBuild", "FileDescription"):
             if version.VerQueryValueW(buffer, prefix + name, ctypes.byref(ptr), ctypes.byref(length)):
                 found[name] = ctypes.wstring_at(ptr, length.value).rstrip("\0")
         if found.get("FileVersion"):
-            return found["FileVersion"], found.get("SpecialBuild", "")
+            return found["FileVersion"], found.get("SpecialBuild", ""), found.get("FileDescription", "")
     raise ValueError(f"缺少 PE FileVersion：{path.name}")
+
+
+WINDOWS_PAYLOAD = {
+    "crossdesk.exe", "crossdesk_service.exe", "crossdesk_session_helper.exe",
+    "crossdesk_privacy_cursor_helper.exe", "crossdesk_privacy_window.dll",
+    "slint_cpp.dll", "wgc_plugin.dll", "vbcable_driver_pack46.zip",
+    "usbmmidd_v2/license.txt", "usbmmidd_v2/deviceinstaller.exe",
+    "usbmmidd_v2/deviceinstaller64.exe", "usbmmidd_v2/usbmmidd.inf",
+    "usbmmidd_v2/usbmmidd.bat", "usbmmidd_v2/usbmmidd.cat",
+    "usbmmidd_v2/win32/usbmmidd.dll", "usbmmidd_v2/x64/usbmmidd.dll",
+}
+
+
+def require_windows_payload(path, names, required):
+    missing = sorted(required - names)
+    if missing:
+        raise ValueError(f"Windows 包缺少必需负载：{path.name} ({', '.join(missing)})")
+
+
+def check_nsis_payload(path):
+    seven_zip = shutil.which("7z.exe")
+    if not seven_zip:
+        installed = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "7-Zip" / "7z.exe"
+        if not installed.is_file():
+            raise ValueError("检查 NSIS 安装包需要 7-Zip (7z.exe)")
+        seven_zip = str(installed)
+    listing = subprocess.run([seven_zip, "l", "-slt", "-sccUTF-8", "-tNsis", "--", str(path)],
+                             check=True, capture_output=True, encoding="utf-8").stdout
+    header, separator, entries = listing.partition("----------\n")
+    if not separator or "Type = Nsis" not in header.splitlines():
+        raise ValueError(f"不是有效的 NSIS 安装包：{path.name}")
+    names = {line[7:].replace("\\", "/").lower() for line in entries.splitlines()
+             if line.startswith("Path = ")}
+    require_windows_payload(path, names, WINDOWS_PAYLOAD | {
+        "$sysdir/crossdesk_unlock.dll", "repair-crossdesk-service.cmd", "uninstall.exe",
+    })
+    subprocess.run([seven_zip, "t", "-tNsis", "--", str(path)], check=True, capture_output=True)
+    with tempfile.TemporaryDirectory() as temp:
+        nested = Path(temp) / "CrossDesk.exe"
+        with nested.open("wb") as output:
+            subprocess.run([seven_zip, "e", "-so", "-tNsis", "--", str(path), "CrossDesk.exe"],
+                           check=True, stdout=output, stderr=subprocess.PIPE)
+        if pe_versions(nested)[2] != "CrossDesk":
+            raise ValueError(f"安装包内的 CrossDesk.exe 类型错误：{path.name}")
 
 
 def check_windows(path, channel, match):
     if channel == "windows_installer":
-        file_version, special_build = pe_versions(path)
+        file_version, special_build, description = pe_versions(path)
+        if description != "CrossDesk Installer":
+            raise ValueError(f"安装包 PE 类型不是 CrossDesk Installer：{path.name}")
+        check_nsis_payload(path)
     else:
         with zipfile.ZipFile(path) as archive, tempfile.TemporaryDirectory() as temp:
             members = archive.infolist()
             if sum(entry.file_size for entry in members) > SIZE_LIMIT:
                 raise ValueError(f"便携包解压后超过大小上限：{path.name}")
+            names = set()
+            files = set()
             for entry in members:
                 name = entry.filename.removesuffix("/")
                 if "\\" in name or ":" in name or any(part in ("", ".", "..") for part in name.split("/")):
                     raise ValueError(f"便携包包含不安全路径：{entry.filename}")
+                name = name.lower()
+                if name in names:
+                    raise ValueError(f"便携包包含重复路径：{entry.filename}")
+                names.add(name)
+                if not entry.is_dir() and entry.file_size:
+                    files.add(name)
             executables = [entry for entry in members if entry.filename.lower() == "crossdesk.exe"]
-            if len(executables) != 1:
-                raise ValueError(f"便携包根目录必须有唯一的 CrossDesk.exe：{path.name}")
+            require_windows_payload(path, files, WINDOWS_PAYLOAD)
+            failed = archive.testzip()
+            if failed:
+                raise ValueError(f"便携包 CRC 校验失败：{failed}")
             nested = Path(temp) / "CrossDesk.exe"
             with archive.open(executables[0]) as source, nested.open("wb") as receiver:
                 shutil.copyfileobj(source, receiver)
-            file_version, special_build = pe_versions(nested)
+            file_version, special_build, description = pe_versions(nested)
+            if description != "CrossDesk Portable":
+                raise ValueError(f"便携包内部 PE 类型不是 CrossDesk Portable：{path.name}")
     tag = match["version"]
     date, _, sequence = match["build"].partition(".")
     if file_version.lstrip("vV") not in (tag, f"{tag}-{date}"):
@@ -730,8 +789,6 @@ def main():
     parser.add_argument("--win-installer", type=Path)
     parser.add_argument("--win-portable", type=Path)
     parser.add_argument("--android-apk", type=Path)
-    parser.add_argument("--expected-android-cert-sha256", default=ANDROID_CERT_SHA256,
-                        help="预期安卓签名证书 SHA-256（64 位十六进制，默认自用版证书）")
     parser.add_argument("--auto-latest", action="store_true")
     notes = parser.add_mutually_exclusive_group()
     notes.add_argument("--notes", default="")
@@ -742,8 +799,6 @@ def main():
     parser.add_argument("--rollback", action="store_true")
     parser.add_argument("--yes", action="store_true")
     args = parser.parse_args()
-    if not re.fullmatch(r"[0-9a-fA-F]{64}", args.expected_android_cert_sha256):
-        parser.error("--expected-android-cert-sha256 必须是 64 位十六进制")
     release_dir = args.release_dir.resolve()
     paths = dict(zip(CHANNELS, (args.win_installer, args.win_portable, args.android_apk)))
     specified = any(paths.values())
@@ -792,7 +847,7 @@ def main():
         if path:
             if not path.is_absolute():
                 path = release_dir / path
-            item, key = inspect_local(path.resolve(), channel, notes, args.expected_android_cert_sha256.lower())
+            item, key = inspect_local(path.resolve(), channel, notes)
             selected[channel] = (path.resolve(), item, key)
 
     snapshot = None

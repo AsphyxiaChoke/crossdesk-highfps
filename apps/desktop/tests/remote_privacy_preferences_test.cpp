@@ -37,5 +37,35 @@ int main() {
   if (disable.Confirmed(status)) return 11;
   status.overlay_active = false;
   if (!disable.Confirmed(status)) return 12;
+
+  const std::string lan = "lan/a";
+  for (const auto last : {true, false}) {
+    PrivacySessionPolicy delayed;
+    if (delayed.Connected(lan, true, false) ||
+        delayed.SetSupported(lan, true, false) ||
+        !delayed.TakeAutomatic(lan, true) ||
+        delayed.TakeAutomatic(lan, true)) return 13;
+    if (PrivacySessionPolicy::RememberedOrDefault(last, !last) != last) return 14;
+  }
+  if (!PrivacySessionPolicy::RememberedOrDefault(std::nullopt, true)) return 15;
+
+  PrivacySessionPolicy mirrored;
+  if (!mirrored.ObserveMirroredTransport("A", 120) ||
+      mirrored.Connected("A", true) || !mirrored.SetSupported("A", true)) return 16;
+  if (!mirrored.CanAutomaticallyEnable("A", true, true, true) ||
+      mirrored.CanAutomaticallyEnable("A", false, true, true) ||
+      mirrored.CanAutomaticallyEnable("A", true, false, true) ||
+      mirrored.CanAutomaticallyEnable("A", true, true, false)) return 17;
+  mirrored.SetSupported("A", false);
+  if (mirrored.CanAutomaticallyEnable("A", true, true, true)) return 18;
+  mirrored.Disconnected("A");
+  if (mirrored.ObserveMirroredTransport("A", 120) ||
+      mirrored.Connected("A", false) || mirrored.SetSupported("A", true)) return 19;
+  mirrored.Disconnected("A");
+  if (!mirrored.ObserveMirroredTransport("A", 121) ||
+      mirrored.Connected("A", true) || !mirrored.SetSupported("A", true)) return 20;
+  mirrored.Connected("B", true);
+  mirrored.SetSupported("B", true);
+  if (mirrored.CanAutomaticallyEnable("A", true, true, true)) return 21;
   std::cout << "Remote privacy preferences passed\n";
 }

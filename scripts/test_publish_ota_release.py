@@ -1,5 +1,6 @@
 """自用 OTA 离线回归。真实 b10 APK 可由 CROSSDESK_OTA_TEST_APK 指定。"""
 from contextlib import redirect_stdout
+import datetime as dt
 import hashlib
 import io
 import json
@@ -19,8 +20,7 @@ import zipfile
 from scripts import publish_ota_release as publish
 
 
-B10 = Path(os.getenv("CROSSDESK_OTA_TEST_APK", publish.RELEASE_DIR /
-                     "crossdesk-android-arm64-personal-v1.7.8-20261204-b10-680b0f79b167.apk"))
+B10_NAME = "crossdesk-android-arm64-personal-v1.7.8-20261204-b10-680b0f79b167.apk"
 B10_CERT = "4b9a248a171d39fa4683d19b11c7efc612104cde87e45d10328eb5b054ec9cfa"
 INSTALLER = "crossdesk-win-x64-v1.7.8-20261204.1.exe"
 PORTABLE = "crossdesk-win-x64-portable-v1.7.8-20261204.1.zip"
@@ -44,7 +44,7 @@ class AndroidReleaseOrderTests(unittest.TestCase):
 
     def test_b10_legacy_and_integer_version_order(self):
         channel = "android_arm64"
-        self.assertEqual(publish.recognize(B10, channel)["version"], "1.7.8")
+        self.assertEqual(publish.recognize(Path(B10_NAME), channel)["version"], "1.7.8")
         items = [{"version_name": v, "version_code": c, "sha256": "hash"}
                  for v, c in (("1.7.9-1", 11), ("1.7.9", 9), ("1.7.8", 10))]
         self.assertEqual([item["version_code"] for item in
@@ -62,12 +62,43 @@ class AndroidReleaseOrderTests(unittest.TestCase):
 
 
 class WindowsNameTests(unittest.TestCase):
+    @staticmethod
+    def portable(path):
+        with zipfile.ZipFile(path, "w") as archive:
+            for name in publish.WINDOWS_PAYLOAD:
+                archive.writestr(name, b"PE fixture")
+
+    def test_install_pe_in_complete_portable_zip_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / PORTABLE
+            self.portable(path)
+            with patch.object(publish, "pe_versions",
+                              return_value=("v1.7.8-20261204", "20261204.1", "CrossDesk")):
+                with self.assertRaisesRegex(ValueError, "内部 PE 类型"):
+                    publish.inspect_local(path, "windows_portable", "")
+
+    def test_missing_payload_and_wrong_installer_description_are_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            portable = Path(temp) / PORTABLE
+            with zipfile.ZipFile(portable, "w") as archive:
+                archive.writestr("CrossDesk.exe", b"PE fixture")
+            with self.assertRaisesRegex(ValueError, "缺少必需负载.*wgc_plugin.dll"):
+                publish.inspect_local(portable, "windows_portable", "")
+            installer = Path(temp) / INSTALLER
+            installer.write_bytes(b"PE fixture")
+            with patch.object(publish, "pe_versions",
+                              return_value=("v1.7.8-20261204", "20261204.1", "CrossDesk")):
+                with self.assertRaisesRegex(ValueError, "安装包 PE 类型"):
+                    publish.inspect_local(installer, "windows_installer", "")
+
     def test_legacy_and_same_day_sequences(self):
         for channel, prefix, suffix in (
             ("windows_installer", "crossdesk-win-x64-", ".exe"),
             ("windows_portable", "crossdesk-win-x64-portable-", ".zip"),
         ):
-            with self.subTest(channel=channel), tempfile.TemporaryDirectory() as temp:
+            with (self.subTest(channel=channel), tempfile.TemporaryDirectory() as temp,
+                  patch.object(publish, "check_nsis_payload")):
+                description = "CrossDesk Installer" if suffix == ".exe" else "CrossDesk Portable"
                 keys = []
                 urls = []
                 for sequence in (0, 1, 2, 11):
@@ -76,17 +107,16 @@ class WindowsNameTests(unittest.TestCase):
                     if suffix == ".exe":
                         path.write_bytes(b"PE fixture")
                     else:
-                        with zipfile.ZipFile(path, "w") as archive:
-                            archive.writestr("CrossDesk.exe", b"PE fixture")
+                        self.portable(path)
                     embedded = f"20261204.{sequence}" if sequence else ""
-                    with patch.object(publish, "pe_versions", return_value=("v1.7.8-20261204", embedded)):
+                    with patch.object(publish, "pe_versions", return_value=("v1.7.8-20261204", embedded, description)):
                         item, key = publish.inspect_local(path, channel, "")
                     self.assertEqual(f"20261204.{sequence}", item["build_id"])
                     keys.append(key)
                     urls.append(item["url"])
                 self.assertEqual(keys, sorted(set(keys)))
                 self.assertEqual(len(urls), len(set(urls)))
-                with patch.object(publish, "pe_versions", return_value=("v1.7.8-20261204", "20261204.1")):
+                with patch.object(publish, "pe_versions", return_value=("v1.7.8-20261204", "20261204.1", description)):
                     with self.assertRaisesRegex(ValueError, "SpecialBuild 与产物名不一致"):
                         publish.inspect_local(path, channel, "")
 
@@ -158,39 +188,153 @@ class ApkAlgorithmsTests(unittest.TestCase):
                 self.assertEqual(hashlib.sha256(der).hexdigest(),
                                  publish.verify_apk_python(stream, *publish.read_apk_signing_block(stream)))
 
-@unittest.skipUnless(B10.is_file(), "请通过 CROSSDESK_OTA_TEST_APK 指定发布的 b10 APK")
+def binary_manifest(version, code):
+    none = 0xFFFFFFFF
+    strings = ("versionCode", "versionName", "android", "http://schemas.android.com/apk/res/android",
+               "manifest", "package", "com.crossdesk.fixture", version)
+    data = bytearray()
+    offsets = []
+    for value in strings:
+        offsets.append(len(data))
+        encoded = value.encode("utf-8")
+        data.extend(bytes((len(value), len(encoded))) + encoded + b"\0")
+    data.extend(b"\0" * (-len(data) % 4))
+    index = struct.pack(f"<{len(offsets)}I", *offsets)
+    pool = (struct.pack("<HHIIIIII", 1, 28, 28 + len(index) + len(data), len(strings),
+                        0, 0x100, 28 + len(index), 0) + index + data)
+    ids = struct.pack("<HHIII", 0x0180, 8, 16, 0x0101021B, 0x0101021C)
+
+    def node(kind, body):
+        return struct.pack("<HHIII", kind, 16, 16 + len(body), 1, none) + body
+
+    def attr(namespace, name, raw, kind, value):
+        return struct.pack("<IIIHBBI", namespace, name, raw, 8, 0, kind, value)
+
+    start = struct.pack("<II6H", none, 4, 20, 20, 3, 0, 0, 0)
+    start += attr(3, 0, none, 0x10, code) + attr(3, 1, 7, 3, 7) + attr(none, 5, 6, 3, 6)
+    namespace = struct.pack("<II", 2, 3)
+    body = pool + ids + node(0x100, namespace) + node(0x102, start)
+    body += node(0x103, struct.pack("<II", none, 4)) + node(0x101, namespace)
+    return struct.pack("<HHI", 3, 8, 8 + len(body)) + body
+
+
+def sign_apk_fixture(path, version, code, key, der):
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import padding
+
+    def field(data):
+        return struct.pack("<I", len(data)) + data
+
+    with io.BytesIO() as output:
+        with zipfile.ZipFile(output, "w") as archive:
+            archive.writestr("AndroidManifest.xml", binary_manifest(version, code))
+            archive.writestr("assets/test.bin", b"x" * (600 * 1024))
+        raw = output.getvalue()
+    central, = struct.unpack_from("<I", raw, len(raw) - 6)
+    sections = (raw[:central], raw[central:-22], raw[-22:])
+    leaves = [hashlib.sha256(b"\xA5" + struct.pack("<I", len(part)) + part).digest()
+              for part in sections]
+    digest = hashlib.sha256(b"\x5A" + struct.pack("<I", len(leaves)) + b"".join(leaves)).digest()
+    public = key.public_key().public_bytes(serialization.Encoding.DER,
+                                           serialization.PublicFormat.SubjectPublicKeyInfo)
+    algorithm = struct.pack("<I", 0x0103)
+    pairs = b""
+    for scheme in (publish.APK_V2, publish.APK_V3):
+        sdk = struct.pack("<II", 28, 0x7FFFFFFF) if scheme == publish.APK_V3 else b""
+        attrs = field(struct.pack("<II", 0xBEEFF00D, 3)) if scheme == publish.APK_V2 else b""
+        signed = field(field(algorithm + field(digest))) + field(field(der)) + sdk + field(attrs)
+        signature = key.sign(signed, padding.PKCS1v15(), hashes.SHA256())
+        signer = field(signed) + sdk + field(field(algorithm + field(signature))) + field(public)
+        pair = struct.pack("<I", scheme) + field(field(signer))
+        pairs += struct.pack("<Q", len(pair)) + pair
+    size = struct.pack("<Q", len(pairs) + 24)
+    block = size + pairs + size + b"APK Sig Block 42"
+    end = bytearray(sections[-1])
+    struct.pack_into("<I", end, 16, central + len(block))
+    path.write_bytes(sections[0] + block + sections[1] + end)
+
+
 class ApkTests(unittest.TestCase):
-    def dry_run(self, apk, *args):
+    @classmethod
+    def setUpClass(cls):
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from cryptography.x509.oid import NameOID
+
+        root = Path(cls.enterClassContext(tempfile.TemporaryDirectory(prefix="CrossDesk OTA signed & ")))
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "CrossDesk test fixture")])
+        now = dt.datetime.now(dt.timezone.utc)
+        cert = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject)
+                .public_key(key.public_key()).serial_number(1).not_valid_before(now)
+                .not_valid_after(now + dt.timedelta(days=1)).sign(key, hashes.SHA256()))
+        der = cert.public_bytes(serialization.Encoding.DER)
+        cls.cert = hashlib.sha256(der).hexdigest()
+        cls.b10, cls.b11 = root / B10_NAME, root / B11_NAME
+        sign_apk_fixture(cls.b10, "1.7.8", 10, key, der)
+        sign_apk_fixture(cls.b11, "1.7.9-1", 11, key, der)
+
+    def inspect(self, apk, cert=None):
+        with redirect_stdout(io.StringIO()):
+            return publish.inspect_local(apk, "android_arm64", "", cert or self.cert)
+
+    @staticmethod
+    def dry_run(apk, *args):
         return subprocess.run(
             [sys.executable, "-X", "utf8", "-B", str(publish.__file__), "--android-apk", str(apk), "--dry-run", *args],
             capture_output=True, encoding="utf-8", check=False,
         )
 
-    def test_real_b10_cryptography_keeps_expected_certificate(self):
+    def test_signed_b10_and_b11_match_manifest_and_certificate(self):
+        for apk, version, code in ((self.b10, "1.7.8", 10), (self.b11, "1.7.9-1", 11)):
+            with self.subTest(apk=apk.name), apk.open("rb") as stream:
+                layout = publish.read_apk_signing_block(stream)
+                self.assertEqual({publish.APK_V2, publish.APK_V3}, set(layout[3]))
+                self.assertEqual(self.cert, publish.verify_apk_python(stream, *layout))
+                item, key = self.inspect(apk)
+                self.assertEqual((version, code, (code,)), (item["version_name"], item["version_code"], key))
+        real = os.getenv("CROSSDESK_OTA_TEST_APK")
+        if real:
+            self.verify_production_b10(Path(real))
+
+    def verify_production_b10(self, B10):
         with B10.open("rb") as stream:
             layout = publish.read_apk_signing_block(stream)
             self.assertEqual({0x7109871A, 0xF05368C0}, set(layout[3]))
             self.assertEqual(B10_CERT, publish.verify_apk_python(stream, *layout))
-        result = self.dry_run(B10, "--expected-android-cert-sha256", B10_CERT.upper())
+        result = self.dry_run(B10)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(B10_CERT, result.stdout)
         self.assertIn('"version_code": 10', result.stdout)
 
     def test_mismatched_certificate_is_rejected(self):
-        result = self.dry_run(B10, "--expected-android-cert-sha256", "0" * 64)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("签名证书 SHA-256 不匹配", result.stderr)
+        with self.assertRaisesRegex(ValueError, "签名证书 SHA-256 不匹配"):
+            self.inspect(self.b10, "0" * 64)
+        with (patch.object(sys, "argv", ["publish", "--android-apk", str(self.b10), "--yes"]),
+              patch.object(publish.subprocess, "check_output") as ssh):
+            with self.assertRaisesRegex(ValueError, "签名证书 SHA-256 不匹配"):
+                publish.main()
+        ssh.assert_not_called()
+        override = self.dry_run(self.b10, "--expected-android-cert-sha256", self.cert)
+        self.assertNotEqual(0, override.returncode)
+        self.assertIn("unrecognized arguments", override.stderr)
 
     def test_signed_b10_disguised_as_patch_b11_is_rejected_by_axml(self):
         with tempfile.TemporaryDirectory() as temp:
             renamed = Path(temp) / B11_NAME
-            renamed.write_bytes(B10.read_bytes())
-            result = self.dry_run(renamed, "--expected-android-cert-sha256", B10_CERT)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("versionCode/versionName 与产物名不一致", result.stderr)
+            renamed.write_bytes(self.b10.read_bytes())
+            with self.assertRaisesRegex(ValueError, "versionCode/versionName 与产物名不一致"):
+                self.inspect(renamed)
 
     def test_tampered_content_and_each_signature_are_rejected(self):
-        original = B10.read_bytes()
+        self.verify_tampering(self.b10, self.cert)
+        real = os.getenv("CROSSDESK_OTA_TEST_APK")
+        if real:
+            self.verify_tampering(Path(real), B10_CERT)
+
+    def verify_tampering(self, apk, cert):
+        original = apk.read_bytes()
         # b10 的 ZIP 无注释。定位两份签名的实际签名字节，避免改到不参与验签的填充。
         eocd = len(original) - 22
         self.assertEqual(b"PK\x05\x06", original[eocd:eocd + 4])
@@ -210,21 +354,18 @@ class ApkTests(unittest.TestCase):
             pair += 8 + size
         self.assertEqual(5, len(offsets))
         with tempfile.TemporaryDirectory(prefix="CrossDesk OTA & ") as temp:
-            fixture = Path(temp) / B10.name
-            fixture.write_bytes(original)
+            fixture = Path(temp) / apk.name
+            modified = bytearray(original)
             for label, (offset, reason) in offsets.items():
-                with self.subTest(section=label), fixture.open("r+b") as stream:
-                    stream.seek(offset)
-                    stream.write(bytes([original[offset] ^ 1]))
-                    stream.flush()
-                    result = self.dry_run(fixture)
-                    stream.seek(offset)
-                    stream.write(original[offset:offset + 1])
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertIn(reason, result.stderr)
+                with self.subTest(section=label):
+                    modified[offset] ^= 1
+                    fixture.write_bytes(modified)
+                    with self.assertRaisesRegex(ValueError, reason):
+                        self.inspect(fixture, cert)
+                    modified[offset] ^= 1
 
     def test_unsigned_duplicate_and_oversized_manifests_are_rejected(self):
-        with zipfile.ZipFile(B10) as archive:
+        with zipfile.ZipFile(self.b10) as archive:
             manifest = archive.read("AndroidManifest.xml")
         cases = (
             ("伪造 v1 标记", (("AndroidManifest.xml", manifest), ("META-INF/MANIFEST.MF", b"fake"),
@@ -233,19 +374,18 @@ class ApkTests(unittest.TestCase):
             ("超限清单", (("AndroidManifest.xml", b"x" * (1024 * 1024 + 1)),), "解压大小超出 1 MiB"),
         )
         with tempfile.TemporaryDirectory() as temp:
-            fixture = Path(temp) / B10.name
+            fixture = Path(temp) / B10_NAME
             for label, members, reason in cases:
                 with self.subTest(case=label), warnings.catch_warnings():
                     warnings.filterwarnings("ignore", "Duplicate name", UserWarning)
                     with zipfile.ZipFile(fixture, "w", compression=zipfile.ZIP_DEFLATED) as archive:
                         for name, data in members:
                             archive.writestr(name, data)
-                    result = self.dry_run(fixture)
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertIn(reason, result.stderr)
+                    with self.assertRaisesRegex(ValueError, reason):
+                        self.inspect(fixture)
 
     def test_real_publish_without_a_verifier_stops_before_ssh(self):
-        with (patch.object(sys, "argv", ["publish", "--android-apk", str(B10), "--yes"]),
+        with (patch.object(sys, "argv", ["publish", "--android-apk", str(self.b10), "--yes"]),
               patch.object(publish, "verify_apk_python", side_effect=ImportError("cryptography")),
               patch.dict(os.environ, {"JAVA_HOME": ""}),
               patch.object(publish.shutil, "which", return_value=None),

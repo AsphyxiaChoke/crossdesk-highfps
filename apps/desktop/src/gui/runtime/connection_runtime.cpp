@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "gui/features/settings/remote_device_preference_key.h"
 #include "localization.h"
 #include "platform/video_renderer.h"
 #include "rd_log.h"
@@ -100,6 +101,32 @@ bool GuiRuntime::HasActiveSession() {
                               entry.second == MiniRtcConnectionStatus::MiniRtcConnectionConnected;
                      });
 }
+
+#ifdef _WIN32
+bool GuiRuntime::IdleForPersonalUpdate() {
+  if (ota_admissions_ || HasActiveSession()) return false;
+  {
+    std::shared_lock lock(remote_sessions_mutex_);
+    for (const auto& [id, session] : remote_sessions_)
+      if (!session->closing_) return false;
+  }
+  {
+    std::shared_lock lock(connection_status_mutex_);
+    for (const auto& [id, status] : connection_status_)
+      if (status == MiniRtcConnectionGathering) return false;
+  }
+  {
+    std::lock_guard lock(controller_trust_mutex_);
+    for (const auto& [id, trust] : controller_trust_)
+      if (trust.pending && !trust.closing) return false;
+  }
+  using Status = RemoteSession::FileTransferStatus;
+  for (const auto& task : transfers_.TransferTasks())
+    if (task.status != Status::Completed && task.status != Status::Failed &&
+        task.status != Status::Cancelled) return false;
+  return ota_admissions_ == 0;
+}
+#endif
 
 void GuiRuntime::MuteRemoteAudio(const std::shared_ptr<RemoteSession>& props) {
   if (!props) return;
@@ -645,6 +672,15 @@ void GuiRuntime::CloseAllRemoteSessions() {
 }
 
 void GuiRuntime::HandleSessionCleanup() {
+#ifdef _WIN32
+  std::map<std::string, PeerEventHandler*> rejected;
+  {
+    std::unique_lock lock(connection_status_mutex_);
+    rejected.swap(ota_rejected_controllers_);
+  }
+  for (const auto& [id, events] : rejected)
+    if (ControllerEvents(id).get() == events) CloseServerController(id);
+#endif
   transfers_.Poll();
   PollIdPeerCloses();
   auto completed = [](auto& task) {
@@ -772,6 +808,10 @@ std::shared_ptr<GuiRuntime::RemoteSession> GuiRuntime::FindRemoteSession(
 int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
                           bool remember_password, bool bypass_presence_check,
                           bool background) {
+#ifdef _WIN32
+  personal_update::AdmissionAttempt admission(ota_admissions_);
+  if (!admission) return -1;
+#endif
   if (!IdConnectionsAllowed()) return -1;
   // Do not recreate a failed peer or send another probe during a server cooldown.
   if (const auto current = FindRemoteSession(remote_id);
@@ -865,9 +905,8 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
         props->history_password_revision_ = thumbnail_->PasswordRevision(remote_id);
         props->local_id_ = "C-" + std::string(client_id_);
         props->remote_id_ = remote_id;
-        props->device_preference_key_ = nlohmann::json::array({"signal",
-            config_center_->GetSignalServerHost(), config_center_->GetSignalServerPort(),
-            remote_id}).dump();
+        props->device_preference_key_ = SignalDevicePreferenceKey(
+            params_.signal_server_ip, params_.signal_server_port, remote_id);
         props->clipboard_sync_enabled_ =
             config_center_->IsDeviceClipboardSyncEnabled(props->device_preference_key_);
         props->wall_managed_ = background;

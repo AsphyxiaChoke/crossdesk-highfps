@@ -1,4 +1,5 @@
 #include "gui/features/settings/remote_display_settings_store.h"
+#include "gui/features/settings/remote_device_preference_key.h"
 
 #include <chrono>
 #include <fstream>
@@ -9,15 +10,23 @@ int main() {
   const auto base = std::filesystem::temp_directory_path() /
       ("crossdesk-stream-settings-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
   const auto path = base / "remote_display_resolutions.json";
-  const auto signal = R"(["signal","host",9099,"123456789"])";
-  const auto lan = R"(["lan","device-one"])";
+  const auto signal = SignalDevicePreferenceKey("host", 9099, "123456789");
+  const auto other_signal = SignalDevicePreferenceKey("other", 9099, "123456789");
+  const auto other_port = SignalDevicePreferenceKey("host", 9100, "123456789");
+  const auto lan = LanDevicePreferenceKey("123456789");
+  const auto force = LanDevicePreferenceKey("force");
+  const auto off = LanDevicePreferenceKey("off");
+  const auto current = LanDevicePreferenceKey("existing");
   RemoteDisplaySettingsStore store;
   if (!store.Load(path) || !store.RememberVideoSettings(signal, {1, 120, 2}) ||
-      !store.RememberSessionPreference(signal, "audio", false)) return 1;
+      !store.RememberSessionPreference(signal, "audio", false) ||
+      !store.RememberSessionPreference(current, "game_mouse", false)) return 1;
   const nlohmann::json old{{signal, {{"quality", 2}, {"frame_rate", 60},
       {"video_preference", 1}, {"audio", true}, {"stats", true}, {"game_mouse_mode", 2}}},
       {lan, {{"quality", 0}, {"frame_rate", 60}, {"video_preference", 0},
-             {"control_mouse", false}, {"microphone", true}}}};
+             {"control_mouse", false}, {"microphone", true}, {"game_mouse_mode", 0}}},
+      {force, {{"game_mouse_mode", 1}}}, {off, {{"game_mouse_mode", 2}}},
+      {current, {{"game_mouse_mode", 1}}}};
   if (!store.MigrateLegacy(old) || !store.RememberSessionPreference(signal, "display_key", "monitor-1") ||
       !store.RememberSessionPreference(signal, "auto_fit", false) ||
       store.RememberSessionPreference(signal, "microphone", true) ||
@@ -26,10 +35,17 @@ int main() {
   if (!read.Load(path)) return 3;
   const auto a = read.GetSessionPreferences(signal), b = read.GetSessionPreferences(lan);
   const auto av = read.GetVideoSettings(signal), bv = read.GetVideoSettings(lan);
-  if (a.value("audio", true) || !a.value("stats", false) || !a.value("game_mouse", false) ||
+  if (a.value("audio", true) || a.contains("stats") || a.contains("game_mouse") ||
       a.value("display_key", "") != "monitor-1" || a.value("auto_fit", true) ||
       b.value("control_mouse", true) ||
-      b.contains("microphone") || !av || av->frame_rate != 120 || !bv || bv->frame_rate != 60) return 4;
+      b.contains("microphone") || !av || av->frame_rate != 120 || bv ||
+      b.value("game_mouse", true) ||
+      !read.GetSessionPreferences(force).value("game_mouse", false) ||
+      read.GetSessionPreferences(off).value("game_mouse", true) ||
+      read.GetSessionPreferences(current).value("game_mouse", true) ||
+      !read.GetSessionPreferences(other_signal).empty() ||
+      !read.GetSessionPreferences(other_port).empty() ||
+      read.GetVideoSettings(other_signal) || read.GetVideoSettings(other_port)) return 4;
   if (!read.MigrateLegacy({{lan, {{"stats", true}}}}) || read.GetSessionPreferences(lan).contains("stats"))
     return 5;
   {

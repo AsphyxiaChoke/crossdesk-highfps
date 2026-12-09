@@ -252,6 +252,37 @@ void TestController() {
   wait_for_cancel.store(false);
 }
 
+void TestInstallationAdmission() {
+  const auto name = L"Local\\CrossDeskOtaTest-" + std::to_wstring(GetCurrentProcessId());
+  std::atomic<unsigned> active{0};
+  ota::InstallationGate gate;
+  {
+    const ota::AdmissionAttempt incoming(active, name.c_str());
+    Expect(static_cast<bool>(incoming) && active == 1, "无交接时可接入且计入尚未登记的连接");
+    Expect(gate.Begin(name.c_str()) && active == 1, "开始交接后的空闲检查仍看到在途接入");
+  }
+  Expect(active == 0, "在途接入已退出");
+  std::thread simultaneous([&] {
+    const ota::AdmissionAttempt transfer(active, name.c_str());
+    Expect(!transfer, "交接期间，另一线程不能启动传输");
+  });
+  simultaneous.join();
+  ota::InstallationGate competing;
+  Expect(!competing.Begin(name.c_str()), "同一门禁不能同时交给两个更新器");
+  gate.Finish(false);
+  {
+    const ota::AdmissionAttempt after_cancel(active, name.c_str());
+    Expect(static_cast<bool>(after_cancel), "拒绝授权或启动失败后立即恢复接入");
+  }
+  Expect(gate.Begin(name.c_str()), "取消后可重新交接");
+  HANDLE installer = OpenEventW(SYNCHRONIZE, FALSE, name.c_str());
+  Expect(installer != nullptr, "已启动安装器可接力持有门禁");
+  gate.Finish(true);
+  Expect(ota::InstallationBlocksAdmission(name.c_str()), "前端退出后仍拒绝接入");
+  if (installer) CloseHandle(installer);
+  Expect(!ota::InstallationBlocksAdmission(name.c_str()), "安装器退出后恢复接入");
+}
+
 ota::Result LiveCheck(std::string& body, const std::atomic<bool>& cancelled) {
   const auto result = ota::HttpGetText(body, cancelled);
   std::cout << "WinHTTP HTTP=" << result.http_status << ", code=" << result.native_error
@@ -275,6 +306,7 @@ int main(int argc, char** argv) {
   TestVersions();
   TestVerification();
   TestController();
+  TestInstallationAdmission();
   if (!failures) std::cout << "personal_updater_test passed\n";
   return failures ? 1 : 0;
 }

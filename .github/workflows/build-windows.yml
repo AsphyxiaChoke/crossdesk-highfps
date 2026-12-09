@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - AsphyxiaChoke/sync-v179-win-impl
+      - AsphyxiaChoke/multi-monitor-tabs
     paths:
       - 'apps/desktop/**'
       - 'deps/**'
@@ -104,7 +105,7 @@ jobs:
           "CUDA_PATH=$path" >> $env:GITHUB_ENV
           Pop-Location
 
-      - name: Prepare NSIS 3.11 and Python verifier
+      - name: Prepare NSIS 3.11, 7-Zip, and Python verifier
         shell: pwsh
         run: |
           $nsis = Join-Path $env:RUNNER_TEMP 'nsis-3.11'
@@ -115,6 +116,10 @@ jobs:
           $exe = Get-ChildItem -LiteralPath $nsis -Filter makensis.exe -File -Recurse | Select-Object -First 1
           if (!$exe -or (& $exe.FullName /VERSION) -notmatch '3\.11') { throw 'NSIS 3.11 is required' }
           $exe.DirectoryName >> $env:GITHUB_PATH
+          if (!(Get-Command 7z.exe -ErrorAction SilentlyContinue) -and
+              !(Test-Path -LiteralPath "$env:ProgramFiles\7-Zip\7z.exe" -PathType Leaf)) {
+            throw '7-Zip is required to validate NSIS payloads'
+          }
           python -m pip install cryptography
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 

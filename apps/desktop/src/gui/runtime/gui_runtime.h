@@ -44,6 +44,7 @@ namespace crossdesk::unlock { struct HostExchange; }
 #endif
 #ifdef _WIN32
 #include "local_host_channel.h"
+#include "features/updater/personal_update_platform.h"
 #include "platform/windows/gui/runtime/session_microphone_defaults.h"
 #include "platform/windows/gui/runtime/vb_cable_setup.h"
 #include "platform/windows/input/locked_mouse_motion.h"
@@ -183,6 +184,11 @@ class GuiRuntime : protected gui_detail::GuiState {
   void HandlePendingPresenceProbe();
   void HandlePresenceProbeTimeout();
   bool HasActiveSession();
+#ifdef _WIN32
+  bool IdleForPersonalUpdate();
+  std::atomic<unsigned> ota_admissions_{0};
+  std::map<std::string, PeerEventHandler*> ota_rejected_controllers_;
+#endif
   void HandleServerControllerDisconnected(const std::string& remote_id,
                                           const char* reason);
   void HandleWindowsServiceIntegration();
@@ -257,6 +263,8 @@ class GuiRuntime : protected gui_detail::GuiState {
 #ifdef _WIN32
   std::string PrivacyPreferenceKey(const std::string& remote_id);
   bool ShouldAutoEnablePrivacy(const std::string& remote_id);
+  bool PrivacyIdentityReady(const std::string& remote_id);
+  bool AutomaticPrivacyAllowed(const std::string& remote_id);
   void ForgetPrivacyConnection(const std::string& remote_id);
 #endif
   void QueuePrivacyCommand(const std::string& remote_id, const PrivacyCommand& command);
@@ -361,7 +369,9 @@ class GuiRuntime : protected gui_detail::GuiState {
   std::map<std::string, nlohmann::json> local_controller_info_;
   std::map<std::string, uint64_t> mirrored_controllers_;
   std::map<std::string, std::pair<uint64_t, IncomingHistory>> detached_mirror_history_;
-  uint64_t next_controller_epoch_ = 0;
+  // 托管进程重启后也须生成与旧镜像不同的传输代次。
+  uint64_t next_controller_epoch_ = static_cast<uint64_t>(
+      std::chrono::steady_clock::now().time_since_epoch().count());
   uint64_t next_local_host_status_ = 0;
   uint64_t local_reconnect_request_ = 0;
   uint64_t local_reconnect_deadline_ = 0;

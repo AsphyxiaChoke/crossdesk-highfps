@@ -2,6 +2,7 @@
 
 #include <display_stream_id.h>
 
+#include "gui/features/settings/remote_device_preference_key.h"
 #include "rd_log.h"
 #ifdef _WIN32
 #include "platform/windows/service/unattended_config.h"
@@ -82,6 +83,10 @@ void GuiRuntime::InitializeLan() {
     if (!lan_stopping_ && !stopping_) lan_error_ = error;
   };
   hooks.prepare = [this](const std::shared_ptr<lan::Session>& session) {
+#ifdef _WIN32
+    personal_update::AdmissionAttempt admission(ota_admissions_);
+    if (!admission) throw std::runtime_error("CrossDesk is preparing an update");
+#endif
     if (stopping_ || lan_stopping_) throw std::runtime_error("LAN session cancelled");
     auto events = std::make_shared<PeerEventHandler>(*this, session->incoming && !unattended_host_ ? thumbnail_ : nullptr);
     events->BindDirect(session);
@@ -121,7 +126,7 @@ void GuiRuntime::InitializeLan() {
       auto props = FindRemoteSession(session->key);
       if (!props) throw std::runtime_error("LAN session cancelled");
       props->device_preference_key_ =
-          nlohmann::json::array({"lan", session->target.device_id}).dump();
+          LanDevicePreferenceKey(session->target.device_id);
       props->clipboard_sync_enabled_ =
           config_center_->IsDeviceClipboardSyncEnabled(props->device_preference_key_);
       props->peer_events_ = events;
@@ -234,6 +239,10 @@ void GuiRuntime::TickLan() {
 }
 void GuiRuntime::ConnectLan(const std::string& address, unsigned port,
                             std::string password, bool remember_password, bool background) {
+#ifdef _WIN32
+  personal_update::AdmissionAttempt admission(ota_admissions_);
+  if (!admission) return;
+#endif
   if (!LanAvailable() || (lan_connecting_ && !lan_connecting_->closing))
     return;
   try {

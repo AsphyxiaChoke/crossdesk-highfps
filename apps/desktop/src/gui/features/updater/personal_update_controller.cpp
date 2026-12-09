@@ -61,9 +61,21 @@ void Controller::Cancel() {
   if (work_.valid() && operation_ == Operation::Download) progress_.cancelled.store(true);
 }
 
+#ifdef _WIN32
+bool Controller::PrepareInstall() {
+  return kCurrentChannel == Channel::Installer && !work_.valid() &&
+      state_ == State::ReadyToInstall && gate_.Begin();
+}
+
+void Controller::AbandonInstall() { gate_.Finish(false); }
+#endif
+
 void Controller::Install() {
 #if !defined(CROSSDESK_PORTABLE) || !CROSSDESK_PORTABLE
   if (work_.valid() || state_ != State::ReadyToInstall || !artifact_ || file_.empty()) return;
+#ifdef _WIN32
+  if (!gate_.Active()) return;
+#endif
   error_ = {};
   progress_.cancelled.store(false);
   state_ = State::Launching;
@@ -110,6 +122,9 @@ bool Controller::Poll() {
       state_ = State::Failed;
     }
   } else if (error_.error == Error::None) {
+#ifdef _WIN32
+    gate_.Finish(true);
+#endif
     state_ = State::ExitForInstall;
   } else if (error_.error == Error::Cancelled || error_.error == Error::Launch) {
     if (error_.error == Error::Cancelled) error_ = {};
@@ -118,6 +133,9 @@ bool Controller::Poll() {
     file_.clear();
     state_ = State::Failed;
   }
+#ifdef _WIN32
+  if (operation_ == Operation::Install && state_ != State::ExitForInstall) AbandonInstall();
+#endif
   return true;
 }
 
@@ -127,6 +145,9 @@ void Controller::Stop() {
     work_.wait();
     work_ = {};
   }
+#ifdef _WIN32
+  AbandonInstall();
+#endif
 }
 
 }  // namespace crossdesk::personal_update

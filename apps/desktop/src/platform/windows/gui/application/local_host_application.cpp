@@ -219,7 +219,7 @@ void GuiApplication::TickLocalHost() {
       std::lock_guard lock(local_host_state_mutex_);
       mirrored_controllers_[id] = epoch;
     }
-    peer_events_->ApplyConnectionStatus(MiniRtcConnectionConnected, id, connected_at);
+    peer_events_->ApplyConnectionStatus(MiniRtcConnectionConnected, id, connected_at, epoch);
     return true;
   };
   for (auto& message : local_host_->Receive()) {
@@ -261,6 +261,11 @@ void GuiApplication::TickLocalHost() {
           continue;
         }
         if (!local_gui_ready_) continue;
+        if (op == "prepare_ota") {
+          const bool idle = personal_update::InstallationBlocksAdmission() && IdleForPersonalUpdate();
+          local_host_->Send({{"op", "prepare_ota_result"}, {"request", message.at("request")}, {"idle", idle}});
+          continue;
+        }
         if (op == "lan_controller") {
           frontend_lan_controller_ = message.at("connected").get<bool>();
           continue;
@@ -471,6 +476,7 @@ void GuiApplication::TickLocalHost() {
           local_reconnect_on_attach_ = !local_host_->Send(
               {{"op", "reconnect"}, {"request", local_reconnect_request_}});
       } else if (op == "detached") {
+        FinishPersonalUpdatePreparation(ota_host_request_, false);
         SharedDxgiCursorState().SetExternalCursorHidden(false);
         signal_connected_ = false;
         device_presence_cache_.SetSignalConnected(false);
@@ -490,6 +496,8 @@ void GuiApplication::TickLocalHost() {
           remove_mirror(id);
         }
         privacy_.Disconnected();
+      } else if (op == "prepare_ota_result") {
+        FinishPersonalUpdatePreparation(message.at("request").get<uint64_t>(), message.at("idle").get<bool>());
       } else if (op == "status" && peer_ && local_host_->Connected()) {
         // Retain omitted fields across heartbeats, including while a local
         // settings request is pending. Detach/attach clears this snapshot.
@@ -557,6 +565,10 @@ void GuiApplication::TickLocalHost() {
         if (local_host_status_.controllers_dirty) {
           bool applied = true;
           const auto& controllers = status.at("controllers");
+          {
+            std::unique_lock lock(connection_status_mutex_);
+            privacy_sessions_.PruneMirroredTransports(controllers);
+          }
           if (!controllers.empty() && std::all_of(controllers.begin(), controllers.end(),
                   [](const auto& info) { return info.contains("host_info"); }))
             local_cursor_policy_ready_ = true;

@@ -107,3 +107,56 @@ MSVC 构建并运行 `repository_structure_test`，通过。双物理屏切换�
 - `scripts/publish_ota_release.{py,ps1}`、`scripts/test_publish_ota_release.py`：检查安装包版本、APK 签名和补丁号，拒绝复用 Android versionCode。
 - `docs/自用纯净版使用与验收.md`、`progress.md`：操作、验收和本轮记录。
 - 回滚点：`682d3cb76` 已保有前三个模块；需要撤回 OTA 时单独回退本提交。尚未推送。
+
+## 2026-12-10 - Task: 修补 Windows 第 1 轮终审问题
+
+### What was done
+
+- 收紧真实连接的隐私恢复和按目标保存的远控设置，修正旧版迁移。
+- 在 OTA 接入、提权和覆写之间移交升级门禁，发布前核验真实包类型、负载和生产证书。
+- 保留 Windows 专用发包入口并同步仓库导航。
+
+### Testing
+
+- `scripts.test_publish_ota_release` 两种形态均 16 项通过、零跳过；`scripts/version.py check client` 和 NSIS 3.11 `/PPO` 通过。
+- 完整制包、Windows C++ 矩阵及证据归档见本轮交付报告；不在运行中的生产安装上执行升级。
+
+### Notes
+
+- `.github/workflows/build-cli.yml`：移除无范围的 push 触发，保留手动、复用和 PR。
+- `.github/workflows/build-mcp.yml`：移除无范围的 push 触发。
+- `.github/workflows/build-windows.yml`：增加目标发布分支和发布验包依赖检查。
+- `README.md`：移除桌面墙和赞助引导，保留署名及许可证。
+- `README_JA.md`：同步日文版入口和有效的功能说明。
+- `README_RU.md`：同步俄文版入口和有效的功能说明。
+- `README_ZH.md`：同步中文版入口和有效的功能说明。
+- `apps/desktop/scripts/windows/nsis_script.nsi`：禁止跳过、检查负载写入、接管升级门禁、按旧状态尝试恢复服务，并直接启动新版。
+- `apps/desktop/src/gui/application/gui_application.cpp`：等待空闲确认并负责交接结束，同时同步只看权限。
+- `apps/desktop/src/gui/application/gui_application.h`：保存宿主交接请求和超时。
+- `apps/desktop/src/gui/features/file_transfer/file_transfer_manager.cpp`：在传输入口执行交接门禁。
+- `apps/desktop/src/gui/features/settings/remote_device_preference_key.h`：统一实际信令端点键与 LAN 设备键。
+- `apps/desktop/src/gui/features/settings/remote_display_settings_store.cpp`：拒绝归属不明的迁移记录与未确认的视频三元组，修正游戏值。
+- `apps/desktop/src/gui/features/updater/personal_update_controller.cpp`：调度安装前及提权移交期间的门禁，取消时释放。
+- `apps/desktop/src/gui/features/updater/personal_update_controller.h`：声明安装门禁的前端接口。
+- `apps/desktop/src/gui/features/updater/personal_update_platform.h`：声明 Windows 安装门禁和接入计数。
+- `apps/desktop/src/gui/runtime/connection_runtime.cpp`：使用实际生效的信令设置，协助关闭安装期间拒绝的连接。
+- `apps/desktop/src/gui/runtime/gui_runtime.cpp`：共用有效信令配置选择逻辑。
+- `apps/desktop/src/gui/runtime/gui_runtime.h`：声明隐私、连接代次及安装门禁状态。
+- `apps/desktop/src/gui/runtime/lan_runtime.cpp`：明确 LAN 设备键并检查升级交接。
+- `apps/desktop/src/gui/runtime/peer_event_handler.cpp`：在真实 RTC 入口拒绝升级期的新接入，并传递服务实际代次。
+- `apps/desktop/src/gui/runtime/peer_event_handler.h`：区分 RTC 连接通知与同代次 IPC 镜像。
+- `apps/desktop/src/gui/runtime/privacy_runtime.cpp`：延后到 LAN 验签完成，初次与恢复路径执行宿主门禁。
+- `apps/desktop/src/gui/runtime/privacy_session_policy.h`：跟踪单连接机会、已知功能与实际镜像代次。
+- `apps/desktop/src/platform/windows/gui/application/local_host_application.cpp`：查询 SYSTEM 宿主是否空闲，镜像承接真实传输代次。
+- `apps/desktop/src/platform/windows/gui/personal_update_platform.cpp`：共享门禁、验证服务状态并等待 NSIS 接管。
+- `apps/desktop/src/privacy/privacy_controller.cpp`：将后台恢复请求交回宿主核验能力，保留急停和还原。
+- `apps/desktop/src/privacy/privacy_controller.h`：声明桌面恢复待办和确认接口。
+- `apps/desktop/tests/personal_updater_test.cpp`：覆盖并发接入、取消复位及安装器接管。
+- `apps/desktop/tests/remote_privacy_preferences_test.cpp`：覆盖验签晚到、显式关闭优先、真实代次及恢复资格。
+- `apps/desktop/tests/remote_stream_preferences_test.cpp`：覆盖跨端点隔离、旧枚举和待确认视频。
+- `docs/README.md`：移除桌面墙和赞助引导，保留署名及许可证。
+- `docs/自用纯净版使用与验收.md`：记录安装、隐私、升级错误码和隔离环境验收。
+- `scripts/publish_ota_release.py`：固定生产 Android 指纹并验证 Windows 包资源和负载。
+- `scripts/test_publish_ota_release.py`：生成真实签名 AXML 夹具并覆盖错误类型和非法发布。
+- `progress.md`：追加本轮记录。
+- 回滚点：`17cc999103f6e8dc06595dfbff035695da29c9cb`；在复审分支对本轮提交执行 `git revert <本轮提交 SHA>`。

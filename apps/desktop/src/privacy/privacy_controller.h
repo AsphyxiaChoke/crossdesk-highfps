@@ -29,6 +29,10 @@ class PrivacyController {
   // Preserve automatic session intent while Windows shows another desktop.
   void SuspendForDesktop();
   void ResumeAfterDesktopRecovery();
+#ifdef _WIN32
+  bool AutomaticRecoveryRequested() const;
+  void ApplyAutomaticRecovery(bool allowed);
+#endif
   void CancelAutomaticResume();
   void Disable();
   void Disconnected();
@@ -68,6 +72,9 @@ class PrivacyController {
   bool block_requested_ = false;
   bool automatic_enable_ = false;
   bool resume_after_unlock_ = false;
+#ifdef _WIN32
+  bool automatic_recovery_requested_ = false;
+#endif
   bool capture_running_ = false;
   bool preparing_display_off_ = false;
   std::atomic<uint64_t> display_off_frame_{0};

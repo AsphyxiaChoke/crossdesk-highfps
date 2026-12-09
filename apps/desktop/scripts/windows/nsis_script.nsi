@@ -33,6 +33,7 @@ SetCompressor /FINAL lzma
 
 ; Request admin privileges (needed to write HKLM)
 RequestExecutionLevel admin
+AllowSkipFiles off
 
 ; ------ MUI Modern UI Definition ------
 !include "MUI.nsh"
@@ -64,7 +65,10 @@ UninstPage custom un.DataPage un.LeaveDataPage
 Var UpdateMode
 Var OtaMode
 Var OtaParent
+Var OtaAdmissionHandle
 Var OtaServiceState
+Var OtaServiceProbeOnly
+Var RestoreLegacyService
 Var DriverSetupResult
 Var UnattendedBeforeInstall
 Var InstallFailureCode
@@ -86,6 +90,7 @@ Function .onInit
         ${EndIf}
     !endif
     ${GetParameters} $0
+    StrCpy $OtaAdmissionHandle 0
     ClearErrors
     ${GetOptions} $0 "/CROSSDESK_UPDATE" $1
     StrCpy $UpdateMode 0
@@ -101,8 +106,26 @@ Function .onInit
         StrCpy $UpdateMode 1
         ClearErrors
         ${GetOptions} $0 "/OTA_PARENT=" $OtaParent
+        Push $0
         Call ValidateOtaDirectory
         IfErrors ota_init_failed
+        Pop $0
+        ClearErrors
+        ${GetOptions} $0 "/OTA_HANDOFF" $1
+        ${IfNot} ${Errors}
+            StrCmp $OtaParent "" ota_init_failed
+            ; 接力持有前端的全局门禁，直到覆盖和验证结束。
+            System::Call 'kernel32::OpenEventW(i 0x00100000, i 0, w "Global\CrossDeskOtaAdmission-v1") p.s'
+            Pop $OtaAdmissionHandle
+            StrCmp $OtaAdmissionHandle 0 ota_init_failed
+            System::Call 'kernel32::WaitForSingleObject(p $OtaAdmissionHandle, i 0) i.r9'
+            StrCmp $9 0 0 ota_init_failed
+            System::Call 'kernel32::OpenEventW(i 2, i 0, w "Local\CrossDeskOtaReady-v1-$OtaParent") p.r6'
+            StrCmp $6 0 ota_init_failed
+            System::Call 'kernel32::SetEvent(p r6) i.r9'
+            System::Call 'kernel32::CloseHandle(p r6)'
+            StrCmp $9 0 ota_init_failed
+        ${EndIf}
     ${EndIf}
     Return
 ota_init_failed:
@@ -167,6 +190,21 @@ installApp:
     ${AndIf} $OtaParent != ""
         Call WaitForOtaParent
         IfErrors cancel_ota
+        ${If} $OtaAdmissionHandle != 0
+            System::Call 'kernel32::WaitForSingleObject(p $OtaAdmissionHandle, i 0) i.r9'
+            StrCmp $9 0 0 cancel_ota
+        ${EndIf}
+    ${EndIf}
+    StrCpy $RestoreLegacyService 0
+    ${If} $OtaMode = 1
+    ${AndIf} $OtaParent == ""
+        StrCpy $OtaServiceState 4
+        StrCpy $OtaServiceProbeOnly 1
+        Call WaitForOtaServiceState
+        ${IfNot} ${Errors}
+            StrCpy $RestoreLegacyService 1
+        ${EndIf}
+        StrCpy $OtaServiceProbeOnly 0
     ${EndIf}
     Call StopInstalledService
     ${If} $OtaMode = 1
@@ -179,7 +217,16 @@ installApp:
         ${EndIf}
     ${EndIf}
 
+    StrCpy $InstallFailureCode 45
+    SetErrorLevel $InstallFailureCode
+    ClearErrors
     SetOutPath "$INSTDIR"
+    File "/oname=${REPAIR_FILENAME}" "${REPAIR_SCRIPT}"
+    IfErrors failed_payload
+    SetShellVarContext all
+    CreateShortCut "$SMPROGRAMS\${REPAIR_SHORTCUT}" "$INSTDIR\${REPAIR_FILENAME}" "" "$INSTDIR\CrossDesk.exe"
+    SetShellVarContext current
+    ClearErrors
     ; The signed release determines file versions, not filesystem timestamps.
     SetOverwrite on
 
@@ -188,23 +235,21 @@ installApp:
     ; Bundle service-side binaries required by the Windows service flow
     File "${APP_BUILD_DIR}\crossdesk_service.exe"
     File "${APP_BUILD_DIR}\crossdesk_session_helper.exe"
-    ; Publish the repair entry before service registration or verification can fail.
-    File "/oname=${REPAIR_FILENAME}" "${REPAIR_SCRIPT}"
-    SetShellVarContext all
-    CreateShortCut "$SMPROGRAMS\${REPAIR_SHORTCUT}" "$INSTDIR\${REPAIR_FILENAME}" "" "$INSTDIR\CrossDesk.exe"
-    SetShellVarContext current
     File "${APP_BUILD_DIR}\crossdesk_privacy_cursor_helper.exe"
     File "${APP_BUILD_DIR}\crossdesk_privacy_window.dll"
     ; Require the Slint runtime so an incomplete build cannot be packaged.
     File "${APP_BUILD_DIR}\slint_cpp.dll"
     ; Bundle the remaining runtime DLLs from the release output directory
-    File /x crossdesk_unlock.dll /x crossdesk_privacy_window.dll /x slint_cpp.dll "${APP_BUILD_DIR}\*.dll"
+    File "${APP_BUILD_DIR}\wgc_plugin.dll"
+    File /nonfatal /x crossdesk_unlock.dll /x crossdesk_privacy_window.dll /x slint_cpp.dll /x wgc_plugin.dll "${APP_BUILD_DIR}\*.dll"
     ; Amyuni usbmmidd_v2 virtual display driver for headless hosts. xmake
     ; copies apps\desktop\resources\windows\usbmmidd_v2 into the release
     ; output directory after building crossdesk; its License.txt ships with it.
     File /r "${APP_BUILD_DIR}\usbmmidd_v2"
     File "${APP_BUILD_DIR}\VBCABLE_Driver_Pack46.zip"
+    IfErrors failed_payload
     Delete "$INSTDIR\crossdesk_updater.exe"
+    ClearErrors
 
     ; LogonUI loads this DLL as SYSTEM. Always use the native, protected
     ; system directory even when the user chooses a custom application folder.
@@ -216,6 +261,7 @@ installApp:
     !endif
         SetOutPath "$SYSDIR"
         File "${APP_BUILD_DIR}\crossdesk_unlock.dll"
+        IfErrors failed_unlock_payload
         WriteRegStr HKLM "${UNLOCK_COM}\InprocServer32" "" "$SYSDIR\crossdesk_unlock.dll"
         WriteRegStr HKLM "${UNLOCK_COM}\InprocServer32" "ThreadingModel" "Apartment"
         WriteRegStr HKLM "${UNLOCK_PROVIDER}" "" "CrossDesk"
@@ -226,6 +272,7 @@ installApp:
     !else
         ${EndIf}
     !endif
+    SetErrorLevel 0
 
     ${If} $OtaMode = 0
         Call PrepareBundledDrivers
@@ -265,8 +312,22 @@ installApp:
     Call VerifyUnattendedUpgrade
     Goto main_done
 cancel_ota:
+    ${If} $RestoreLegacyService = 1
+        DetailPrint "覆盖尚未开始，尝试恢复升级前正在运行的服务。"
+        ExecWait '"$SYSDIR\sc.exe" start ${PRODUCT_SERVICE_NAME}' $0
+        DetailPrint "原服务恢复命令返回：$0"
+    ${EndIf}
     DetailPrint "原有界面或服务未在时限内停止，升级未覆盖程序。"
     StrCpy $InstallFailureCode 44
+    Abort
+failed_unlock_payload:
+    !if "${TARGET_ARCH}" == "x64"
+        ${EnableX64FSRedirection}
+        SetRegView 32
+    !endif
+failed_payload:
+    DetailPrint "必需文件写入失败，升级未登记。释放占用后重新运行安装包修复。"
+    SetErrorLevel $InstallFailureCode
     Abort
 main_done:
 SectionEnd
@@ -407,8 +468,12 @@ Function .onInstSuccess
     ; Released CrossDesk updaters require zero after a successful app upgrade.
     ${If} $OtaMode = 1
     ${AndIf} $UnattendedBeforeInstall = 1
-        ; 交给当前桌面 Explorer 启动，避免直接以安装器的管理员令牌运行。
-        Exec '"$WINDIR\explorer.exe" "$INSTDIR\CrossDesk.exe"'
+        ; 沿用安装器的管理员上下文，避免再次弹出 UAC。
+        ClearErrors
+        Exec '"$INSTDIR\CrossDesk.exe"'
+        IfErrors 0 +3
+        DetailPrint "覆盖验证已通过，但界面启动失败，请手动启动 CrossDesk。"
+        SetErrorLevel 46
     ${ElseIf} $UpdateMode = 0
         IfSilent 0 +2
         SetErrorLevel $DriverSetupResult
@@ -527,6 +592,7 @@ ota_scm_poll:
     StrCmp $9 0 ota_scm_free
     System::Call '*$8(i, i .r4)'
     StrCmp $4 $OtaServiceState ota_scm_free
+    StrCmp $OtaServiceProbeOnly 1 ota_scm_free
     System::Call 'kernel32::GetTickCount() i.r9'
     IntOp $9 $9 - $5
     IntCmpU $9 30000 ota_scm_free 0 ota_scm_free

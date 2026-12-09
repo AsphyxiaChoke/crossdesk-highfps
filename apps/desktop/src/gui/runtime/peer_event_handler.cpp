@@ -341,7 +341,8 @@ void PeerEventHandler::OnConnectionStatus(MiniRtcConnectionStatus status,
 void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
                                                 const char* user_id,
                                                 const size_t user_id_size,
-                                                void* user_data, int64_t connected_at) {
+                                                void* user_data, int64_t connected_at,
+                                                uint64_t transport_epoch) {
   auto* handler = static_cast<PeerEventHandler*>(user_data);
   if (!handler) return;
   auto callback = handler->EnterCallback();
@@ -353,6 +354,23 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
                             status == MiniRtcConnectionProxyRelayUnavailable ||
                             status == MiniRtcConnectionStatus::MiniRtcConnectionFailed ||
                             status == MiniRtcConnectionStatus::MiniRtcConnectionClosed;
+#ifdef _WIN32
+  std::optional<personal_update::AdmissionAttempt> admission;
+  if (!transport_epoch && !disconnected) {
+    admission.emplace(runtime->ota_admissions_);
+    if (!*admission) {
+      if (runtime->FindRemoteSession(remote_id)) return;
+      std::unique_lock lock(runtime->connection_status_mutex_);
+      const auto existing = runtime->connection_status_.find(remote_id);
+      if (existing == runtime->connection_status_.end())
+        runtime->ota_rejected_controllers_[remote_id] = handler;
+      return;
+    }
+  } else if (disconnected) {
+    std::unique_lock lock(runtime->connection_status_mutex_);
+    runtime->ota_rejected_controllers_.erase(remote_id);
+  }
+#endif
   if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected)
     runtime->transfers_.Connected(handler, remote_id);
   else if (disconnected)
@@ -573,12 +591,18 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
         const bool automatic_enable = runtime->privacy_sessions_.Connected(
             remote_id,
 #ifdef _WIN32
-            runtime->ShouldAutoEnablePrivacy(remote_id)
+            !runtime->unattended_host_ && (!transport_epoch ||
+                runtime->privacy_sessions_.ObserveMirroredTransport(remote_id, transport_epoch)),
+            runtime->PrivacyIdentityReady(remote_id)
 #else
             runtime->config_center_->IsEnablePrivacyScreen()
 #endif
         );
-        runtime->ApplyPrivacyAdmission(remote_id, automatic_enable);
+        runtime->ApplyPrivacyAdmission(remote_id, automatic_enable
+#ifdef _WIN32
+            && runtime->ShouldAutoEnablePrivacy(remote_id)
+#endif
+        );
       }
       if (status != MiniRtcConnectionConnected &&
           runtime->controller_connection_epochs_.erase(remote_id)) {

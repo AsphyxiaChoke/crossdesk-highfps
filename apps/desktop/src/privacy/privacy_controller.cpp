@@ -62,6 +62,9 @@ void PrivacyController::SetText(const PrivacyScreenText& text) {
       text_.black_screen == text.black_screen && text_.display_off == text.display_off) return;
   if (text_.display_off != text.display_off && !engaged_.load()) last_capability_check_ = 0;
   text_ = text;
+#ifdef _WIN32
+  if (!text_.allow_local_unlock && automatic_enable_) DisableLocked();
+#endif
   text_pending_ = true;
   WakeLocked();
 }
@@ -116,6 +119,10 @@ void PrivacyController::EnableOnConnection() {
 }
 void PrivacyController::EnableOnConnectionLocked() {
   if (quit_ || (engaged_.load() && !disable_pending_)) return;
+#ifdef _WIN32
+  if (!text_.allow_local_unlock) return;
+  automatic_recovery_requested_ = false;
+#endif
   // A reconnect may arrive before asynchronous AppKit recovery has completed.
   engaged_.store(true);
   block_requested_ = true;
@@ -135,6 +142,9 @@ void PrivacyController::DisableLocked() {
   // A suspended session is no longer engaged, but still has automatic intent.
   automatic_enable_ = false;
   resume_after_unlock_ = false;
+#ifdef _WIN32
+  automatic_recovery_requested_ = false;
+#endif
   // Nothing to restore when privacy is already off and no cleanup is retrying.
   if (quit_ || (!engaged_.load() && !disable_pending_)) return;
   enable_pending_ = false;
@@ -148,6 +158,9 @@ void PrivacyController::SuspendForDesktop() {
   std::lock_guard lock(mutex_);
   if (quit_) return;
   if (automatic_enable_) resume_after_unlock_ = true;
+#ifdef _WIN32
+  automatic_recovery_requested_ = false;
+#endif
   FailLocked(automatic_enable_
                  ? "Secure desktop or lock screen; automatic privacy will resume after desktop recovery"
                  : "Secure desktop or lock screen; privacy screen will turn off");
@@ -156,9 +169,27 @@ void PrivacyController::ResumeAfterDesktopRecovery() {
   std::lock_guard lock(mutex_);
   // Wait for the entire post-unlock restart, including display selection.
   // Other capture-running notifications can arrive earlier during recovery.
-  if (capture_running_ && resume_after_unlock_ && automatic_enable_)
+  if (capture_running_ && resume_after_unlock_ && automatic_enable_) {
+#ifdef _WIN32
+    automatic_recovery_requested_ = true;
+#else
     EnableOnConnectionLocked();
+#endif
+  }
 }
+#ifdef _WIN32
+bool PrivacyController::AutomaticRecoveryRequested() const {
+  std::lock_guard lock(mutex_);
+  return automatic_enable_ && automatic_recovery_requested_;
+}
+
+void PrivacyController::ApplyAutomaticRecovery(bool allowed) {
+  std::lock_guard lock(mutex_);
+  if (!allowed || !automatic_enable_ || !automatic_recovery_requested_) return;
+  if (resume_after_unlock_ && !capture_running_) return;
+  EnableOnConnectionLocked();
+}
+#endif
 void PrivacyController::CancelAutomaticResume() {
   std::lock_guard lock(mutex_);
   resume_after_unlock_ = false;
@@ -206,8 +237,13 @@ void PrivacyController::IdleCaptureStopped() {
   // Stop() runs without the admission lock. Its final capture notification
   // may have interrupted the next controller's automatic activation.
   if (automatic_enable_ && !resume_after_unlock_ && !capture_running_ &&
-      failure_ == kCaptureChanged)
+      failure_ == kCaptureChanged) {
+#ifdef _WIN32
+    automatic_recovery_requested_ = true;
+#else
     EnableOnConnectionLocked();
+#endif
+  }
 }
 void PrivacyController::Run(Factory factory) {
   // Only this thread touches backend_; Wake() is safe to call concurrently.
@@ -288,7 +324,8 @@ void PrivacyController::Run(Factory factory) {
         if (!enable_pending_ || disable_pending_) continue;
         status_.supported = caps.overlay;
         status_.input_block_supported = caps.block_input;
-        if (!caps.overlay || (block_requested_ && !caps.block_input)) {
+        if (!caps.overlay || (block_requested_ && !caps.block_input) ||
+            (automatic_enable_ && !text_.allow_local_unlock)) {
           FailLocked("Privacy screen unavailable: " + caps.reason);
         } else if (!capture_running_) {
           if (!automatic_enable_ || Now() - started_ > 10000)
