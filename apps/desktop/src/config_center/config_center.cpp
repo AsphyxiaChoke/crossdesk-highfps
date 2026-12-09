@@ -333,6 +333,20 @@ int ConfigCenter::Load(LoadMode mode) {
   else if (ini_->GetBoolValue(section_, "privacy_black_screen", false))
     privacy_mode = PrivacyScreenMode::black;
   privacy_screen_mode_.store(privacy_mode);
+#ifdef _WIN32
+  {
+    std::lock_guard lock(privacy_preferences_mutex_);
+    privacy_last_enabled_.clear();
+    const std::string_view raw = ini_->GetValue(section_, "privacy_last_enabled_by_controller", "{}");
+    if (raw.size() <= 128 * 1024) {
+      const auto saved = nlohmann::json::parse(raw, nullptr, false);
+      if (saved.is_object())
+        for (const auto& [key, value] : saved.items())
+          if (!key.empty() && key.size() <= 512 && value.is_boolean())
+            privacy_last_enabled_.emplace(key, value.get<bool>());
+    }
+  }
+#endif
 #elif defined(__linux__) && !defined(__OHOS__)
   persist_config_migration |= ini_->Delete(section_, "privacy_black_screen");
   persist_config_migration |= ini_->Delete(section_, "privacy_display_off");
@@ -355,6 +369,17 @@ int ConfigCenter::Load(LoadMode mode) {
   if (disabled_devices.is_array()) {
     for (const auto& device : disabled_devices)
       if (device.is_string()) ini_->clipboard_disabled_devices.insert(device.get<std::string>());
+  }
+  if (!ini_->GetValue(section_, "clipboard_disabled_devices", nullptr)) {
+    const auto legacy = nlohmann::json::parse(LegacyStreamPreferences(), nullptr, false);
+    if (legacy.is_object() && !legacy.empty()) {
+      for (const auto& [device, prefs] : legacy.items())
+        if (prefs.is_object() && prefs.contains("clipboard") && prefs["clipboard"] == false)
+          ini_->clipboard_disabled_devices.insert(device);
+      ini_->SetValue(section_, "clipboard_disabled_devices",
+                     nlohmann::json(ini_->clipboard_disabled_devices).dump().c_str());
+      persist_config_migration = true;
+    }
   }
   swap_macos_ctrl_cmd_.store(
       ini_->GetBoolValue(section_, "swap_macos_ctrl_cmd", false));
@@ -1257,6 +1282,33 @@ std::string ConfigCenter::GetDefaultServerHost() const {
 
 int ConfigCenter::GetDefaultSignalServerPort() const {
   return server_port_default_;
+}
+
+#ifdef _WIN32
+std::optional<bool> ConfigCenter::PrivacyLastEnabled(const std::string& controller) const {
+  std::lock_guard lock(privacy_preferences_mutex_);
+  const auto found = privacy_last_enabled_.find(controller);
+  if (found == privacy_last_enabled_.end()) return std::nullopt;
+  return found->second;
+}
+
+bool ConfigCenter::RememberPrivacyLastEnabled(const std::string& controller, bool enabled) {
+  if (controller.empty() || controller.size() > 512) return false;
+  std::lock_guard lock(privacy_preferences_mutex_);
+  const auto it = privacy_last_enabled_.find(controller);
+  if (it != privacy_last_enabled_.end() && it->second == enabled) return true;
+  auto updated = privacy_last_enabled_;
+  updated[controller] = enabled;
+  const auto json = nlohmann::json(updated).dump();
+  if (json.size() > 128 * 1024 ||
+      StoreValues({{"privacy_last_enabled_by_controller", json}}) != 0) return false;
+  privacy_last_enabled_ = std::move(updated);
+  return true;
+}
+#endif
+
+std::string ConfigCenter::LegacyStreamPreferences() const {
+  return ini_->GetValue(section_, "device_stream_preferences", "{}");
 }
 
 bool ConfigCenter::IsSelfHosted() const { return enable_self_hosted_; }

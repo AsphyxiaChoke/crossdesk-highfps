@@ -28,6 +28,7 @@ class PrivacySessionPolicy {
         !IsWebController(remote_id)) {
       automatic_controller_ = remote_id;
     }
+    if (controllers_.size() > 1) automatic_controller_.clear();
     const auto early = early_support_.find(remote_id);
     if (early == early_support_.end()) return false;
     const bool supported = early->second;
@@ -61,6 +62,10 @@ class PrivacySessionPolicy {
   bool Supports(const std::string& remote_id) const {
     const auto entry = controllers_.find(remote_id);
     return entry != controllers_.end() && entry->second;
+  }
+
+  bool IsOnlyController(const std::string& remote_id) const {
+    return controllers_.size() == 1 && controllers_.find(remote_id) != controllers_.end();
   }
 
   bool CanEnable() const {

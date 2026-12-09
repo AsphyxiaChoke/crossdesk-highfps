@@ -37,6 +37,7 @@ namespace crossdesk::unlock { struct HostExchange; }
 #include "runtime/peer_event_handler.h"
 #include "runtime/peer_transport.h"
 #include "runtime/privacy_session_policy.h"
+#include "runtime/privacy_preference_request.h"
 #include "runtime/trusted_devices.h"
 #ifdef __APPLE__
 #include "platform/macos/gui/runtime/mac_permission_migration.h"
@@ -252,7 +253,12 @@ class GuiRuntime : protected gui_detail::GuiState {
   void SetControllerPrivacySupport(const std::string& remote_id, bool supported);
   // Caller holds connection_status_mutex_ exclusively. Turns privacy off when
   // any connected controller lacks support, or on for the first automatic one.
-  void ApplyPrivacyAdmission(bool automatic_enable);
+  void ApplyPrivacyAdmission(const std::string& remote_id, bool automatic_enable);
+#ifdef _WIN32
+  std::string PrivacyPreferenceKey(const std::string& remote_id);
+  bool ShouldAutoEnablePrivacy(const std::string& remote_id);
+  void ForgetPrivacyConnection(const std::string& remote_id);
+#endif
   void QueuePrivacyCommand(const std::string& remote_id, const PrivacyCommand& command);
   std::vector<DisplayResolutionInfo> QueryHostDisplayResolutions();
   void QueueDisplayResolutionChange(const std::string& id,
@@ -397,7 +403,19 @@ class GuiRuntime : protected gui_detail::GuiState {
   std::optional<PendingDisconnectLock> pending_disconnect_lock_;  // connection_status_mutex_
   std::optional<std::pair<bool, bool>> advertised_disconnect_policy_;  // application thread
   std::mutex privacy_commands_mutex_;
-  std::deque<std::pair<std::string, PrivacyCommand>> privacy_commands_;
+  struct QueuedPrivacyCommand {
+    std::string remote_id;
+    PrivacyCommand command;
+    uint64_t epoch;
+  };
+  std::deque<QueuedPrivacyCommand> privacy_commands_;
+#ifdef _WIN32
+  // 与控制端能力和连接代次共同受 connection_status_mutex_ 保护。
+  std::optional<PrivacyPreferenceRequest> pending_privacy_preference_;
+  std::string privacy_automatic_owner_;
+  std::string privacy_active_preference_key_;
+  uint32_t privacy_preference_unlock_revision_ = 0;
+#endif
   struct PendingDisplayResolution {
     std::string remote_id;
     std::weak_ptr<PeerEventHandler> source;

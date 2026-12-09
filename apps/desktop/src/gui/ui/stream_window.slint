@@ -40,6 +40,7 @@ export global StreamStrings {
     in-out property <string> wheel-sensitivity: "Scroll sensitivity";
     in-out property <string> swap-macos-ctrl-cmd: "Swap Ctrl and Command";
     in-out property <string> remote-resolution: "Resolution";
+    in-out property <string> auto-fit: "Fit stream resolution to window";
     in-out property <string> video-settings-unavailable: "The remote device does not support live video settings";
     in-out property <string> video-quality: "Video quality";
     in-out property <string> frame-rate: "Capture frame rate";
@@ -974,6 +975,9 @@ export component StreamWindow inherits Window {
     in property <bool> remote-resolution-enabled: false;
     in property <string> remote-resolution-feedback: "";
     callback change-remote-resolution(int);
+    in property <bool> auto-fit-available: false;
+    in property <bool> auto-fit-enabled: true;
+    callback toggle-auto-fit();
     in property <bool> fullscreen-enabled: false;
     in property <bool> immersive-fullscreen: false;
     in property <string> fullscreen-shortcut-label;
@@ -1110,6 +1114,7 @@ export component StreamWindow inherits Window {
         (root.video-settings-enabled && root.video-settings-feedback == "" ? 182px : 220px)
         + 2 * (18px + 4px + 27px + 8px) + (root.sensitivity-error == "" ? 0px : 28px)
         + (root.swap-macos-ctrl-cmd-visible ? 36px : 0px)
+        + (root.auto-fit-available ? 36px : 0px)
         + (root.remote-resolution-visible ? 57px + (root.remote-resolution-feedback == "" ? 0px : 32px) : 0px);
     private property <length> video-menu-height: min(root.settings-content-height,
         max(control.y, video.height - control.y - root.control-toolbar-height) - root.control-panel-gap);
@@ -2412,6 +2417,12 @@ export component StreamWindow inherits Window {
                         height: root.settings-content-height;
                         padding: 10px; spacing: 8px;
                         padding-right: root.settings-content-height > root.video-menu-height ? 24px : 10px;
+                        if root.auto-fit-available: CheckBox {
+                            height: 28px;
+                            text: StreamStrings.auto-fit;
+                            checked: root.auto-fit-enabled;
+                            toggled => { root.toggle-auto-fit(); }
+                        }
                         if root.remote-resolution-visible: VerticalLayout {
                             spacing: 4px;
                             Text { text: StreamStrings.remote-resolution; color: #5c626c; font-size: 11px; height: 18px; }

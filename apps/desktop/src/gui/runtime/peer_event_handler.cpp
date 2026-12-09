@@ -430,8 +430,14 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
         }
 
         // The first HostInfo can arrive before the host is ready to accept it.
-        const auto msg = runtime->BuildHostInformation(true,
-            runtime->remote_display_settings_.GetResolutions(props->device_preference_key_)).dump();
+        auto info = runtime->BuildHostInformation(true,
+            runtime->remote_display_settings_.GetResolutions(props->device_preference_key_));
+        // 仅文件和已记住的只看会话不请求宿主自动遮屏。
+        if (!props->stream_window_open_ || props->view_only_ ||
+            !runtime->remote_display_settings_.GetSessionPreferences(props->device_preference_key_)
+                 .value("control_mouse", true))
+          info["host_info"]["supports_privacy_screen"] = false;
+        const auto msg = info.dump();
         const int ret = MiniRtcSendReliableDataFrame(
             props->peer_, msg.data(), msg.size(), runtime->control_data_label_.c_str());
         if (ret != 0) {
@@ -565,11 +571,21 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
         // Local privacy requires explicit desktop capability. Host info may
         // arrive before Connected; consume that saved capability here.
         const bool automatic_enable = runtime->privacy_sessions_.Connected(
-            remote_id, runtime->config_center_->IsEnablePrivacyScreen());
-        runtime->ApplyPrivacyAdmission(automatic_enable);
+            remote_id,
+#ifdef _WIN32
+            runtime->ShouldAutoEnablePrivacy(remote_id)
+#else
+            runtime->config_center_->IsEnablePrivacyScreen()
+#endif
+        );
+        runtime->ApplyPrivacyAdmission(remote_id, automatic_enable);
       }
       if (status != MiniRtcConnectionConnected &&
           runtime->controller_connection_epochs_.erase(remote_id)) {
+        runtime->privacy_sessions_.Disconnected(remote_id);
+#ifdef _WIN32
+        runtime->ForgetPrivacyConnection(remote_id);
+#endif
         runtime->cursor_image_controllers_.erase(remote_id);
         runtime->controller_display_windows_.erase(remote_id);
       }

@@ -161,6 +161,11 @@ class ConfigCenter {
   std::string GetDefaultServerHost() const;
   int GetDefaultSignalServerPort() const;
   static int PublicProxySignalPort();
+  std::string LegacyStreamPreferences() const;
+#ifdef _WIN32
+  std::optional<bool> PrivacyLastEnabled(const std::string& controller) const;
+  bool RememberPrivacyLastEnabled(const std::string& controller, bool enabled);
+#endif
   bool IsSelfHosted() const;
   bool IsEnableAutostart() const;
   bool IsEnableDaemon() const;
@@ -225,6 +230,10 @@ class ConfigCenter {
   static constexpr bool kDefaultDisableReceiverPaddingProbing = true;
   bool disable_receiver_padding_probing_ = kDefaultDisableReceiverPaddingProbing;
   mutable std::mutex proxy_mutex_;
+#ifdef _WIN32
+  mutable std::mutex privacy_preferences_mutex_;
+  std::map<std::string, bool> privacy_last_enabled_;
+#endif
   ProxySettings proxy_;
 #ifdef _WIN32
   static constexpr const char* kPersonalSignalHost = "8.138.201.116";

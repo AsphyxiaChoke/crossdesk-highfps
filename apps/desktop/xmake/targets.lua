@@ -226,6 +226,21 @@ function setup_targets()
             add_files("apps/desktop/src/platform/common/posix_instance_activation.cpp")
         end
 
+    target("remote_stream_preferences_test")
+        set_kind("binary")
+        set_default(false)
+        add_deps("crossdesk_wire", "private_file")
+        add_includedirs("apps/desktop/src")
+        add_files("apps/desktop/tests/remote_stream_preferences_test.cpp",
+            "apps/desktop/src/gui/features/settings/remote_display_settings_store.cpp")
+
+    target("remote_privacy_preferences_test")
+        set_kind("binary")
+        set_default(false)
+        add_deps("crossdesk_wire")
+        add_includedirs("apps/desktop/src")
+        add_files("apps/desktop/tests/remote_privacy_preferences_test.cpp")
+
     target("repository_structure_test")
         set_kind("binary")
         set_default(false)

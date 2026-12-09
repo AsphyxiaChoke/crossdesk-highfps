@@ -44,3 +44,31 @@
 - `plugins/crossdesk/skills/crossdesk-cli/SKILL.md`
 - `plugins/crossdesk/skills/crossdesk-mcp/SKILL.md`
 - `plugins/crossdesk/skills/crossdesk/SKILL.md`
+
+## 2026-12-09 - Task: 按设备保留会话和隐私屏偏好
+
+### What was done
+沿用官方视频 ACK 和分辨率记忆，迁入旧偏好，新增窗口适配、显示器、音频、只看、统计及游戏模式选择。宿主独立保存最近一次确认的隐私屏开关；断线和本机解锁保持现有恢复链。
+
+### Testing
+MSVC 独立编译并通过 remote_stream_preferences_test、remote_privacy_preferences_test；Slint 1.19.1 界面生成与客户端版本检查通过。实际屏幕恢复由试验机验收。
+
+### Notes
+回滚点：`90afc4711`。改动文件如下：
+- `apps/desktop/src/gui/runtime/privacy_preference_request.h`
+- `apps/desktop/tests/remote_privacy_preferences_test.cpp`
+- `apps/desktop/tests/remote_stream_preferences_test.cpp`
+- `apps/desktop/src/config_center/config_center.cpp`
+- `apps/desktop/src/config_center/config_center.h`
+- `apps/desktop/src/gui/application/gui_application.cpp`
+- `apps/desktop/src/gui/application/gui_application.h`
+- `apps/desktop/src/gui/features/settings/remote_display_settings_store.cpp`
+- `apps/desktop/src/gui/features/settings/remote_display_settings_store.h`
+- `apps/desktop/src/gui/runtime/connection_runtime.cpp`
+- `apps/desktop/src/gui/runtime/gui_runtime.h`
+- `apps/desktop/src/gui/runtime/peer_event_handler.cpp`
+- `apps/desktop/src/gui/runtime/privacy_runtime.cpp`
+- `apps/desktop/src/gui/runtime/privacy_session_policy.h`
+- `apps/desktop/src/gui/ui/stream_window.slint`
+- `apps/desktop/src/gui/ui/ui_localization.h`
+- `apps/desktop/xmake/targets.lua`

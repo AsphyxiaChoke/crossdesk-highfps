@@ -10,6 +10,7 @@
 #include <shared_mutex>
 
 #include "rd_log.h"
+#include "config_center/signal_server_settings.h"
 #include "localization.h"
 #include "runtime/gui_runtime.h"
 
@@ -46,19 +47,68 @@ void GuiRuntime::SetControllerPrivacySupport(const std::string& remote_id,
 
   const bool automatic_enable =
       privacy_sessions_.SetSupported(remote_id, supported);
-  ApplyPrivacyAdmission(automatic_enable &&
-                        config_center_->IsEnablePrivacyScreen());
+  ApplyPrivacyAdmission(remote_id, automatic_enable &&
+#ifdef _WIN32
+                        ShouldAutoEnablePrivacy(remote_id)
+#else
+                        config_center_->IsEnablePrivacyScreen()
+#endif
+  );
 }
 
-void GuiRuntime::ApplyPrivacyAdmission(bool automatic_enable) {
+void GuiRuntime::ApplyPrivacyAdmission(const std::string& remote_id, bool automatic_enable) {
+#ifdef _WIN32
+  if (!privacy_automatic_owner_.empty() &&
+      !privacy_sessions_.IsOnlyController(privacy_automatic_owner_))
+    ForgetPrivacyConnection(privacy_automatic_owner_);
+  if (pending_privacy_preference_ &&
+      !privacy_sessions_.IsOnlyController(pending_privacy_preference_->controller))
+    pending_privacy_preference_.reset();
+#endif
   if (!privacy_sessions_.CanEnable()) {
     privacy_.Disable();
-  } else if (automatic_enable) {
+  } else if (automatic_enable && privacy_sessions_.IsOnlyController(remote_id)) {
+#ifdef _WIN32
+    if (unattended_host_ || !config_center_->IsPrivacyLocalUnlockAllowed() ||
+        !IsWindowsPrivacyDesktopAvailable() ||
+        privacy_.Snapshot().local_unlock_revision != privacy_preference_unlock_revision_) return;
+    privacy_automatic_owner_ = remote_id;
+    privacy_active_preference_key_ = PrivacyPreferenceKey(remote_id);
+#endif
     privacy_.EnableOnConnection();
   }
 }
 
 #ifdef _WIN32
+std::string GuiRuntime::PrivacyPreferenceKey(const std::string& remote_id) {
+  if (remote_id.rfind("lan/", 0) == 0) {
+    const auto verified = VerifiedController(remote_id);
+    return verified && !verified->public_key.empty()
+        ? nlohmann::json::array({"lan", verified->public_key}).dump() : std::string{};
+  }
+  // 采用信令已接纳的传输 ID，不使用 HostInfo 自报的设备名称或身份。
+  const auto id = Thumbnail::IncomingCloudControllerId(remote_id);
+  if (id.empty() || id.rfind("peer-", 0) == 0 || PrivacySessionPolicy::IsWebController(remote_id))
+    return {};
+  const auto [self_hosted, server, port] = GetSignalServerSettings(*config_center_);
+  return nlohmann::json::array({"signal", self_hosted, server, port, id}).dump();
+}
+
+bool GuiRuntime::ShouldAutoEnablePrivacy(const std::string& remote_id) {
+  if (unattended_host_ || !config_center_->IsPrivacyLocalUnlockAllowed()) return false;
+  return config_center_->PrivacyLastEnabled(PrivacyPreferenceKey(remote_id))
+      .value_or(config_center_->IsEnablePrivacyScreen());
+}
+
+void GuiRuntime::ForgetPrivacyConnection(const std::string& remote_id) {
+  if (pending_privacy_preference_ && pending_privacy_preference_->controller == remote_id)
+    pending_privacy_preference_.reset();
+  if (privacy_automatic_owner_ == remote_id) {
+    privacy_automatic_owner_.clear();
+    privacy_.Disconnected();
+  }
+}
+
 bool GuiRuntime::WaitingForPrivacyDisplay() {
   if (unattended_host_) {
     if (!local_gui_ready_) return false;
@@ -79,7 +129,9 @@ bool GuiRuntime::WaitingForPrivacyDisplay() {
       config_center_->GetPrivacyScreenMode() == PrivacyScreenMode::display_off &&
       !DisplayResolutionsReadyForCapture())
     return true;
-  return privacy_.PreparingDisplayOff();
+  return privacy_.PreparingDisplayOff() ||
+         (config_center_->GetPrivacyScreenMode() == PrivacyScreenMode::display_off &&
+          privacy_.Snapshot().state == PrivacyState::starting);
 }
 
 bool GuiRuntime::DeferDisplayPublication() {
@@ -99,11 +151,13 @@ void GuiRuntime::QueuePrivacyCommand(const std::string& remote_id,
   if (found == connection_status_.end() ||
       found->second != MiniRtcConnectionStatus::MiniRtcConnectionConnected ||
       !privacy_sessions_.Supports(remote_id)) return;
+  const auto epoch = controller_connection_epochs_.find(remote_id);
+  if (epoch == controller_connection_epochs_.end()) return;
   std::lock_guard lock(privacy_commands_mutex_);
   if (privacy_commands_.size() >= 32) return;
   LOG_INFO("Privacy: queued controller command, flag={}",
            static_cast<int>(command.flag));
-  privacy_commands_.emplace_back(remote_id, command);
+  privacy_commands_.push_back({remote_id, command, epoch->second});
 }
 
 void GuiRuntime::SyncPrivacyScreenSettings() {
@@ -119,20 +173,29 @@ void GuiRuntime::SyncPrivacyScreenSettings() {
 
 void GuiRuntime::HandlePrivacy() {
   SyncPrivacyScreenSettings();
-  std::deque<std::pair<std::string, PrivacyCommand>> commands;
+  std::deque<QueuedPrivacyCommand> commands;
   {
     std::lock_guard lock(privacy_commands_mutex_);
     commands.swap(privacy_commands_);
   }
-  for (const auto& [remote_id, command] : commands) {
+  for (const auto& [remote_id, command, queued_epoch] : commands) {
     if (!TrustedControllerAllowed(remote_id)) continue;
     // Keep admission and activation under the connection lock so an unknown
     // controller cannot join between the capability check and enabling.
-    std::shared_lock lock(connection_status_mutex_);
+    std::unique_lock lock(connection_status_mutex_);
     const auto found = connection_status_.find(remote_id);
-    if (found == connection_status_.end() ||
+    const auto epoch = controller_connection_epochs_.find(remote_id);
+    if (epoch == controller_connection_epochs_.end() || epoch->second != queued_epoch ||
+        found == connection_status_.end() ||
         found->second != MiniRtcConnectionStatus::MiniRtcConnectionConnected ||
         !privacy_sessions_.Supports(remote_id)) continue;
+#ifdef _WIN32
+    const bool explicit_toggle = command.flag == PrivacyCommandFlag::enable ||
+                                 command.flag == PrivacyCommandFlag::disable;
+    const auto before = privacy_.Snapshot();
+    auto key = explicit_toggle && privacy_sessions_.IsOnlyController(remote_id)
+        ? PrivacyPreferenceKey(remote_id) : std::string{};
+#endif
     if (command.flag == PrivacyCommandFlag::enable) {
       if (privacy_sessions_.CanEnable())
         privacy_.Enable(command.block_local_input);
@@ -149,17 +212,61 @@ void GuiRuntime::HandlePrivacy() {
     } else if (command.flag == PrivacyCommandFlag::disable) {
       privacy_.Disable();
     }
+#ifdef _WIN32
+    if (command.flag != PrivacyCommandFlag::query) pending_privacy_preference_.reset();
+    if (explicit_toggle && !key.empty()) {
+      const auto after = privacy_.Snapshot();
+      const bool enable = command.flag == PrivacyCommandFlag::enable;
+      if (after.revision != before.revision &&
+          (enable ? after.state == PrivacyState::starting || after.state == PrivacyState::on
+                  : after.state == PrivacyState::stopping || after.state == PrivacyState::off)) {
+        privacy_active_preference_key_ = key;
+        privacy_automatic_owner_.clear();
+        pending_privacy_preference_ = PrivacyPreferenceRequest{remote_id, std::move(key), queued_epoch,
+            SDL_GetTicks() + 180000, before.revision, before.local_unlock_revision, enable};
+      }
+    }
+#endif
     last_privacy_status_tick_ = 0;
   }
   PrivacyStatus status{};
   const uint64_t now = SDL_GetTicks();
   std::vector<std::string> controllers;
   {
-    std::shared_lock lock(connection_status_mutex_);
+    std::unique_lock lock(connection_status_mutex_);
     if (!privacy_sessions_.CanEnable() ||
-        !config_center_->IsEnablePrivacyScreen())
-      privacy_.CancelAutomaticResume();
+#ifdef _WIN32
+        (!config_center_->IsEnablePrivacyScreen() &&
+         (privacy_automatic_owner_.empty() || !ShouldAutoEnablePrivacy(privacy_automatic_owner_)))
+#else
+        !config_center_->IsEnablePrivacyScreen()
+#endif
+    ) privacy_.CancelAutomaticResume();
     status = privacy_.Snapshot();
+#ifdef _WIN32
+    if (status.local_unlock_revision != privacy_preference_unlock_revision_) {
+      privacy_preference_unlock_revision_ = status.local_unlock_revision;
+      pending_privacy_preference_.reset();
+      privacy_automatic_owner_.clear();
+      if (!privacy_active_preference_key_.empty() &&
+          !config_center_->RememberPrivacyLastEnabled(privacy_active_preference_key_, false))
+        LOG_ERROR("Could not clear remembered privacy preference after local unlock");
+    }
+    if (pending_privacy_preference_) {
+      const auto& pending = *pending_privacy_preference_;
+      const auto epoch = controller_connection_epochs_.find(pending.controller);
+      if (epoch == controller_connection_epochs_.end() || !pending.Matches(epoch->first, epoch->second) ||
+          !privacy_sessions_.IsOnlyController(pending.controller) || pending.Invalid(status, now)) {
+        pending_privacy_preference_.reset();
+      } else if (pending.Confirmed(status)) {
+        if (!config_center_->RememberPrivacyLastEnabled(pending.key, pending.enabled))
+          LOG_ERROR("Could not save confirmed privacy preference");
+        pending_privacy_preference_.reset();
+      }
+    }
+    if (status.state == PrivacyState::off || status.state == PrivacyState::failed)
+      privacy_active_preference_key_.clear();
+#endif
     for (const auto& [id, state] : connection_status_)
       if (state == MiniRtcConnectionStatus::MiniRtcConnectionConnected &&
           privacy_sessions_.Supports(id))
