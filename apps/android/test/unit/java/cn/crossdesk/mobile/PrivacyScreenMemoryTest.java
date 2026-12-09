@@ -1,6 +1,7 @@
 package cn.crossdesk.mobile;
 
 import android.content.SharedPreferences;
+import org.json.JSONException;
 import org.json.JSONObject;
 import org.junit.Test;
 
@@ -16,11 +17,15 @@ public class PrivacyScreenMemoryTest {
     private final RemotePrivacyScreen screen = new RemotePrivacyScreen();
 
     private static JSONObject report(int state, long revision, boolean supported, long unlockRevision) {
-        return new JSONObject().put("type", 10).put("privacy_status", new JSONObject()
-                .put("state", state).put("revision", revision).put("supported", supported)
-                .put("overlay_active", state == 3).put("remote_paused", false)
-                .put("input_block_supported", true).put("input_blocked", state == 3)
-                .put("reason", "").put("local_unlock_revision", unlockRevision));
+        try {
+            return new JSONObject().put("type", 10).put("privacy_status", new JSONObject()
+                    .put("state", state).put("revision", revision).put("supported", supported)
+                    .put("overlay_active", state == 3).put("remote_paused", false)
+                    .put("input_block_supported", true).put("input_blocked", state == 3)
+                    .put("reason", "").put("local_unlock_revision", unlockRevision));
+        } catch (JSONException error) {
+            throw new AssertionError(error);
+        }
     }
 
     private void status(int state, long revision, boolean supported, long unlockRevision) {
