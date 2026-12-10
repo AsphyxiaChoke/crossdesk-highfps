@@ -222,7 +222,7 @@ component CenterPanel inherits Rectangle {
 export component StreamControlCenter inherits Rectangle {
     in property <bool> opened;
     in property <bool> window-active;
-    in property <bool> escape-dismiss-enabled: true;
+    in property <bool> exit-lock-pending;
     in-out property <int> page;
     in property <[ControlCenterPage]> pages;
     in property <length> anchor-right;
@@ -239,19 +239,44 @@ export component StreamControlCenter inherits Rectangle {
     private property <length> top: root.anchor-bottom + 6px;
     private property <bool> side: root.main-x >= 282px;
     private property <int> current: 0;
+    private property <int> state-generation;
+    private property <string> armed-key;
+    private property <int> armed-generation;
+    private property <int> armed-page;
+    private property <int> armed-row;
+    private property <int> armed-action;
+    private property <int> armed-value;
+    private property <int> armed-target-page;
+    private property <bool> armed-lock-pending;
     private property <int> pending-hover: -1;
     private property <[ControlCenterRow]> primary: root.pages.length > 0 ? root.pages[0].rows : [];
     private property <[ControlCenterRow]> detail: root.page > 0 && root.pages.length > root.page ? root.pages[root.page].rows : [];
-    changed opened => {
-        root.current = 0;
-        if root.opened { focus-delay.running = true; focus-delay.restart(); }
-        else { hover-delay.running = false; focus-delay.running = false; }
+    function invalidate-keyboard-activation() {
+        root.state-generation += 1;
+        root.armed-key = "";
     }
-    changed page => {
+    function reset-keyboard-selection() {
+        root.invalidate-keyboard-activation();
+        // 退出页首行始终是「取消」，包括从等待结果回到同一页时。
         root.current = 0;
         hover-delay.running = false;
     }
+    public function focus-menu() {
+        root.reset-keyboard-selection();
+        focus-delay.running = true;
+        focus-delay.restart();
+    }
+    changed opened => {
+        if root.opened { root.focus-menu(); }
+        else {
+            root.reset-keyboard-selection();
+            focus-delay.running = false;
+        }
+    }
+    changed page => { root.reset-keyboard-selection(); }
+    changed exit-lock-pending => { if root.page == 8 { root.reset-keyboard-selection(); } }
     changed window-active => {
+        root.reset-keyboard-selection();
         if !self.window-active { root.track-pointer(PointerEventButton.other, PointerEventKind.cancel); }
     }
     function track-pointer(button: PointerEventButton, kind: PointerEventKind) {
@@ -298,16 +323,37 @@ export component StreamControlCenter inherits Rectangle {
     }
     keys := FocusScope {
         enabled: root.opened;
+        focus-gained => { root.reset-keyboard-selection(); }
+        focus-lost => { root.reset-keyboard-selection(); }
         key-pressed(event) => {
             if !root.opened { return reject; }
             let rows = root.page > 0 ? root.detail : root.primary;
+            if event.text == Key.Return || event.text == " " {
+                // 失效后，长按产生的重复按下不能重新登记。
+                if event.repeat { return accept; }
+                root.armed-key = "";
+                if root.current < rows.length && rows[root.current].enabled && !rows[root.current].adjustable {
+                    let row = rows[root.current];
+                    root.armed-key = event.text;
+                    root.armed-generation = root.state-generation;
+                    root.armed-page = root.page;
+                    root.armed-row = root.current;
+                    root.armed-action = row.action;
+                    root.armed-value = row.value;
+                    root.armed-target-page = row.page;
+                    root.armed-lock-pending = root.exit-lock-pending;
+                }
+                return accept;
+            }
             if (event.text == Key.LeftArrow || event.text == Key.RightArrow) && root.current < rows.length
                 && rows[root.current].adjustable {
                 root.run(rows[root.current].action, clamp(rows[root.current].value
                     + (event.text == Key.LeftArrow ? -1 : 1), 10, 500));
             } else if event.text == Key.UpArrow || (event.text == Key.Tab && event.modifiers.shift) {
+                root.invalidate-keyboard-activation();
                 root.current = max(0, root.current - 1);
             } else if event.text == Key.DownArrow || event.text == Key.Tab {
+                root.invalidate-keyboard-activation();
                 root.current = max(0, min(rows.length - 1, root.current + 1));
             } else if event.text == Key.RightArrow && root.page > 0 {
                 root.set-page(0);
@@ -320,9 +366,18 @@ export component StreamControlCenter inherits Rectangle {
         key-released(event) => {
             if !root.opened { return reject; }
             let rows = root.page > 0 ? root.detail : root.primary;
-            if event.text == Key.Escape { if root.escape-dismiss-enabled { root.dismiss(); } }
-            else if (event.text == Key.Return || event.text == " ") && root.current < rows.length {
-                root.select(rows[root.current]);
+            if event.text == Key.Escape {
+                root.invalidate-keyboard-activation();
+                if root.page != 8 || !root.exit-lock-pending { root.dismiss(); }
+            } else if event.text == root.armed-key && root.armed-key != "" {
+                root.armed-key = "";
+                if root.armed-generation == root.state-generation && root.armed-page == root.page
+                    && root.armed-row == root.current && root.current < rows.length
+                    && (root.page != 8 || root.armed-lock-pending == root.exit-lock-pending) {
+                    let row = rows[root.current];
+                    if row.action == root.armed-action && row.value == root.armed-value
+                        && row.page == root.armed-target-page { root.select(row); }
+                }
             }
             accept
         }

@@ -110,6 +110,49 @@ bool EscapeBeforeMouseTick() {
   return !keys.Drain(true).escape_pressed;
 }
 
+bool EscapeDuringEdgeKeyboardSync() {
+  for (const char* edge : {"down", "wheel"}) {
+    crossdesk::CapturedKeyboardQueue keys;
+    Capture capture;
+    capture.batch.Start();
+    bool timer_running = true;
+    bool captured = true;
+    const int ends = end_calls;
+    std::optional<ScopedHighResTimerPeriod> period(std::in_place, Begin, End);
+    capture.pending_x = 11;
+    if (!capture.Flush(1)) return false;
+    // 初次检查后位移已发送；原生钩子在最后一次键盘同步前写入真实队列。
+    keys.Push({'A', true, 30, false});
+    keys.Push({VK_ESCAPE, true, 1, false});
+    bool escape_seen = false;
+    if (capture.batch.SyncKeyboardBeforeEdge([&] {
+          const auto drained = keys.Drain();
+          escape_seen = drained.escape_pressed;
+          for (const auto& event : drained.events) {
+            capture.events.emplace_back(event.key.key_code == VK_ESCAPE ? "Esc" : "A");
+          }
+        }, [&] {
+          const bool queued = keys.Drain(true).escape_pressed;
+          const bool seen = std::exchange(escape_seen, false);
+          if (!queued && !seen) return false;
+          timer_running = false;
+          period.reset();
+          capture.batch.Stop();
+          capture.events.emplace_back("release");
+          captured = false;
+          return true;
+        })) {
+      capture.events.emplace_back(edge);
+    }
+    if (capture.events != std::vector<std::string>{"move", "A", "Esc", "release"} ||
+        captured || timer_running || period || end_calls != ends + 1 || capture.Flush(1)) {
+      std::cerr << "Late Escape did not stop " << edge << " in the same callback\n";
+      return false;
+    }
+  }
+  return true;
+}
+
 bool Run() {
   auto capture = RunAtDpi(96);
   if (capture.output.size() != 250 || capture.output != RunAtDpi(144).output ||
@@ -179,7 +222,7 @@ bool Run() {
   { ScopedHighResTimerPeriod period(Begin, End); if (period.active()) return false; }
   if (begin_calls != 3 || end_calls != 2) return false;
   begin_result = TIMERR_NOERROR;
-  return EscapeBeforeMouseTick();
+  return EscapeBeforeMouseTick() && EscapeDuringEdgeKeyboardSync();
 }
 }  // namespace
 

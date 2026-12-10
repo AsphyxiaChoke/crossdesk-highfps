@@ -288,3 +288,34 @@ MSVC 构建并运行 `repository_structure_test`，通过。双物理屏切换�
 - `localization/catalog.json`、`apps/desktop/src/gui/assets/localization/localization_data.h`：同步分窗提示及返回主窗文案。
 - `docs/Windows远控控制中心验收.md`、`progress.md`：更新验收步骤和本轮记录。
 - 回滚：以 `de8c8ef020178308f30a728987dc8713844c5069` 为提交前基线，或对本轮修补提交运行 `git revert <修补提交 SHA>`。
+
+
+## 2026-12-10 - Task: 收口控制中心与游戏鼠标第 2 轮复审
+
+### What was done
+
+- 游戏鼠标在发送新按钮或滚轮动作前再次消费最后一次键盘同步发现的 Esc，立即释放已按住的按钮、捕获、4 ms 定时器和 1 ms 计时请求。
+- 控制中心只在同页、同一启用行和同一状态内完成按下及抬起时接受 Enter 或空格。一次性锁屏失败重开退出页时，清除旧按键并默认选中「取消」。
+- Windows 的提示条说明 Esc 释放捕获，可在控制中心关闭游戏模式；同步 12 种语言。
+
+### Testing
+
+- Windows x64 Release（`USE_CUDA=false`）在 `D:\CrossDesk-stage2-verify\uu-round2-closure-task_492b154591c7` 编译 `crossdesk`，`scripts/test_windows.ps1` 28 项通过、0 项失败。本地夹具验证主窗和分窗的负 ACK、超时、Enter/空格长按及新确认，未连接远端。
+- 隔离探针在生产按钮和滚轮回调刷出位移后向真实键盘队列注入 Esc，确认同回调只转发 Esc 并释放已按住的按钮，返回前已停表并释放捕获和计时请求。
+- 客户端版本、本地化（1221 条、12 种语言）与 Git 差异检查通过；MiniRTC 固定版本及 `.gitmodules` 无变动。
+
+### Notes
+
+- `apps/desktop/src/gui/application/gui_application.cpp`：在鼠标动作最终发送前同步与消费退出标记，复用退出页回开入口重置选择。
+- `apps/desktop/src/gui/application/gui_application.h`：为发送路径传入活动捕获所属窗口。
+- `apps/desktop/src/gui/features/input/game_mouse_motion_batch.h`：为活动批次提供同步键盘后检查是否可发送鼠标动作的入口。
+- `apps/desktop/src/gui/ui/stream_control_center.slint`：记录键盘按下时的行和状态，状态变化清除旧确认并重置选择。
+- `apps/desktop/src/gui/ui/stream_window.slint`：主窗和分窗同步等待状态并在回开时重置选择，主窗选择 Windows 捕获提示。
+- `apps/desktop/src/gui/ui/ui_localization.h`：为提示条填充当前语言文案。
+- `apps/desktop/src/gui/assets/localization/localization_data.h`：重新生成桌面语言资源。
+- `localization/catalog.json`：登记 Windows 捕获提示的 12 种译文。
+- `apps/desktop/tests/slint_popup_render_test.cpp`：覆盖主窗与分窗退出页的长按、失败回开及后续确认。
+- `apps/desktop/tests/windows_game_mouse_batch_test.cpp`：覆盖鼠标批次刷出后入队 Esc 的按钮和滚轮守卫。
+- `docs/Windows远控控制中心验收.md`：补充 Esc 到达时序及锁屏失败时的键盘验收。
+- `progress.md`：追加本轮记录。
+- 回滚：对本轮提交执行 `git revert <本轮提交 SHA>`；提交前基线为 `46a967cae7e596c759f891e83a56c8b887220bf1`。

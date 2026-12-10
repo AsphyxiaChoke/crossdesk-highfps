@@ -37,6 +37,7 @@ export global StreamStrings {
     in-out property <string> game-mode: "Game mode";
     in-out property <string> exit-game-mode: "Exit game mode";
     in-out property <string> game-mode-exit-hint: "Press Esc to exit game mode";
+    in-out property <string> game-mouse-release-hint: "Press Esc to release the game mouse (turn off Game Mode in Control Center)";
     in-out property <string> mouse-sensitivity: "Pointer sensitivity";
     in-out property <string> wheel-sensitivity: "Scroll sensitivity";
     in-out property <string> swap-macos-ctrl-cmd: "Swap Ctrl and Command";
@@ -748,6 +749,7 @@ export component DisplayWindow inherits Window {
         root.control-center-page = page;
         if root.fullscreen-enabled { root.fullscreen-bar-visible = true; }
         root.control-center-open = true;
+        center-overlay.focus-menu();
         if first-open { root.center-opened(); }
     }
     public function close-control-center() { root.control-center-open = false; }
@@ -910,7 +912,7 @@ export component DisplayWindow inherits Window {
             z: 100;
             window-active: root.window-active;
             opened: root.control-center-open;
-            escape-dismiss-enabled: root.control-center-page != 8 || !root.disconnect-lock-pending;
+            exit-lock-pending: root.disconnect-lock-pending;
             pages: root.control-center-pages;
             page: root.control-center-page;
             anchor-right: titlebar.center-anchor;
@@ -1059,6 +1061,7 @@ export component StreamWindow inherits Window {
         root.control-center-page = page;
         if root.fullscreen-enabled { root.fullscreen-bar-visible = true; }
         root.control-center-open = true;
+        center-overlay.focus-menu();
         if first-open { root.center-opened(); }
     }
     public function close-control-center() { root.control-center-open = false; }
@@ -1941,7 +1944,7 @@ export component StreamWindow inherits Window {
             z: 100;
             window-active: root.window-active;
             opened: root.control-center-open;
-            escape-dismiss-enabled: root.control-center-page != 8 || !root.disconnect-lock-pending;
+            exit-lock-pending: root.disconnect-lock-pending;
             pages: root.control-center-pages;
             page: root.control-center-page;
             anchor-right: titlebar.center-anchor;
@@ -2884,7 +2887,7 @@ export component StreamWindow inherits Window {
                 x: (parent.width - self.width) / 2;
                 y: clamp(parent.height * 0.14, 64px, 112px);
                 width: min(parent.width - 32px, self.preferred-width);
-                text: StreamStrings.game-mode-exit-hint;
+                text: root.control-center-enabled ? StreamStrings.game-mouse-release-hint : StreamStrings.game-mode-exit-hint;
                 text-size: 22px;
                 z: 11;
                 game-mode-hint-timer := Timer {

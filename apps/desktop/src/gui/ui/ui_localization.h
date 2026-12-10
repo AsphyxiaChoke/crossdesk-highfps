@@ -359,6 +359,7 @@ inline int ApplyStreamWindowStrings(
   strings.set_game_mode(Text(localization::Literal("游戏模式", language)));
   strings.set_exit_game_mode(Text(localization::Literal("退出游戏模式", language)));
   strings.set_game_mode_exit_hint(Text(localization::Literal("按 Esc 退出游戏模式", language)));
+  strings.set_game_mouse_release_hint(Text(localization::Literal("按 Esc 释放游戏鼠标捕获（可在控制中心关闭游戏模式）", language)));
   strings.set_mouse_sensitivity(Text(localization::mouse_sensitivity[language]));
   strings.set_wheel_sensitivity(Text(localization::wheel_sensitivity[language]));
   strings.set_swap_macos_ctrl_cmd(Text(localization::stream_swap_ctrl_cmd[language]));

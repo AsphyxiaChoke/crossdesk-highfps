@@ -1,4 +1,5 @@
 #include "crossdesk_ui.h"
+#include "runtime/disconnect_lock_policy.h"
 #include "slint_render_test_platform.h"
 #include "ui/model_update.h"
 #include "ui/ui_localization.h"
@@ -142,12 +143,15 @@ bool VerifyControlCenter(RenderTestPlatform& platform, Window& window, int width
       {.label = "End remote session", .page = 8, .enabled = true, .danger = true}});
   pages[1] = model(std::vector<ControlCenterRow>{
       {.label = "Select display", .action = 1, .value = 2, .enabled = true}});
-  pages[8] = model(std::vector<ControlCenterRow>{
-      {.label = "Cancel", .action = 2, .enabled = true},
-      {.label = "Disconnect and lock", .action = 3, .enabled = true, .danger = true}});
+  auto exit_rows = std::make_shared<slint::VectorModel<ControlCenterRow>>(
+      std::vector<ControlCenterRow>{
+          {.label = "Cancel", .action = 2, .enabled = true},
+          {.label = "Disconnect and lock", .action = 3, .enabled = true, .danger = true}});
+  pages[8] = ControlCenterPage{exit_rows};
   window->set_control_center_pages(
       std::make_shared<slint::VectorModel<ControlCenterPage>>(std::move(pages)));
   int down = 0, up = 0, scroll = 0, keys = 0, switched = 0, lock = 0, open_count = 0;
+  int cancelled = 0, disconnected = 0;
   window->on_center_opened([&] { ++open_count; });
   window->on_pointer_input([&](auto, auto kind, auto...) {
     if (kind == slint::PointerEventKind::Down) ++down;
@@ -157,7 +161,9 @@ bool VerifyControlCenter(RenderTestPlatform& platform, Window& window, int width
   window->on_key_input([&](auto...) { ++keys; });
   window->on_center_command([&](int action, int value) {
     if (action == 1 && value == 2) ++switched;
+    if (action == 2) ++cancelled;
     if (action == 3) ++lock;
+    if (action == 90) ++disconnected;
     window->invoke_close_control_center();
   });
   screen.Settle(3);
@@ -196,6 +202,70 @@ bool VerifyControlCenter(RenderTestPlatform& platform, Window& window, int width
   screen.Settle(3);
   if (!Check(!window->get_control_center_open() && open_count == 3 && keys == 0,
              "Escape must dismiss once without forwarding either edge")) return false;
+
+  for (const auto& key : {slint::SharedString(slint::platform::key_codes::Return), slint::SharedString(" ")}) {
+    for (const bool timeout : {false, true}) {
+      const auto navigate_to_disconnect = [&] {
+        for (int row = 0; row < 2; ++row) {
+          window->window().dispatch_key_press_event(slint::platform::key_codes::DownArrow);
+          window->window().dispatch_key_release_event(slint::platform::key_codes::DownArrow);
+        }
+      };
+      const auto update_exit_rows = [&](bool pending) {
+        window->set_disconnect_lock_pending(pending);
+        UpdateModelRows(*exit_rows, {
+            {.label = "Cancel", .action = 2, .enabled = !pending},
+            {.label = pending ? "Waiting for lock" : "Lock unconfirmed"},
+            {.label = "Disconnect", .action = 90, .enabled = !pending, .danger = true}});
+      };
+      crossdesk::DisconnectLockRequest request;
+      const auto start = crossdesk::DisconnectLockRequest::Clock::time_point{};
+      request.Begin(42, start);
+      update_exit_rows(true);
+      window->invoke_open_control_center(8);
+      screen.Settle(3);
+      navigate_to_disconnect();
+      window->window().dispatch_key_press_event(key);
+      if (!Check(window->get_control_center_open() && !request.TakeResult(start),
+                 "Pressing the disabled Disconnect row must leave the lock request pending")) return false;
+      if (!timeout) request.Complete(42, false, start + 1ms);
+      if (!Check(request.TakeResult(timeout ? start + 10s : start + 1ms) == false,
+                 "A negative acknowledgement or timeout must fail the lock request")) return false;
+      update_exit_rows(false);
+      window->invoke_open_control_center(8);
+      screen.Settle(3);
+      const int previous_cancel = cancelled;
+      const int previous_disconnect = disconnected;
+      window->window().dispatch_key_press_repeat_event(key);
+      window->window().dispatch_key_release_event(key);
+      if (!Check(cancelled == previous_cancel && disconnected == previous_disconnect &&
+                     window->get_control_center_open(),
+                 "An activation held through lock failure must not fire on repeat or release")) return false;
+      screen.Key(key);
+      if (!Check(cancelled == previous_cancel + 1 && disconnected == previous_disconnect &&
+                     !window->get_control_center_open(),
+                 "The reopened exit page must focus Cancel by default")) return false;
+      window->invoke_open_control_center(8);
+      screen.Settle(3);
+      navigate_to_disconnect();
+      window->window().dispatch_key_press_event(key);
+      if (!Check(disconnected == previous_disconnect, "Pressing alone must not disconnect")) return false;
+      window->window().dispatch_key_release_event(key);
+      if (!Check(disconnected == previous_disconnect + 1 && !window->get_control_center_open(),
+                 "Fresh keyboard confirmation must disconnect exactly once")) return false;
+    }
+  }
+
+  window->invoke_open_control_center(8);
+  screen.Settle(3);
+  const int previous_cancel = cancelled;
+  window->window().dispatch_key_press_event(slint::platform::key_codes::Return);
+  window->invoke_open_control_center(8);
+  window->window().dispatch_key_release_event(slint::platform::key_codes::Return);
+  if (!Check(cancelled == previous_cancel && window->get_control_center_open(),
+             "Reopening the same page must invalidate even an enabled row's held activation")) return false;
+  window->invoke_close_control_center();
+  screen.Settle(3);
 
   const slint::LogicalPosition outside({float(width) / 2, 420});
   for (auto button : {slint::PointerEventButton::Left, slint::PointerEventButton::Right,

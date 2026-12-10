@@ -14756,6 +14756,20 @@
       "tr": "Oyun modundan çıkmak için Esc tuşuna basın",
       "he": "לחצו על Esc כדי לצאת ממצב משחק"
     },
+    "按 Esc 释放游戏鼠标捕获（可在控制中心关闭游戏模式）": {
+      "zh-Hans": "按 Esc 释放游戏鼠标捕获（可在控制中心关闭游戏模式）",
+      "en": "Press Esc to release the game mouse (turn off Game Mode in Control Center)",
+      "ru": "Нажмите Esc, чтобы освободить мышь (игровой режим можно отключить в Центре управления)",
+      "zh-Hant": "按 Esc 釋放遊戲滑鼠擷取（可在控制中心關閉遊戲模式）",
+      "ja": "Esc キーでゲーム用マウスのキャプチャを解除（ゲームモードはコントロールセンターでオフにできます）",
+      "ko": "Esc 키를 눌러 게임 마우스 캡처를 해제하세요(제어 센터에서 게임 모드를 끌 수 있습니다)",
+      "de": "Drücke Esc, um die Maus freizugeben (der Spielmodus lässt sich im Kontrollzentrum ausschalten)",
+      "fr": "Appuyez sur Esc pour libérer la souris (le mode jeu peut être désactivé dans le Centre de contrôle)",
+      "es": "Pulsa Esc para liberar el ratón (puedes desactivar el modo de juego en el Centro de control)",
+      "pt-BR": "Pressione Esc para liberar o mouse (você pode desativar o modo de jogo na Central de controle)",
+      "tr": "Fareyi serbest bırakmak için Esc tuşuna basın (oyun modunu Denetim Merkezi’nde kapatabilirsiniz)",
+      "he": "לחצו על Esc כדי לשחרר את העכבר (אפשר לכבות את מצב המשחק במרכז הבקרה)"
+    },
     "编辑游戏按键": {
       "zh-Hans": "编辑游戏按键",
       "en": "Edit game controls",
@@ -18413,6 +18427,7 @@
       "游戏模式",
       "退出游戏模式",
       "按 Esc 退出游戏模式",
+      "按 Esc 释放游戏鼠标捕获（可在控制中心关闭游戏模式）",
       "无法捕获游戏鼠标",
       "Slint 渲染器",
       "重启后生效。环境变量 SLINT_BACKEND 优先。",

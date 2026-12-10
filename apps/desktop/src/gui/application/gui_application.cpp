@@ -3633,7 +3633,7 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     }
     if (send) {
       SendPointerInput(mouse_button, static_cast<int>(kind), x, y,
-                       view.window->get_pointer_shift(), relative);
+                       view.window->get_pointer_shift(), relative ? &view : nullptr);
     }
     // A down over a letterbox or an inactive window never starts a remote drag.
     if (kind == slint::PointerEventKind::Down &&
@@ -3653,7 +3653,7 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
             : !view.WaitingForSensitivityReentry();
     if (send)
       SendScrollInput(dx, dy, x, y, view.window->get_pointer_shift(),
-                      IsPreciseScrollEvent(view.window->window()), relative);
+                      IsPreciseScrollEvent(view.window->window()), relative ? &view : nullptr);
   });
   stream->on_key_input([this, &view](slint::SharedString text, bool pressed,
                               bool control, bool alt, bool shift, bool meta) {
@@ -6520,6 +6520,7 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
       }
       if (native.is_minimized() || GetForegroundWindow() != hwnd) return false;
       target->set_window_active(true);
+      // 即使退出页已打开，也重置键盘选择，避免等待期间按住的键确认危险操作。
       target->invoke_open_control_center(kExit);
       return target->get_control_center_open() && target->get_control_center_page() == kExit;
     };
@@ -8326,14 +8327,27 @@ std::optional<VideoPoint> GuiApplication::MapRemotePointer(
   return point;
 }
 
-void GuiApplication::SyncPointerShift(bool shift) {
-  if (ui_->gallery_control_id.empty() && !start_keyboard_capturer_) return;
-  if (keyboard_capturer_is_started_ && !keyboard_capturer_uses_window_events_) {
-    // A native Shift edge may already be queued for the next UI tick.
-    devices_.DrainCapturedKeyboardInput();
-  } else {
-    keyboard_.SyncPointerShift(shift);
+bool GuiApplication::SyncPointerShift(bool shift, StreamView* game_capture) {
+  const auto sync = [this, shift] {
+    if (ui_->gallery_control_id.empty() && !start_keyboard_capturer_) return;
+    if (keyboard_capturer_is_started_ && !keyboard_capturer_uses_window_events_) {
+      // 原生 Shift 边沿可能还在队列中，等下一次 UI Tick 才会处理。
+      devices_.DrainCapturedKeyboardInput();
+    } else {
+      keyboard_.SyncPointerShift(shift);
+    }
+  };
+#if defined(_WIN32)
+  if (game_capture) {
+    // 位移已刷出；最后一次键盘同步若发现 Esc，必须先退出，再决定是否发送鼠标边沿。
+    return game_capture->game_motion.SyncKeyboardBeforeEdge(
+        sync, [this, game_capture] { return StopGameMouseForEscape(*game_capture); });
   }
+#else
+  (void)game_capture;
+#endif
+  sync();
+  return true;
 }
 
 void GuiApplication::EndGameMouse(StreamView& view) {
@@ -8406,7 +8420,8 @@ bool GuiApplication::FlushGameMouseMotion(StreamView& view) {
 }
 
 void GuiApplication::SendPointerInput(int button, int kind, float x, float y,
-                                      bool shift, bool relative) {
+                                      bool shift, StreamView* game_capture) {
+  const bool relative = game_capture != nullptr;
   auto props = FindRemoteSession(controlled_remote_id_);
   if (!props || !props->peer_ || !props->control_mouse_) {
     return;
@@ -8455,10 +8470,15 @@ void GuiApplication::SendPointerInput(int button, int kind, float x, float y,
   }
 
   if (kind == 1) {
-    SyncPointerShift(shift);
+    if (!SyncPointerShift(shift, game_capture)) return;
     ui_->pressed_mouse_buttons.insert(button);
   }
-  if (kind == 2) ui_->pressed_mouse_buttons.erase(button);
+  if (kind == 2) {
+#if defined(_WIN32)
+    if (game_capture && StopGameMouseForEscape(*game_capture)) return;
+#endif
+    ui_->pressed_mouse_buttons.erase(button);
+  }
   ui_->pointer_display = action.mouse_display;
   ui_->pointer_x = point->x;
   ui_->pointer_y = point->y;
@@ -8466,7 +8486,8 @@ void GuiApplication::SendPointerInput(int button, int kind, float x, float y,
 }
 
 void GuiApplication::SendScrollInput(float delta_x, float delta_y, float x,
-                                     float y, bool shift, bool precise, bool relative) {
+                                     float y, bool shift, bool precise, StreamView* game_capture) {
+  const bool relative = game_capture != nullptr;
   auto props = FindRemoteSession(controlled_remote_id_);
   if (!props || !props->peer_ || !props->control_mouse_) {
     return;
@@ -8485,10 +8506,11 @@ void GuiApplication::SendScrollInput(float delta_x, float delta_y, float x,
   const float delta = vertical ? delta_y : delta_x;
   action.m.flag =
       vertical ? MouseFlag::wheel_vertical : MouseFlag::wheel_horizontal;
+  if (relative && !SyncPointerShift(shift, game_capture)) return;
   ui_->pointer_display = action.mouse_display;
   ui_->pointer_x = point->x;
   ui_->pointer_y = point->y;
-  SyncPointerShift(shift);
+  if (!relative) SyncPointerShift(shift, nullptr);
   SendRemoteInput(action, delta, precise);
 }
 

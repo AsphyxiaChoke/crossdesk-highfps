@@ -202,11 +202,11 @@ private:
                              std::optional<VideoEdge> edge = {});
   std::optional<VideoPoint> MapRemotePointer(RemoteSession& session, float x, float y,
                                              bool apply_sensitivity = true);
-  void SyncPointerShift(bool shift);
+  bool SyncPointerShift(bool shift, StreamView* game_capture);
   void SendPointerInput(int button, int kind, float x, float y, bool shift,
-                        bool relative = false);
+                        StreamView* game_capture = nullptr);
   void SendScrollInput(float delta_x, float delta_y, float x, float y, bool shift,
-                       bool precise, bool relative = false);
+                       bool precise, StreamView* game_capture = nullptr);
 #if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
   KeyboardLayoutMode CurrentKeyboardLayoutMode();
 #endif

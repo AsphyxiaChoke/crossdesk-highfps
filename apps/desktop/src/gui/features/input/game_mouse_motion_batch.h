@@ -28,6 +28,13 @@ class GameMouseMotionBatch {
     return true;
   }
 
+  template <typename SyncKeyboard, typename StopForEscape>
+  bool SyncKeyboardBeforeEdge(SyncKeyboard sync_keyboard, StopForEscape stop_for_escape) {
+    if (!active_) return false;
+    sync_keyboard();
+    return !stop_for_escape();
+  }
+
  private:
   bool active_ = false;
   RelativeMouseMotion motion_;
