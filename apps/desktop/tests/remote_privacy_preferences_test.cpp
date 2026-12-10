@@ -1,3 +1,4 @@
+#include "gui/runtime/local_host_status.h"
 #include "gui/runtime/privacy_preference_request.h"
 #include "gui/runtime/privacy_session_policy.h"
 
@@ -123,5 +124,40 @@ int main() {
       !restarted_frontend.MirroredAutomaticAllowed("A", gui)) return 30;
   gui_pipe.Detach();
   if (restarted_frontend.MirroredAutomaticAllowed("A", gui_pipe.Current())) return 31;
+
+  for (const bool omit_controllers : {false, true}) {
+    PrivacySessionPolicy live_frontend;
+    LocalHostStatus snapshot;
+    const auto empty = nlohmann::json::object();
+    snapshot.Merge({{"controllers", empty}});
+    snapshot.controllers_dirty = false;
+
+    // 实时 HostInfo 先建镜像并消费当前附着上的机会。
+    const auto admit = [&](uint64_t epoch) {
+      const bool allow = live_frontend.ObserveMirroredTransport("A", epoch, gui, gui);
+      live_frontend.Connected("A", allow);
+      return live_frontend.SetSupported("A", true);
+    };
+    if (!admit(121)) return 32;
+    snapshot.controllers_dirty = true;  // 实时消息建镜像后，原快照仍待对齐。
+    if (omit_controllers) snapshot.Merge({{"online", true}});
+    else snapshot.Merge({{"controllers", empty}});
+    const auto& controllers = snapshot.values.at("controllers");
+    if (!snapshot.controllers_dirty || controllers.contains("A")) return 33;
+    live_frontend.Disconnected("A");
+
+    snapshot.Merge({{"controllers", {{"A", {{"epoch", 121}}}}}});
+    if (admit(snapshot.values.at("controllers").at("A").at("epoch")) ||
+        live_frontend.MirroredAutomaticAllowed("A", gui) ||
+        live_frontend.TransportEpoch("A", 9) != 121) return 34;
+
+    live_frontend.Disconnected("A");
+    if (!admit(122) || !live_frontend.MirroredAutomaticAllowed("A", gui) ||
+        admit(122)) return 35;
+    live_frontend.Disconnected("A");
+    if (admit(121) || live_frontend.TransportEpoch("A", 9) != 121) return 36;
+    live_frontend.Disconnected("A");
+    if (admit(122) || live_frontend.MirroredAutomaticAllowed("A", gui)) return 37;
+  }
   std::cout << "Remote privacy preferences passed\n";
 }

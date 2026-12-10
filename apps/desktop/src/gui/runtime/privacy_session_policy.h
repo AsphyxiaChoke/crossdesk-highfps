@@ -51,6 +51,11 @@ class PrivacySessionPolicy {
     controllers_.erase(remote_id);
     early_support_.erase(remote_id);
     if (automatic_controller_ == remote_id) automatic_controller_.clear();
+    const auto mirrored = mirrored_transports_.find(remote_id);
+    if (mirrored != mirrored_transports_.end()) {
+      mirrored->second.active_epoch = 0;
+      mirrored->second.automatic_attachment = 0;
+    }
   }
 
   // Consume automatic activation once, on the first controller's host info.
@@ -83,32 +88,29 @@ class PrivacySessionPolicy {
            IsOnlyController(remote_id) && Supports(remote_id);
   }
 
-  // IPC 重附着可以重复通知 Connected，但不会产生新的服务传输代次。
+  // 镜像可被旧快照移除并重建，只有更高的实际传输代次可再次获得机会。
   bool ObserveMirroredTransport(const std::string& id, uint64_t epoch,
                                 uint64_t automatic_attachment, uint64_t current_attachment) {
-    const auto it = mirrored_transport_epochs_.find(id);
-    if (it != mirrored_transport_epochs_.end() && it->second.epoch >= epoch) return false;
+    auto& transport = mirrored_transports_[id];
+    if (epoch <= transport.highest_epoch) {
+      if (!transport.active_epoch) transport.active_epoch = epoch;
+      return false;
+    }
     const bool allowed = LocalHostAttachment::Matches(automatic_attachment, current_attachment);
-    mirrored_transport_epochs_[id] = {epoch, allowed ? automatic_attachment : 0};
+    transport = {epoch, epoch, allowed ? automatic_attachment : 0};
     return allowed;
   }
 
   bool MirroredAutomaticAllowed(const std::string& id, uint64_t current_attachment) const {
-    const auto it = mirrored_transport_epochs_.find(id);
-    return it == mirrored_transport_epochs_.end() ||
+    const auto it = mirrored_transports_.find(id);
+    return it == mirrored_transports_.end() || !it->second.active_epoch ||
            LocalHostAttachment::Matches(it->second.automatic_attachment, current_attachment);
   }
 
   uint64_t TransportEpoch(const std::string& id, uint64_t native_epoch) const {
-    const auto it = mirrored_transport_epochs_.find(id);
-    return it == mirrored_transport_epochs_.end() ? native_epoch : it->second.epoch;
-  }
-
-  template <typename Snapshot>
-  void PruneMirroredTransports(const Snapshot& controllers) {
-    std::erase_if(mirrored_transport_epochs_, [&](const auto& entry) {
-      return !controllers.contains(entry.first);
-    });
+    const auto it = mirrored_transports_.find(id);
+    return it == mirrored_transports_.end() || !it->second.active_epoch
+        ? native_epoch : it->second.active_epoch;
   }
 
   static bool RememberedOrDefault(const std::optional<bool>& remembered, bool default_enabled) {
@@ -134,10 +136,11 @@ class PrivacySessionPolicy {
   std::unordered_map<std::string, bool> controllers_;
   std::unordered_map<std::string, bool> early_support_;
   struct MirroredTransport {
-    uint64_t epoch;
-    uint64_t automatic_attachment;
+    uint64_t highest_epoch = 0;
+    uint64_t active_epoch = 0;
+    uint64_t automatic_attachment = 0;
   };
-  std::unordered_map<std::string, MirroredTransport> mirrored_transport_epochs_;
+  std::unordered_map<std::string, MirroredTransport> mirrored_transports_;
   std::string automatic_controller_;
 };
 

@@ -580,10 +580,6 @@ void GuiApplication::TickLocalHost() {
         if (local_host_status_.controllers_dirty) {
           bool applied = true;
           const auto& controllers = status.at("controllers");
-          {
-            std::unique_lock lock(connection_status_mutex_);
-            privacy_sessions_.PruneMirroredTransports(controllers);
-          }
           if (!controllers.empty() && std::all_of(controllers.begin(), controllers.end(),
                   [](const auto& info) { return info.contains("host_info"); }))
             local_cursor_policy_ready_ = true;
