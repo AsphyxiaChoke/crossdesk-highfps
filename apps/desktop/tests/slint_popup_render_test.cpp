@@ -203,28 +203,29 @@ bool VerifyControlCenter(RenderTestPlatform& platform, Window& window, int width
   if (!Check(!window->get_control_center_open() && open_count == 3 && keys == 0,
              "Escape must dismiss once without forwarding either edge")) return false;
 
+  const auto navigate = [&](int count) {
+    for (int row = 0; row < count; ++row) {
+      window->window().dispatch_key_press_event(slint::platform::key_codes::DownArrow);
+      window->window().dispatch_key_release_event(slint::platform::key_codes::DownArrow);
+    }
+  };
+  const auto update_exit_rows = [&](bool pending) {
+    window->set_disconnect_lock_pending(pending);
+    UpdateModelRows(*exit_rows, {
+        {.label = "Cancel", .action = 2, .enabled = !pending},
+        {.label = pending ? "Waiting for lock" : "Lock unconfirmed"},
+        {.label = "Disconnect", .action = 90, .enabled = !pending, .danger = true},
+        {.label = "Disconnect and lock", .action = 3, .enabled = !pending, .danger = true}});
+  };
   for (const auto& key : {slint::SharedString(slint::platform::key_codes::Return), slint::SharedString(" ")}) {
     for (const bool timeout : {false, true}) {
-      const auto navigate_to_disconnect = [&] {
-        for (int row = 0; row < 2; ++row) {
-          window->window().dispatch_key_press_event(slint::platform::key_codes::DownArrow);
-          window->window().dispatch_key_release_event(slint::platform::key_codes::DownArrow);
-        }
-      };
-      const auto update_exit_rows = [&](bool pending) {
-        window->set_disconnect_lock_pending(pending);
-        UpdateModelRows(*exit_rows, {
-            {.label = "Cancel", .action = 2, .enabled = !pending},
-            {.label = pending ? "Waiting for lock" : "Lock unconfirmed"},
-            {.label = "Disconnect", .action = 90, .enabled = !pending, .danger = true}});
-      };
       crossdesk::DisconnectLockRequest request;
       const auto start = crossdesk::DisconnectLockRequest::Clock::time_point{};
       request.Begin(42, start);
       update_exit_rows(true);
       window->invoke_open_control_center(8);
       screen.Settle(3);
-      navigate_to_disconnect();
+      navigate(2);
       window->window().dispatch_key_press_event(key);
       if (!Check(window->get_control_center_open() && !request.TakeResult(start),
                  "Pressing the disabled Disconnect row must leave the lock request pending")) return false;
@@ -247,7 +248,7 @@ bool VerifyControlCenter(RenderTestPlatform& platform, Window& window, int width
                  "The reopened exit page must focus Cancel by default")) return false;
       window->invoke_open_control_center(8);
       screen.Settle(3);
-      navigate_to_disconnect();
+      navigate(2);
       window->window().dispatch_key_press_event(key);
       if (!Check(disconnected == previous_disconnect, "Pressing alone must not disconnect")) return false;
       window->window().dispatch_key_release_event(key);
@@ -266,6 +267,47 @@ bool VerifyControlCenter(RenderTestPlatform& platform, Window& window, int width
              "Reopening the same page must invalidate even an enabled row's held activation")) return false;
   window->invoke_close_control_center();
   screen.Settle(3);
+
+  crossdesk::DisconnectLockRequest retry;
+  const auto start = crossdesk::DisconnectLockRequest::Clock::time_point{};
+  window->on_center_command([&](int action, int) {
+    if (action == 3) {
+      ++lock;
+      retry.Begin(43, start);
+      update_exit_rows(true);
+    } else if (action == 90) {
+      ++disconnected;
+      window->invoke_close_control_center();
+    }
+  });
+  const slint::LogicalPosition disconnect_point({child_x, row_y + 68});
+  for (const bool timeout : {false, true}) {
+    update_exit_rows(false);
+    window->invoke_open_control_center(8);
+    screen.Settle(3);
+    navigate(3);
+    window->window().dispatch_pointer_move_event(disconnect_point);
+    window->window().dispatch_pointer_press_event(disconnect_point, slint::PointerEventButton::Left);
+    const int previous_lock = lock;
+    const int previous_disconnect = disconnected;
+    window->window().dispatch_key_press_event(slint::platform::key_codes::Return);
+    window->window().dispatch_key_release_event(slint::platform::key_codes::Return);
+    if (!Check(lock == previous_lock + 1 && window->get_disconnect_lock_pending() && retry.id != 0,
+               "Enter must retry the lock while the mouse holds Disconnect")) return false;
+    screen.Settle(3);
+    if (!timeout) retry.Complete(43, false, start + 1ms);
+    if (!Check(retry.TakeResult(timeout ? start + 10s : start + 1ms) == false,
+               "The lock retry must fail without disconnecting")) return false;
+    update_exit_rows(false);
+    window->invoke_open_control_center(8);
+    screen.Settle(3);
+    window->window().dispatch_pointer_release_event(disconnect_point, slint::PointerEventButton::Left);
+    if (!Check(disconnected == previous_disconnect && window->get_control_center_open(),
+               "A mouse press held across a failed retry must not disconnect")) return false;
+    screen.Click(child_x, row_y + 68);
+    if (!Check(disconnected == previous_disconnect + 1 && !window->get_control_center_open(),
+               "A fresh mouse click must disconnect exactly once")) return false;
+  }
 
   const slint::LogicalPosition outside({float(width) / 2, 420});
   for (auto button : {slint::PointerEventButton::Left, slint::PointerEventButton::Right,

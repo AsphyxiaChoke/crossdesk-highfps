@@ -8329,19 +8329,21 @@ std::optional<VideoPoint> GuiApplication::MapRemotePointer(
 
 bool GuiApplication::SyncPointerShift(bool shift, StreamView* game_capture) {
   const auto sync = [this, shift] {
-    if (ui_->gallery_control_id.empty() && !start_keyboard_capturer_) return;
+    if (ui_->gallery_control_id.empty() && !start_keyboard_capturer_) return false;
     if (keyboard_capturer_is_started_ && !keyboard_capturer_uses_window_events_) {
-      // 原生 Shift 边沿可能还在队列中，等下一次 UI Tick 才会处理。
-      devices_.DrainCapturedKeyboardInput();
-    } else {
-      keyboard_.SyncPointerShift(shift);
+      // 隐私阻断时 Esc 不会发往远端，仍须保留队列报告的本地退出信号。
+      return devices_.DrainCapturedKeyboardInput();
     }
+    keyboard_.SyncPointerShift(shift);
+    return false;
   };
 #if defined(_WIN32)
   if (game_capture) {
     // 位移已刷出；最后一次键盘同步若发现 Esc，必须先退出，再决定是否发送鼠标边沿。
     return game_capture->game_motion.SyncKeyboardBeforeEdge(
-        sync, [this, game_capture] { return StopGameMouseForEscape(*game_capture); });
+        sync, [this, game_capture](bool escape_from_sync) {
+          return StopGameMouseForEscape(*game_capture, escape_from_sync);
+        });
   }
 #else
   (void)game_capture;
@@ -8378,7 +8380,7 @@ void GuiApplication::EndGameMouse(StreamView& view) {
   view.window->invoke_reset_pressed_input();
 }
 
-bool GuiApplication::StopGameMouseForEscape(StreamView& view) {
+bool GuiApplication::StopGameMouseForEscape(StreamView& view, bool escape_from_sync) {
 #if defined(_WIN32)
   // 原生钩子可能先于 16 ms Tick 收到 Esc；只在有 Esc 时提前按原顺序发送键盘队列。
   const auto hwnd = view.window->window().win32_hwnd();
@@ -8387,8 +8389,9 @@ bool GuiApplication::StopGameMouseForEscape(StreamView& view) {
       controlled_remote_id_ != view.session->remote_id_) return false;
   const bool queued_escape = devices_.DrainCapturedKeyboardInput(true);
   const bool escape = keyboard_.TakeEscapePress();
-  if (!queued_escape && !escape) return false;
+  if (!queued_escape && !escape && !escape_from_sync) return false;
 #else
+  (void)escape_from_sync;
   if (!keyboard_.TakeEscapePress()) return false;
 #endif
   EndGameMouse(view);

@@ -118,7 +118,7 @@ private:
   void ReleasePressedMouseButtons(bool relative = false);
   void EndGameMouse(StreamView& view);
   bool FlushGameMouseMotion(StreamView& view);
-  bool StopGameMouseForEscape(StreamView& view);
+  bool StopGameMouseForEscape(StreamView& view, bool escape_from_sync = false);
   void ReleaseControl(bool preserve_local_ui = false);
   void SyncAudioPlayback();
   void SaveGalleryWindowState();

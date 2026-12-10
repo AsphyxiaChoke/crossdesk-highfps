@@ -8,6 +8,10 @@ export struct ControlCenterRow {
 
 export struct ControlCenterPage { rows: [ControlCenterRow] }
 
+struct RowActivation {
+    generation: int, page: int, index: int, action: int, value: int, target-page: int, lock-pending: bool,
+}
+
 export global ControlCenterTheme {
     in-out property <color> surface: #ffffff;
     in-out property <color> text: #172033;
@@ -79,6 +83,7 @@ component CenterPanel inherits Rectangle {
     callback activate(int);
     callback adjust(int, int);
     callback hover(int, bool);
+    callback row-pointer(int, PointerEventKind);
     callback local-pointer(PointerEventButton, PointerEventKind);
     background: ControlCenterTheme.surface;
     border-width: 1px;
@@ -141,18 +146,16 @@ component CenterPanel inherits Rectangle {
                 horizontal-alignment: right; vertical-alignment: center;
             }
             hit := TouchArea {
-                property <bool> armed;
                 mouse-cursor: entry.enabled ? pointer : default;
                 pointer-event(event) => {
                     root.local-pointer(event.button, event.kind);
-                    if event.kind == PointerEventKind.cancel { self.armed = false; }
+                    if event.kind == PointerEventKind.cancel { root.row-pointer(i, event.kind); }
                     if event.button == PointerEventButton.left {
-                        if event.kind == PointerEventKind.down { self.armed = entry.enabled && !entry.adjustable; }
+                        if event.kind == PointerEventKind.down { root.row-pointer(i, event.kind); }
                         if event.kind == PointerEventKind.up {
-                            let activate = self.armed && self.mouse-x >= 0px && self.mouse-x < self.width
+                            let inside = self.mouse-x >= 0px && self.mouse-x < self.width
                                 && self.mouse-y >= 0px && self.mouse-y < self.height;
-                            self.armed = false;
-                            if activate && entry.enabled { root.activate(i); }
+                            root.row-pointer(i, inside ? event.kind : PointerEventKind.cancel);
                         }
                     }
                 }
@@ -241,42 +244,37 @@ export component StreamControlCenter inherits Rectangle {
     private property <int> current: 0;
     private property <int> state-generation;
     private property <string> armed-key;
-    private property <int> armed-generation;
-    private property <int> armed-page;
-    private property <int> armed-row;
-    private property <int> armed-action;
-    private property <int> armed-value;
-    private property <int> armed-target-page;
-    private property <bool> armed-lock-pending;
+    private property <RowActivation> armed-key-row;
+    private property <bool> pointer-armed;
+    private property <bool> armed-pointer-detail;
+    private property <RowActivation> armed-pointer-row;
     private property <int> pending-hover: -1;
     private property <[ControlCenterRow]> primary: root.pages.length > 0 ? root.pages[0].rows : [];
     private property <[ControlCenterRow]> detail: root.page > 0 && root.pages.length > root.page ? root.pages[root.page].rows : [];
-    function invalidate-keyboard-activation() {
+    function reset-selection() {
         root.state-generation += 1;
         root.armed-key = "";
-    }
-    function reset-keyboard-selection() {
-        root.invalidate-keyboard-activation();
+        root.pointer-armed = false;
         // 退出页首行始终是「取消」，包括从等待结果回到同一页时。
         root.current = 0;
         hover-delay.running = false;
     }
     public function focus-menu() {
-        root.reset-keyboard-selection();
+        root.reset-selection();
         focus-delay.running = true;
         focus-delay.restart();
     }
     changed opened => {
         if root.opened { root.focus-menu(); }
         else {
-            root.reset-keyboard-selection();
+            root.reset-selection();
             focus-delay.running = false;
         }
     }
-    changed page => { root.reset-keyboard-selection(); }
-    changed exit-lock-pending => { if root.page == 8 { root.reset-keyboard-selection(); } }
+    changed page => { root.reset-selection(); }
+    changed exit-lock-pending => { if root.page == 8 { root.reset-selection(); } }
     changed window-active => {
-        root.reset-keyboard-selection();
+        root.reset-selection();
         if !self.window-active { root.track-pointer(PointerEventButton.other, PointerEventKind.cancel); }
     }
     function track-pointer(button: PointerEventButton, kind: PointerEventKind) {
@@ -288,6 +286,30 @@ export component StreamControlCenter inherits Rectangle {
             if button == PointerEventButton.left { root.left-held = kind == PointerEventKind.down; }
             if button == PointerEventButton.right { root.right-held = kind == PointerEventKind.down; }
             if button == PointerEventButton.middle { root.middle-held = kind == PointerEventKind.down; }
+        }
+    }
+    function activation-for(index: int, row: ControlCenterRow) -> RowActivation {
+        return { generation: root.state-generation, page: root.page, index: index,
+            action: row.action, value: row.value, target-page: row.page, lock-pending: root.exit-lock-pending };
+    }
+    function matches-activation(activation: RowActivation, index: int, row: ControlCenterRow) -> bool {
+        return row.enabled && !row.adjustable && activation.generation == root.state-generation
+            && activation.page == root.page && activation.index == index && activation.action == row.action
+            && activation.value == row.value && activation.target-page == row.page
+            && (root.page != 8 || activation.lock-pending == root.exit-lock-pending);
+    }
+    function handle-row-pointer(detail: bool, index: int, kind: PointerEventKind) {
+        let rows = detail ? root.detail : root.primary;
+        let held = root.pointer-armed && root.armed-pointer-detail == detail;
+        root.pointer-armed = false;
+        if !root.opened || index >= rows.length || kind == PointerEventKind.cancel { return; }
+        let row = rows[index];
+        if kind == PointerEventKind.down && row.enabled && !row.adjustable {
+            root.armed-pointer-row = root.activation-for(index, row);
+            root.armed-pointer-detail = detail;
+            root.pointer-armed = true;
+        } else if kind == PointerEventKind.up && held && root.matches-activation(root.armed-pointer-row, index, row) {
+            root.select(row);
         }
     }
     function select(row: ControlCenterRow) {
@@ -323,8 +345,8 @@ export component StreamControlCenter inherits Rectangle {
     }
     keys := FocusScope {
         enabled: root.opened;
-        focus-gained => { root.reset-keyboard-selection(); }
-        focus-lost => { root.reset-keyboard-selection(); }
+        focus-gained => { root.reset-selection(); }
+        focus-lost => { root.reset-selection(); }
         key-pressed(event) => {
             if !root.opened { return reject; }
             let rows = root.page > 0 ? root.detail : root.primary;
@@ -333,15 +355,8 @@ export component StreamControlCenter inherits Rectangle {
                 if event.repeat { return accept; }
                 root.armed-key = "";
                 if root.current < rows.length && rows[root.current].enabled && !rows[root.current].adjustable {
-                    let row = rows[root.current];
                     root.armed-key = event.text;
-                    root.armed-generation = root.state-generation;
-                    root.armed-page = root.page;
-                    root.armed-row = root.current;
-                    root.armed-action = row.action;
-                    root.armed-value = row.value;
-                    root.armed-target-page = row.page;
-                    root.armed-lock-pending = root.exit-lock-pending;
+                    root.armed-key-row = root.activation-for(root.current, rows[root.current]);
                 }
                 return accept;
             }
@@ -350,10 +365,10 @@ export component StreamControlCenter inherits Rectangle {
                 root.run(rows[root.current].action, clamp(rows[root.current].value
                     + (event.text == Key.LeftArrow ? -1 : 1), 10, 500));
             } else if event.text == Key.UpArrow || (event.text == Key.Tab && event.modifiers.shift) {
-                root.invalidate-keyboard-activation();
+                root.armed-key = "";
                 root.current = max(0, root.current - 1);
             } else if event.text == Key.DownArrow || event.text == Key.Tab {
-                root.invalidate-keyboard-activation();
+                root.armed-key = "";
                 root.current = max(0, min(rows.length - 1, root.current + 1));
             } else if event.text == Key.RightArrow && root.page > 0 {
                 root.set-page(0);
@@ -367,16 +382,13 @@ export component StreamControlCenter inherits Rectangle {
             if !root.opened { return reject; }
             let rows = root.page > 0 ? root.detail : root.primary;
             if event.text == Key.Escape {
-                root.invalidate-keyboard-activation();
+                root.armed-key = "";
+                root.pointer-armed = false;
                 if root.page != 8 || !root.exit-lock-pending { root.dismiss(); }
             } else if event.text == root.armed-key && root.armed-key != "" {
                 root.armed-key = "";
-                if root.armed-generation == root.state-generation && root.armed-page == root.page
-                    && root.armed-row == root.current && root.current < rows.length
-                    && (root.page != 8 || root.armed-lock-pending == root.exit-lock-pending) {
-                    let row = rows[root.current];
-                    if row.action == root.armed-action && row.value == root.armed-value
-                        && row.page == root.armed-target-page { root.select(row); }
+                if root.current < rows.length && root.matches-activation(root.armed-key-row, root.current, rows[root.current]) {
+                    root.select(rows[root.current]);
                 }
             }
             accept
@@ -388,6 +400,7 @@ export component StreamControlCenter inherits Rectangle {
         rows: root.primary; current: root.page == 0 ? root.current : -1;
         expanded-page: root.page;
         activate(i) => { root.select(root.primary[i]); }
+        row-pointer(i, kind) => { root.handle-row-pointer(false, i, kind); }
         local-pointer(button, kind) => { root.track-pointer(button, kind); }
         hover(i, over) => {
             if over {
@@ -412,6 +425,7 @@ export component StreamControlCenter inherits Rectangle {
         available-height: root.height - self.y - 8px;
         activate(i) => { root.select(root.detail[i]); }
         adjust(i, value) => { root.run(root.detail[i].action, value); }
+        row-pointer(i, kind) => { root.handle-row-pointer(true, i, kind); }
         local-pointer(button, kind) => { root.track-pointer(button, kind); }
     }
 }

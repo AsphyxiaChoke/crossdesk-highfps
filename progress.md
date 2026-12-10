@@ -319,3 +319,28 @@ MSVC 构建并运行 `repository_structure_test`，通过。双物理屏切换�
 - `docs/Windows远控控制中心验收.md`：补充 Esc 到达时序及锁屏失败时的键盘验收。
 - `progress.md`：追加本轮记录。
 - 回滚：对本轮提交执行 `git revert <本轮提交 SHA>`；提交前基线为 `46a967cae7e596c759f891e83a56c8b887220bf1`。
+
+## 2026-12-10 - Task: 收口游戏鼠标和控制中心第 3 轮复审
+
+### What was done
+
+- 隐私屏刚切入输入阻断时，最后一次键盘同步仍把 Esc 作为本地退出信号；同一鼠标回调释放已按住的按钮、捕获、定时器及 1 ms 请求，不转发 Esc 或本次新鼠标动作。
+- 控制中心按下时记录鼠标和键盘操作对应的条目、页面和状态。锁屏重试失败重新打开退出页后，旧的鼠标抬起不会触发断开，默认选择仍为「取消」。
+
+### Testing
+
+- Windows x64 Release（`USE_CUDA=false`）在 `D:\CrossDesk-stage2-verify\uu-round3-closure-task_23eda39fc1b0` 编译 `crossdesk`；运行 `scripts/test_windows.ps1`，28 项通过、0 项失败。
+- 主窗和分窗各覆盖负 ACK 与超时的鼠标跨状态场景，并保留 8 组键盘回归。独立生产回调探针在位移后注入 Esc 再切换隐私阻断，验证同回调释放，且无新鼠标动作或远端 Esc；普通捕获顺序也通过。本地夹具未连接远端。
+- 客户端版本、本地化资源、Git diff 检查通过，MiniRTC 固定版本及 `.gitmodules` 无变化。
+
+### Notes
+
+- `apps/desktop/src/gui/application/gui_application.cpp`：将键盘读取报告的 Esc 信号带入窗口和会话归属检查，按原路径结束捕获。
+- `apps/desktop/src/gui/application/gui_application.h`：声明退出检查所需的同步结果参数。
+- `apps/desktop/src/gui/features/input/game_mouse_motion_batch.h`：将同步结果交给边沿发送前的退出检查。
+- `apps/desktop/src/gui/ui/stream_control_center.slint`：键盘与鼠标使用同一套行和状态匹配，页面重置时清除按下记录。
+- `apps/desktop/tests/slint_popup_render_test.cpp`：覆盖主窗和分窗按住断开后重试锁屏失败的手势。
+- `apps/desktop/tests/windows_game_mouse_batch_test.cpp`：覆盖刷位移后隐私阻断与 Esc 同时到达的按钮及滚轮路径。
+- `docs/Windows远控控制中心验收.md`：补充隐私阻断与锁屏重试的验收步骤。
+- `progress.md`：追加本轮验证记录。
+- 回滚：执行 `git revert <本轮提交 SHA>`；提交前基线为 `816553976afdf44322f9194afadcc3ae4464e850`。
