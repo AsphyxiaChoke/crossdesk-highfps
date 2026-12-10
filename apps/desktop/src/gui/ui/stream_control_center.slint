@@ -159,6 +159,12 @@ component CenterPanel inherits Rectangle {
                         }
                     }
                 }
+                moved => {
+                    if self.pressed && (self.mouse-x < 0px || self.mouse-x >= self.width
+                        || self.mouse-y < 0px || self.mouse-y >= self.height) {
+                        root.row-pointer(i, PointerEventKind.cancel);
+                    }
+                }
                 changed has-hover => { root.hover(i, self.has-hover); }
                 scroll-event(event) => { reject }
             }

@@ -310,6 +310,23 @@ bool VerifyControlCenter(RenderTestPlatform& platform, Window& window, int width
   }
 
   const slint::LogicalPosition outside({float(width) / 2, 420});
+  const slint::LogicalPosition adjacent_row({child_x, row_y + 34});
+  for (const auto& destination : {adjacent_row, outside}) {
+    window->invoke_open_control_center(8);
+    screen.Settle(3);
+    const int previous_disconnect = disconnected;
+    window->window().dispatch_pointer_move_event(disconnect_point);
+    window->window().dispatch_pointer_press_event(disconnect_point, slint::PointerEventButton::Left);
+    window->window().dispatch_pointer_move_event(destination);
+    window->window().dispatch_pointer_move_event(disconnect_point);
+    window->window().dispatch_pointer_release_event(disconnect_point, slint::PointerEventButton::Left);
+    if (!Check(disconnected == previous_disconnect && window->get_control_center_open(),
+               "Dragging off Disconnect and back must cancel the press")) return false;
+    screen.Click(child_x, row_y + 68);
+    if (!Check(disconnected == previous_disconnect + 1 && !window->get_control_center_open(),
+               "A fresh click after dragging out must disconnect exactly once")) return false;
+  }
+
   for (auto button : {slint::PointerEventButton::Left, slint::PointerEventButton::Right,
                       slint::PointerEventButton::Middle}) {
     window->invoke_open_control_center(0);
