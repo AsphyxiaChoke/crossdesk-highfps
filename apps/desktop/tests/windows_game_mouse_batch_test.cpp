@@ -1,0 +1,150 @@
+#include "gui/features/input/game_mouse_motion_batch.h"
+#include "platform/windows/gui/scoped_high_res_timer_period.h"
+
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+using crossdesk::GameMouseMotionBatch;
+using crossdesk::Mouse;
+using crossdesk::ScopedHighResTimerPeriod;
+
+struct Capture {
+  GameMouseMotionBatch batch;
+  double pending_x = 0, pending_y = 0;
+  std::vector<std::pair<float, float>> output;
+  std::vector<std::string> events;
+
+  bool Flush(float gain) {
+    return batch.Flush(gain, [this](double& x, double& y) {
+      x = std::exchange(pending_x, 0);
+      y = std::exchange(pending_y, 0);
+      return true;
+    }, [this](const Mouse& motion) {
+      output.emplace_back(motion.dx, motion.dy);
+      events.emplace_back("move");
+    });
+  }
+
+  void Edge(const char* edge) {
+    if (Flush(1)) events.emplace_back(edge);
+  }
+};
+
+Capture RunAtDpi(int dpi, int rate = 1000) {
+  Capture capture;
+  capture.batch.Start();
+  double sample_x = 0, sample_y = 0;
+  for (int ms = 1; ms <= 1000; ++ms) {
+    // 模拟原始计数随指针显示缩放独立到达，不把窗口坐标送入合批。
+    const auto raw_x = ms <= 500 ? 9 : -7;
+    const auto raw_y = ms <= 700 ? -9 : 12;
+    const double display_scale = dpi / 96.0;
+    const auto logical_x = raw_x / display_scale;
+    if (std::abs(logical_x * display_scale - raw_x) > 1e-6) return {};
+    sample_x += raw_x;
+    sample_y += raw_y;
+    if (ms * rate / 1000 != (ms - 1) * rate / 1000) {
+      capture.pending_x += std::exchange(sample_x, 0);
+      capture.pending_y += std::exchange(sample_y, 0);
+    }
+    if (ms % 4 == 0) capture.Flush(0.137f);
+  }
+  return capture;
+}
+
+int begin_calls = 0, end_calls = 0;
+MMRESULT begin_result = TIMERR_NOERROR;
+MMRESULT WINAPI Begin(UINT period) {
+  if (period != 1) return TIMERR_NOCANDO;
+  ++begin_calls;
+  return begin_result;
+}
+MMRESULT WINAPI End(UINT period) {
+  if (period != 1) return TIMERR_NOCANDO;
+  ++end_calls;
+  return TIMERR_NOERROR;
+}
+
+bool Run() {
+  auto capture = RunAtDpi(96);
+  if (capture.output.size() != 250 || capture.output != RunAtDpi(144).output ||
+      capture.output != RunAtDpi(192).output) return false;
+  for (int rate : {125, 500, 1000}) {
+    const auto sample = RunAtDpi(96, rate);
+    if (sample.output.size() != static_cast<size_t>((std::min)(rate, 250))) return false;
+    float total_x = 0, total_y = 0;
+    for (auto [x, y] : sample.output) {
+      total_x += x;
+      total_y += y;
+    }
+    if (std::abs(total_x - 1000 * 0.137) >= 1 ||
+        std::abs(total_y - (-2700 * 0.137)) >= 1) return false;
+  }
+  capture.Flush(1);
+  if (capture.output.size() != 250) return false;
+
+  Capture edges;
+  edges.batch.Start();
+  edges.pending_x = 4;
+  edges.Edge("down");
+  edges.pending_y = -4;
+  edges.Edge("up");
+  edges.Edge("wheel");
+  if (edges.events != std::vector<std::string>{"move", "down", "move", "up", "wheel"})
+    return false;
+  edges.pending_x = 40000;
+  edges.pending_y = -40000;
+  edges.Flush(1);
+  if (edges.output.back() != std::pair{crossdesk::kMaxRelativeMouseDelta,
+                                       -crossdesk::kMaxRelativeMouseDelta}) return false;
+  edges.pending_x = 1;
+  edges.pending_y = -1;
+  edges.Flush(0.5f);
+  edges.pending_x = -1;
+  edges.pending_y = 1;
+  edges.Flush(0.5f);
+  if (edges.output.size() != 3) return false;
+
+  for (int reason = 0; reason < 4; ++reason) {
+    // 四种停止事件共用 Stop；模拟旧定时回调晚到及下一会话首次取批。
+    Capture old_capture;
+    Capture new_capture;
+    old_capture.batch.Start();
+    old_capture.pending_x = 1;
+    old_capture.Flush(0.75f);
+    old_capture.pending_x = 99;
+    old_capture.batch.Stop();
+    new_capture.batch.Start();
+    new_capture.pending_x = 1;
+    if (old_capture.Flush(1) || !new_capture.Flush(0.75f) ||
+        !old_capture.output.empty() || !new_capture.output.empty()) return false;
+    old_capture.pending_x = 1;
+    old_capture.batch.Start();
+    old_capture.Flush(0.75f);
+    if (!old_capture.output.empty()) return false;
+  }
+
+  { ScopedHighResTimerPeriod period(Begin, End); if (!period.active()) return false; }
+  if (begin_calls != 1 || end_calls != 1) return false;
+  try {
+    ScopedHighResTimerPeriod period(Begin, End);
+    throw 0;
+  } catch (int) {}
+  begin_result = TIMERR_NOCANDO;
+  { ScopedHighResTimerPeriod period(Begin, End); if (period.active()) return false; }
+  return begin_calls == 3 && end_calls == 2;
+}
+}  // namespace
+
+int main() {
+  if (!Run()) {
+    std::cerr << "Game mouse motion batch or timer period test failed\n";
+    return 1;
+  }
+  std::cout << "Game mouse motion batch and timer period passed\n";
+}

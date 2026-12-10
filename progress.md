@@ -197,3 +197,25 @@ MSVC 构建并运行 `repository_structure_test`，通过。双物理屏切换�
 - `docs/自用纯净版使用与验收.md`：更新实机隐私屏与旧版升级异常分支的验收方式。
 - `progress.md`：追加本轮记录。
 - 回滚点：`26979bf9d6b5b58958b110682ebe741e60bbd9d0`；在实施分支对本轮提交执行 `git revert <本轮提交 SHA>`。
+
+## 2026-12-10 - Task: Windows 游戏模式独立合批发送
+
+### What was done
+
+- Windows 捕获相对鼠标后，以专用 4 ms 定时器合并发送移动，并在捕获期间请求 1 ms 计时分辨率。释放捕获同时停表、归零，按键与滚轮继续先发移动。
+
+### Testing
+
+- Windows x64 Release（USE_CUDA=false）隔离构建运行 `windows_game_mouse_batch_test` 通过；覆盖 1000 Hz 合批、每轴余量、反向相消、上限、空批、事件顺序、会话清理和 1 ms 请求异常退出配对。DPI 为原始计数的离线比较；实际间隔、实鼠标及两机端到端时延另测。
+
+### Notes
+
+- `apps/desktop/src/gui/application/gui_application.cpp`：捕获成功后启动每窗定时器，释放时停表并检查现有输入归属。
+- `apps/desktop/src/gui/features/input/game_mouse_motion_batch.h`：共用相对移动合批与重置逻辑。
+- `apps/desktop/src/platform/windows/gui/scoped_high_res_timer_period.h`：配对 Windows 计时粒度申请和释放。
+- `apps/desktop/tests/windows_game_mouse_batch_test.cpp`：验证合批、停止、边沿顺序和计时请求。
+- `apps/desktop/xmake/targets.lua`：注册专项测试并链接 WinMM。
+- `scripts/test_windows.ps1`：把专项测试纳入全量回归。
+- `docs/USER_GUIDE.md`：同步 Windows 游戏捕获和释放说明。
+- `progress.md`：追加本轮记录。
+- 回滚：执行 `git revert <Windows 游戏模式独立合批发送的提交>`，恢复原移动发送节奏。
