@@ -33,6 +33,7 @@ bool GuiRuntime::SendLocalHostCommand(Json message) {
 bool GuiRuntime::ForwardUserSessionData(const std::string& id,
     const std::string& stream, const char* data, size_t size, bool trusted) {
   if (!trusted && stream != control_data_label_) return true;
+  const auto attachment = local_host_ ? local_host_->Attachment() : 0;
   const bool user_stream = stream == file_label_ || stream == file_feedback_label_ ||
       stream == clipboard_label_ || stream == web_clipboard::kStream ||
       stream == kClipboardFilesStream;
@@ -67,25 +68,24 @@ bool GuiRuntime::ForwardUserSessionData(const std::string& id,
     }
     epoch = found->second.at("epoch");
     connected_at = found->second.value("connected_at", int64_t{0});
-    privacy_automatic = found->second.value("privacy_automatic", false);
+    privacy_automatic = LocalHostAttachment::Matches(
+        found->second.value("privacy_attachment", uint64_t{0}), attachment);
     if (host_info) found->second["host_info"] = action;
     if (preview) found->second["preview"] = action;
   }
-  if (local_gui_ready_ && local_host_ &&
+  if (local_gui_ready_ && attachment &&
       (user_stream || user_control || host_info || preview || audio)) {
     // IPC uses the native label; the Web alias belongs to the SCTP boundary.
     const auto& forwarded_stream = stream == kWebControlStream ? control_data_label_ : stream;
     if (!local_host_->Send({{"op", "data"}, {"id", id}, {"epoch", epoch},
         {"connected_at", connected_at}, {"privacy_automatic", privacy_automatic},
         {"stream", forwarded_stream},
-        {"bytes", Json::binary(std::vector<uint8_t>(data, data + size))}})) {
-      LOG_WARN(
-          "Cannot forward user-session data on {}; reconnecting local frontend",
-          stream);
-      local_gui_ready_ = false;
-      // Reset the mirrored sessions so an incomplete reliable stream fails
-      // explicitly. Never fall through to file/clipboard handling as SYSTEM.
-      local_host_->Reconnect();
+        {"bytes", Json::binary(std::vector<uint8_t>(data, data + size))}}, attachment)) {
+      // 旧管道的排队失败不能让已建立的新管道断开。
+      if (LocalHostAttachment::Matches(attachment, local_host_->Attachment())) {
+        LOG_WARN("Cannot forward user-session data on {}; reconnecting local frontend", stream);
+        local_host_->Reconnect(attachment);
+      }
     }
   }
   return user_stream || user_control;
@@ -93,6 +93,8 @@ bool GuiRuntime::ForwardUserSessionData(const std::string& id,
 
 void GuiRuntime::PublishLocalHostStatus() {
   if (!local_host_ || !local_gui_ready_) return;
+  const auto attachment = local_host_->Attachment();
+  if (!attachment) return;
   Json controllers = Json::object();
   for (const auto& id : ConnectedControllers()) {
     if (!IsAuthorizedController(id)) continue;
@@ -103,6 +105,9 @@ void GuiRuntime::PublishLocalHostStatus() {
       if (found == local_controller_info_.end() || !found->second.contains("epoch")) continue;
       info = found->second;
     }
+    info["privacy_automatic"] = LocalHostAttachment::Matches(
+        info.value("privacy_attachment", uint64_t{0}), attachment);
+    info.erase("privacy_attachment");
     if (auto device = VerifiedController(id)) info["verified"] = DeviceInfo(*device);
     controllers[id] = std::move(info);
   }
@@ -146,7 +151,7 @@ void GuiRuntime::PublishLocalHostStatus() {
     if (status.contains(field) && local_host_status_.values.contains(field) &&
         status.at(field) == local_host_status_.values.at(field)) status.erase(field);
   }
-  if (local_host_->Send(status)) local_host_status_.values.update(status);
+  if (local_host_->Send(status, attachment)) local_host_status_.values.update(status);
   else if (refresh_profile) local_host_profile_dirty_ = true;
 }
 
@@ -197,9 +202,11 @@ void GuiApplication::TickLocalHost() {
     local_controller_info_.erase(id);
   };
   const auto ensure_mirror = [this, &remove_mirror](
-      const std::string& id, uint64_t epoch, int64_t connected_at, bool privacy_automatic) {
+      const std::string& id, uint64_t epoch, int64_t connected_at,
+      bool privacy_automatic, uint64_t attachment) {
     if (config_center_->IsIpDirectOnly() || !peer_ || !peer_events_ ||
-        !epoch || id.empty() || id.size() > 128) return false;
+        !epoch || id.empty() || id.size() > 128 ||
+        !LocalHostAttachment::Matches(attachment, local_host_->Attachment())) return false;
     uint64_t existing = 0;
     {
       std::lock_guard lock(local_host_state_mutex_);
@@ -223,28 +230,23 @@ void GuiApplication::TickLocalHost() {
       mirrored_controllers_[id] = epoch;
     }
     peer_events_->ApplyConnectionStatus(
-        MiniRtcConnectionConnected, id, connected_at, epoch, privacy_automatic);
+        MiniRtcConnectionConnected, id, connected_at, epoch,
+        privacy_automatic ? attachment : 0);
     return true;
   };
-  for (auto& message : local_host_->Receive()) {
+  for (auto& [attachment, message] : local_host_->Receive()) {
     try {
       const auto op = message.at("op").get<std::string>();
+      // 已取出的旧批次也可能晚于重连；仅保留断开通知以清理旧镜像。
+      if (op != "detached" &&
+          !LocalHostAttachment::Matches(attachment, local_host_->Attachment())) continue;
       if (op == "attached" || op == "detached" || (unattended_host_ && op == "hello")) {
         local_host_status_.Reset();
         local_host_profile_dirty_ = true;
       }
       if (unattended_host_) {
         if (op == "attached" || op == "hello" || op == "detached") {
-          if (op != "hello") {
-            std::lock_guard lock(local_host_state_mutex_);
-            local_gui_ready_ = op == "attached";
-            // 真实传输存活但前端变化时，宿主撤销该代次的自动机会。
-            // 即使前端进程重启、丢失本地去重表，也不会重复启用。
-            for (auto& [id, info] : local_controller_info_)
-              if (info.contains("epoch")) info["privacy_automatic"] = false;
-          } else {
-            local_gui_ready_ = true;
-          }
+          local_gui_ready_ = op != "detached";
           // Wait for the frontend to report whether it already owns a LAN session.
           frontend_lan_controller_ = op == "attached" || (op == "hello" && message.value("lan_controller", false));
           if (op == "detached") {
@@ -594,7 +596,7 @@ void GuiApplication::TickLocalHost() {
           for (const auto& id : removed) remove_mirror(id);
           for (const auto& [id, info] : controllers.items()) {
             if (!ensure_mirror(id, info.at("epoch"), info.value("connected_at", int64_t{0}),
-                               info.value("privacy_automatic", false))) {
+                               info.value("privacy_automatic", false), attachment)) {
               applied = false;
               continue;
             }
@@ -646,7 +648,7 @@ void GuiApplication::TickLocalHost() {
       } else if (op == "data") {
         const auto id = message.at("id").get<std::string>();
         if (!ensure_mirror(id, message.at("epoch"), message.value("connected_at", int64_t{0}),
-                           message.value("privacy_automatic", false))) continue;
+                           message.value("privacy_automatic", false), attachment)) continue;
         const auto stream = message.at("stream").get<std::string>();
         const auto& data = message.at("bytes").get_binary();
         deliver(id, stream, reinterpret_cast<const char*>(data.data()), data.size());

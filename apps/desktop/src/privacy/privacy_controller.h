@@ -21,7 +21,7 @@ class PrivacyController {
   ~PrivacyController();
   PrivacyController(const PrivacyController&) = delete;
   PrivacyController& operator=(const PrivacyController&) = delete;
-  PrivacyStatus Snapshot() const;
+  PrivacyStatus Snapshot(bool* automatic_intent = nullptr) const;
   void SetText(const PrivacyScreenText& text);
   void Enable(bool block_input, bool wait_for_recovery = false);
   void RejectCommand(const std::string& reason);

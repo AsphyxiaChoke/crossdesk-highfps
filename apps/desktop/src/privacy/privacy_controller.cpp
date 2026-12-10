@@ -41,8 +41,9 @@ void PrivacyController::Shutdown() {
   FlushMacPrivacyTasks();
 #endif
 }
-PrivacyStatus PrivacyController::Snapshot() const {
+PrivacyStatus PrivacyController::Snapshot(bool* automatic_intent) const {
   std::lock_guard lock(mutex_);
+  if (automatic_intent) *automatic_intent = automatic_enable_;
   return status_;
 }
 bool PrivacyController::Requested() const {

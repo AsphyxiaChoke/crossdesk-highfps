@@ -343,7 +343,7 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
                                                 const size_t user_id_size,
                                                 void* user_data, int64_t connected_at,
                                                 uint64_t transport_epoch,
-                                                bool service_allows_automatic) {
+                                                uint64_t automatic_attachment) {
   auto* handler = static_cast<PeerEventHandler*>(user_data);
   if (!handler) return;
   auto callback = handler->EnterCallback();
@@ -413,7 +413,8 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
         if (!info.contains("epoch")) {
           info["epoch"] = ++runtime->next_controller_epoch_;
           info["connected_at"] = connected_at;
-          info["privacy_automatic"] = runtime->local_gui_ready_.load();
+          // 自动机会属于建立真实 RTC 时正在附着的前端，而非延迟处理的通知。
+          info["privacy_attachment"] = runtime->local_host_ ? runtime->local_host_->Attachment() : 0;
         }
       } else if (disconnected) {
         runtime->local_controller_info_.erase(remote_id);
@@ -595,7 +596,8 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
 #ifdef _WIN32
             !runtime->unattended_host_ && (!transport_epoch ||
                 runtime->privacy_sessions_.ObserveMirroredTransport(
-                    remote_id, transport_epoch, service_allows_automatic)),
+                    remote_id, transport_epoch, automatic_attachment,
+                    runtime->local_host_ ? runtime->local_host_->Attachment() : 0)),
             runtime->PrivacyIdentityReady(remote_id)
 #else
             runtime->config_center_->IsEnablePrivacyScreen()

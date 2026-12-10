@@ -321,8 +321,21 @@ installApp:
 cancel_ota:
     ${If} $RestoreLegacyService = 1
         DetailPrint "覆盖尚未开始，尝试恢复升级前正在运行的服务。"
+        ClearErrors
         ExecWait '"$SYSDIR\sc.exe" start ${PRODUCT_SERVICE_NAME}' $0
-        DetailPrint "原服务恢复命令返回：$0"
+        ${If} ${Errors}
+            DetailPrint "未能启动原服务恢复命令，仍检查服务状态。"
+        ${Else}
+            DetailPrint "原服务恢复命令返回：$0"
+        ${EndIf}
+        StrCpy $OtaServiceState 4
+        StrCpy $OtaServiceProbeOnly 0
+        Call WaitForOtaServiceState
+        ${If} ${Errors}
+            DetailPrint "未确认原服务已恢复运行，请用管理员权限在 Windows 服务中检查并启动 ${PRODUCT_SERVICE_NAME}。"
+        ${Else}
+            DetailPrint "已确认原服务恢复至 SERVICE_RUNNING。"
+        ${EndIf}
     ${EndIf}
     DetailPrint "原有界面或服务未在时限内停止，升级未覆盖程序。"
     StrCpy $InstallFailureCode 44

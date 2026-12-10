@@ -1,4 +1,4 @@
-"""自用 OTA 离线回归。真实 b10 APK 可由 CROSSDESK_OTA_TEST_APK 指定。"""
+"""自用 OTA 离线回归。真实签名 APK 可由 CROSSDESK_OTA_TEST_APK 指定。"""
 from contextlib import redirect_stdout
 import datetime as dt
 import hashlib
@@ -296,17 +296,27 @@ class ApkTests(unittest.TestCase):
                 self.assertEqual((version, code, (code,)), (item["version_name"], item["version_code"], key))
         real = os.getenv("CROSSDESK_OTA_TEST_APK")
         if real:
-            self.verify_production_b10(Path(real))
+            self.verify_production_apk(Path(real))
 
-    def verify_production_b10(self, B10):
-        with B10.open("rb") as stream:
+    def verify_production_apk(self, apk):
+        match = publish.recognize(apk, "android_arm64")
+        self.assertIsNotNone(match, apk.name)
+        expected = int(match["code"]), match["version"]
+        with apk.open("rb") as stream:
+            axml, manifest_end = publish.read_apk_manifest(stream)
             layout = publish.read_apk_signing_block(stream)
             self.assertEqual({0x7109871A, 0xF05368C0}, set(layout[3]))
+            self.assertLessEqual(manifest_end, layout[0])
             self.assertEqual(B10_CERT, publish.verify_apk_python(stream, *layout))
-        result = self.dry_run(B10)
+            self.assertEqual(expected, publish.parse_axml_manifest(axml))
+        result = self.dry_run(apk)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(B10_CERT, result.stdout)
-        self.assertIn('"version_code": 10', result.stdout)
+        _, start, raw = result.stdout.partition("\n{")
+        self.assertTrue(start, result.stdout)
+        android = json.loads("{" + raw)["android_arm64"]
+        self.assertEqual(expected, (android["version_code"], android["version_name"]))
+        self.assertEqual(apk.name, android["file_name"])
 
     def test_mismatched_certificate_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "签名证书 SHA-256 不匹配"):

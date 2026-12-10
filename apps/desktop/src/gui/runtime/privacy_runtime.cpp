@@ -62,10 +62,10 @@ void GuiRuntime::SetControllerPrivacySupport(const std::string& remote_id,
 
 void GuiRuntime::ApplyPrivacyAdmission(const std::string& remote_id, bool automatic_enable) {
 #ifdef _WIN32
-  if (!privacy_automatic_owner_.empty() &&
-      (!privacy_sessions_.IsOnlyController(privacy_automatic_owner_) ||
-       !privacy_sessions_.Supports(privacy_automatic_owner_)))
-    ForgetPrivacyConnection(privacy_automatic_owner_);
+  if (privacy_preference_owner_ &&
+      (!privacy_sessions_.IsOnlyController(privacy_preference_owner_->controller) ||
+       !privacy_sessions_.Supports(privacy_preference_owner_->controller)))
+    ForgetPrivacyConnection(privacy_preference_owner_->controller);
   if (pending_privacy_preference_ &&
       !privacy_sessions_.IsOnlyController(pending_privacy_preference_->controller))
     pending_privacy_preference_.reset();
@@ -74,10 +74,12 @@ void GuiRuntime::ApplyPrivacyAdmission(const std::string& remote_id, bool automa
     privacy_.Disable();
   } else if (automatic_enable && privacy_sessions_.IsOnlyController(remote_id)) {
 #ifdef _WIN32
-    if (!AutomaticPrivacyAllowed(remote_id) ||
-        privacy_.Snapshot().local_unlock_revision != privacy_preference_unlock_revision_) return;
-    privacy_automatic_owner_ = remote_id;
-    privacy_active_preference_key_ = PrivacyPreferenceKey(remote_id);
+    const auto epoch = PrivacyTransportEpoch(remote_id);
+    const auto status = privacy_.Snapshot();
+    if (!epoch || !AutomaticPrivacyAllowed(remote_id) ||
+        status.local_unlock_revision != privacy_preference_unlock_revision_) return;
+    privacy_preference_owner_ = PrivacyPreferenceOwner{
+        remote_id, PrivacyPreferenceKey(remote_id), epoch, status.local_unlock_revision, true};
 #endif
     privacy_.EnableOnConnection();
   }
@@ -112,16 +114,24 @@ bool GuiRuntime::PrivacyIdentityReady(const std::string& remote_id) {
 bool GuiRuntime::AutomaticPrivacyAllowed(const std::string& remote_id) {
   return !unattended_host_ && !PrivacySessionPolicy::IsWebController(remote_id) &&
       PrivacyIdentityReady(remote_id) &&
+      privacy_sessions_.MirroredAutomaticAllowed(remote_id, local_host_ ? local_host_->Attachment() : 0) &&
       privacy_sessions_.CanAutomaticallyEnable(remote_id, TrustedControllerAllowed(remote_id),
           IsWindowsPrivacyDesktopAvailable(), config_center_->IsPrivacyLocalUnlockAllowed());
+}
+
+uint64_t GuiRuntime::PrivacyTransportEpoch(const std::string& remote_id) const {
+  const auto current = controller_connection_epochs_.find(remote_id);
+  return current == controller_connection_epochs_.end()
+      ? 0 : privacy_sessions_.TransportEpoch(remote_id, current->second);
 }
 
 void GuiRuntime::ForgetPrivacyConnection(const std::string& remote_id) {
   if (pending_privacy_preference_ && pending_privacy_preference_->controller == remote_id)
     pending_privacy_preference_.reset();
-  if (privacy_automatic_owner_ == remote_id) {
-    privacy_automatic_owner_.clear();
-    privacy_.Disconnected();
+  if (privacy_preference_owner_ && privacy_preference_owner_->controller == remote_id) {
+    const bool automatic = privacy_preference_owner_->automatic;
+    privacy_preference_owner_.reset();
+    if (automatic) privacy_.Disconnected();
   }
 }
 
@@ -222,7 +232,7 @@ void GuiRuntime::HandlePrivacy() {
         if (config_center_->SetPrivacyLocalUnlock(false) == 0) {
 #ifdef _WIN32
           // 这是用户明确锁定，不再归自动恢复路径负责。
-          privacy_automatic_owner_.clear();
+          privacy_preference_owner_.reset();
 #endif
           privacy_settings_changed_ = true;
           SyncPrivacyScreenSettings();
@@ -240,10 +250,12 @@ void GuiRuntime::HandlePrivacy() {
       const auto after = privacy_.Snapshot();
       const bool enable = command.flag == PrivacyCommandFlag::enable;
       if (after.revision != before.revision &&
+          before.local_unlock_revision == privacy_preference_unlock_revision_ &&
+          after.local_unlock_revision == before.local_unlock_revision &&
           (enable ? after.state == PrivacyState::starting || after.state == PrivacyState::on
                   : after.state == PrivacyState::stopping || after.state == PrivacyState::off)) {
-        privacy_active_preference_key_ = key;
-        privacy_automatic_owner_.clear();
+        privacy_preference_owner_ = PrivacyPreferenceOwner{remote_id, key,
+            PrivacyTransportEpoch(remote_id), before.local_unlock_revision, false};
         pending_privacy_preference_ = PrivacyPreferenceRequest{remote_id, std::move(key), queued_epoch,
             SDL_GetTicks() + 180000, before.revision, before.local_unlock_revision, enable};
       }
@@ -260,28 +272,39 @@ void GuiRuntime::HandlePrivacy() {
     const auto waiting = privacy_sessions_.WaitingForAutomatic();
     if (!waiting.empty() && privacy_sessions_.TakeAutomatic(waiting, PrivacyIdentityReady(waiting)))
       ApplyPrivacyAdmission(waiting, ShouldAutoEnablePrivacy(waiting));
-    const auto owner = privacy_automatic_owner_;
-    if (!owner.empty() && (!config_center_->IsPrivacyLocalUnlockAllowed() ||
-        !TrustedControllerAllowed(owner) || !privacy_sessions_.IsOnlyController(owner) ||
-        !privacy_sessions_.Supports(owner) || !ShouldAutoEnablePrivacy(owner))) {
-      ForgetPrivacyConnection(owner);
-    } else if (!owner.empty() && privacy_.AutomaticRecoveryRequested() &&
-               privacy_.Snapshot().local_unlock_revision == privacy_preference_unlock_revision_) {
-      privacy_.ApplyAutomaticRecovery(AutomaticPrivacyAllowed(owner));
+    if (privacy_preference_owner_) {
+      const auto& owner = *privacy_preference_owner_;
+      const auto& id = owner.controller;
+      if (!owner.Matches(id, PrivacyTransportEpoch(id)) ||
+          !TrustedControllerAllowed(id) || !privacy_sessions_.IsOnlyController(id) ||
+          !privacy_sessions_.Supports(id) || !PrivacyIdentityReady(id) ||
+          (owner.automatic && (!config_center_->IsPrivacyLocalUnlockAllowed() ||
+             !privacy_sessions_.MirroredAutomaticAllowed(id, local_host_ ? local_host_->Attachment() : 0) ||
+             !ShouldAutoEnablePrivacy(id)))) {
+        ForgetPrivacyConnection(id);
+      } else if (owner.automatic && privacy_.AutomaticRecoveryRequested() &&
+                 privacy_.Snapshot().local_unlock_revision == privacy_preference_unlock_revision_) {
+        privacy_.ApplyAutomaticRecovery(AutomaticPrivacyAllowed(id));
+      }
     }
+    bool automatic_intent = false;
+    status = privacy_.Snapshot(&automatic_intent);
 #else
     if (!privacy_sessions_.CanEnable() || !config_center_->IsEnablePrivacyScreen())
       privacy_.CancelAutomaticResume();
-#endif
     status = privacy_.Snapshot();
+#endif
 #ifdef _WIN32
     if (status.local_unlock_revision != privacy_preference_unlock_revision_) {
       privacy_preference_unlock_revision_ = status.local_unlock_revision;
       pending_privacy_preference_.reset();
-      privacy_automatic_owner_.clear();
-      if (!privacy_active_preference_key_.empty() &&
-          !config_center_->RememberPrivacyLastEnabled(privacy_active_preference_key_, false))
-        LOG_ERROR("Could not clear remembered privacy preference after local unlock");
+      if (privacy_preference_owner_) {
+        const auto& owner = *privacy_preference_owner_;
+        if (owner.ShouldRememberUnlock(owner.controller, PrivacyTransportEpoch(owner.controller), status) &&
+            !config_center_->RememberPrivacyLastEnabled(owner.key, false))
+          LOG_ERROR("Could not clear remembered privacy preference after local unlock");
+        privacy_preference_owner_.reset();
+      }
     }
     if (pending_privacy_preference_) {
       const auto& pending = *pending_privacy_preference_;
@@ -295,8 +318,8 @@ void GuiRuntime::HandlePrivacy() {
         pending_privacy_preference_.reset();
       }
     }
-    if (status.state == PrivacyState::off || status.state == PrivacyState::failed)
-      privacy_active_preference_key_.clear();
+    if (privacy_preference_owner_ && !privacy_preference_owner_->KeepAfterStatus(status, automatic_intent))
+      privacy_preference_owner_.reset();
 #endif
     for (const auto& [id, state] : connection_status_)
       if (state == MiniRtcConnectionStatus::MiniRtcConnectionConnected &&

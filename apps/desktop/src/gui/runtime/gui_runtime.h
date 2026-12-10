@@ -266,6 +266,7 @@ class GuiRuntime : protected gui_detail::GuiState {
   bool PrivacyIdentityReady(const std::string& remote_id);
   bool AutomaticPrivacyAllowed(const std::string& remote_id);
   void ForgetPrivacyConnection(const std::string& remote_id);
+  uint64_t PrivacyTransportEpoch(const std::string& remote_id) const;
 #endif
   void QueuePrivacyCommand(const std::string& remote_id, const PrivacyCommand& command);
   std::vector<DisplayResolutionInfo> QueryHostDisplayResolutions();
@@ -422,8 +423,7 @@ class GuiRuntime : protected gui_detail::GuiState {
 #ifdef _WIN32
   // 与控制端能力和连接代次共同受 connection_status_mutex_ 保护。
   std::optional<PrivacyPreferenceRequest> pending_privacy_preference_;
-  std::string privacy_automatic_owner_;
-  std::string privacy_active_preference_key_;
+  std::optional<PrivacyPreferenceOwner> privacy_preference_owner_;
   uint32_t privacy_preference_unlock_revision_ = 0;
 #endif
   struct PendingDisplayResolution {

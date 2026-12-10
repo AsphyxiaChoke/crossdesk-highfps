@@ -163,3 +163,37 @@ MSVC 构建并运行 `repository_structure_test`，通过。双物理屏切换�
 - 复验过程中补强：只看模式须成功发出能力同步再切换；显式锁定独立于自动恢复；NSIS 事件名经寄存器传入；发布工具拒绝必需负载重复；CLI/MCP 的 PR 也按相关路径过滤。
 - 补测 NSIS 3.11 的覆写方式：`SetOverwrite try` 在 `File` 无法写入时设置错误标记，随后立即中止；安装核心文件沿用 `AllowSkipFiles off`。预处理已核对。
 - `peer_event_handler.{h,cpp}`、`local_host_application.cpp`、`privacy_session_policy.h`、`remote_privacy_preferences_test.cpp`：将原有 RTC 代次的抑制同时留在 SYSTEM 宿主；验证前端进程重启丢失内存后仍不会重新获得自动开启机会。同步使用文档。
+
+## 2026-12-10 - Task: 收口 Windows 第 2 轮终审问题
+
+### What was done
+
+- 桌面挂起和恢复保留同一实际连接的隐私屏设备对；本地急停只能撤销该设备对的自动开启意图。
+- 实时消息、状态快照和管道队列共用附着代次，避免旧实际连接被前端重连接重新激活。
+- 旧版 OTA 无进程号且超时退出时，确认原服务的实际恢复状态。发布测试按文件名和签名 APK 内的版本共同校验实包。
+
+### Testing
+
+- `scripts.test_publish_ota_release` 的无变量、真实 b10、真实 b11 三组各 16 项通过，零跳过；客户端版本检查通过。
+- 标准版构建、`scripts/test_windows.ps1` 全量回归和 NSIS 3.11 `/PPO` 的运行证据见 `阶段2A-第2轮终审收口修补报告.md`。实机隐私屏与服务恢复另在隔离机验收。
+
+### Notes
+
+- `apps/desktop/src/gui/runtime/gui_runtime.h`：定义归属状态及实际连接代次查询。
+- `apps/desktop/src/gui/runtime/privacy_runtime.cpp`：校验急停归属，保留同代自动隐私恢复意图。
+- `apps/desktop/src/gui/runtime/privacy_preference_request.h`：绑定设备对、控制端、实际代次与解锁修订号。
+- `apps/desktop/src/gui/runtime/privacy_session_policy.h`：按实际代次和前端附着校验自动资格。
+- `apps/desktop/src/gui/runtime/peer_event_handler.cpp`：记录 RTC 建立时的服务管道附着代次。
+- `apps/desktop/src/gui/runtime/peer_event_handler.h`：镜像通知传递前端附着代次。
+- `apps/desktop/src/platform/windows/gui/application/local_host_application.cpp`：在发送实时消息、发布快照及接收镜像时校验归属。
+- `apps/desktop/src/platform/windows/service/local_host_attachment.h`：定义管道附着编号和匹配规则。
+- `apps/desktop/src/platform/windows/service/local_host_channel.cpp`：约束收发队列和重连的管道代次。
+- `apps/desktop/src/platform/windows/service/local_host_channel.h`：声明跨线程管道附着及消息接口。
+- `apps/desktop/src/privacy/privacy_controller.cpp`：同一快照中读取自动启用意图与后端状态。
+- `apps/desktop/src/privacy/privacy_controller.h`：声明联合快照接口。
+- `apps/desktop/tests/remote_privacy_preferences_test.cpp`：覆盖挂起恢复后急停、换设备或换实际代次、晚到的旧管道消息。
+- `apps/desktop/scripts/windows/nsis_script.nsi`：轮询原服务并记录成功或人工恢复提示，保留退出码 `44`。
+- `scripts/test_publish_ota_release.py`：按实包名称校验版本，保留固定证书验签与发布预演。
+- `docs/自用纯净版使用与验收.md`：更新实机隐私屏与旧版升级异常分支的验收方式。
+- `progress.md`：追加本轮记录。
+- 回滚点：`26979bf9d6b5b58958b110682ebe741e60bbd9d0`；在实施分支对本轮提交执行 `git revert <本轮提交 SHA>`。

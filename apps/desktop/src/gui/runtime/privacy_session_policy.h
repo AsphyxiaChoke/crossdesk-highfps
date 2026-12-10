@@ -13,6 +13,8 @@
 #include <string>
 #include <unordered_map>
 
+#include "platform/windows/service/local_host_attachment.h"
+
 namespace crossdesk {
 
 // Guarded by GuiRuntime's connection_status_mutex_. Privacy covers the local
@@ -83,11 +85,23 @@ class PrivacySessionPolicy {
 
   // IPC 重附着可以重复通知 Connected，但不会产生新的服务传输代次。
   bool ObserveMirroredTransport(const std::string& id, uint64_t epoch,
-                                bool service_allows_automatic = true) {
+                                uint64_t automatic_attachment, uint64_t current_attachment) {
     const auto it = mirrored_transport_epochs_.find(id);
-    if (it != mirrored_transport_epochs_.end() && it->second == epoch) return false;
-    mirrored_transport_epochs_[id] = epoch;
-    return service_allows_automatic;
+    if (it != mirrored_transport_epochs_.end() && it->second.epoch >= epoch) return false;
+    const bool allowed = LocalHostAttachment::Matches(automatic_attachment, current_attachment);
+    mirrored_transport_epochs_[id] = {epoch, allowed ? automatic_attachment : 0};
+    return allowed;
+  }
+
+  bool MirroredAutomaticAllowed(const std::string& id, uint64_t current_attachment) const {
+    const auto it = mirrored_transport_epochs_.find(id);
+    return it == mirrored_transport_epochs_.end() ||
+           LocalHostAttachment::Matches(it->second.automatic_attachment, current_attachment);
+  }
+
+  uint64_t TransportEpoch(const std::string& id, uint64_t native_epoch) const {
+    const auto it = mirrored_transport_epochs_.find(id);
+    return it == mirrored_transport_epochs_.end() ? native_epoch : it->second.epoch;
   }
 
   template <typename Snapshot>
@@ -119,7 +133,11 @@ class PrivacySessionPolicy {
  private:
   std::unordered_map<std::string, bool> controllers_;
   std::unordered_map<std::string, bool> early_support_;
-  std::unordered_map<std::string, uint64_t> mirrored_transport_epochs_;
+  struct MirroredTransport {
+    uint64_t epoch;
+    uint64_t automatic_attachment;
+  };
+  std::unordered_map<std::string, MirroredTransport> mirrored_transport_epochs_;
   std::string automatic_controller_;
 };
 

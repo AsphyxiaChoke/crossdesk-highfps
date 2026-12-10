@@ -10,12 +10,13 @@
 #include <windows.h>
 #include <nlohmann/json.hpp>
 
-#include <atomic>
 #include <deque>
 #include <mutex>
 #include <thread>
 #include <string>
 #include <vector>
+
+#include "local_host_attachment.h"
 
 namespace crossdesk {
 
@@ -26,11 +27,19 @@ class LocalHostChannel {
  public:
   explicit LocalHostChannel(bool server);
   ~LocalHostChannel();
-  bool Connected() const { return connected_.load(); }
+  struct ReceivedMessage {
+    uint64_t attachment;
+    nlohmann::json payload;
+  };
+
+  uint64_t Attachment() const { return attachment_.Current(); }
+  bool Connected() const { return Attachment() != 0; }
   bool Send(const nlohmann::json& message);
+  bool Send(const nlohmann::json& message, uint64_t attachment);
   // Fail pending user-session operations and reconnect without closing RTC.
   void Reconnect();
-  std::vector<nlohmann::json> Receive();
+  void Reconnect(uint64_t attachment);
+  std::vector<ReceivedMessage> Receive();
 
  private:
   void Run();
@@ -42,10 +51,10 @@ class LocalHostChannel {
   DWORD session_ = 0;
   HANDLE stop_ = nullptr;
   std::thread worker_;
-  std::atomic<bool> connected_{false};
+  LocalHostAttachment attachment_;
   std::mutex mutex_;
   std::deque<std::vector<uint8_t>> outgoing_;
-  std::vector<nlohmann::json> incoming_;
+  std::vector<ReceivedMessage> incoming_;
   size_t outgoing_bytes_ = 0, incoming_bytes_ = 0;
 };
 

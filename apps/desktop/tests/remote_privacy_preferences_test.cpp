@@ -50,7 +50,7 @@ int main() {
   if (!PrivacySessionPolicy::RememberedOrDefault(std::nullopt, true)) return 15;
 
   PrivacySessionPolicy mirrored;
-  if (!mirrored.ObserveMirroredTransport("A", 120) ||
+  if (!mirrored.ObserveMirroredTransport("A", 120, 1, 1) ||
       mirrored.Connected("A", true) || !mirrored.SetSupported("A", true)) return 16;
   if (!mirrored.CanAutomaticallyEnable("A", true, true, true) ||
       mirrored.CanAutomaticallyEnable("A", false, true, true) ||
@@ -59,17 +59,69 @@ int main() {
   mirrored.SetSupported("A", false);
   if (mirrored.CanAutomaticallyEnable("A", true, true, true)) return 18;
   mirrored.Disconnected("A");
-  if (mirrored.ObserveMirroredTransport("A", 120) ||
+  if (mirrored.ObserveMirroredTransport("A", 120, 1, 2) ||
       mirrored.Connected("A", false) || mirrored.SetSupported("A", true)) return 19;
   mirrored.Disconnected("A");
-  if (!mirrored.ObserveMirroredTransport("A", 121) ||
+  if (!mirrored.ObserveMirroredTransport("A", 121, 2, 2) ||
       mirrored.Connected("A", true) || !mirrored.SetSupported("A", true)) return 20;
   mirrored.Connected("B", true);
   mirrored.SetSupported("B", true);
   if (mirrored.CanAutomaticallyEnable("A", true, true, true)) return 21;
+  // 运行层绑定随真实代次从自动启用到挂起和恢复，急停只能撤销原设备对。
+  PrivacyPreferenceOwner owner{"A", "pair-a", mirrored.TransportEpoch("A", 1), 3, true};
+  PrivacyStatus automatic{};
+  automatic.local_unlock_revision = 3;
+  automatic.state = PrivacyState::on;
+  automatic.overlay_active = true;
+  if (!owner.KeepAfterStatus(automatic, true) ||
+      owner.ShouldRememberUnlock("A", 121, automatic)) return 22;
+  automatic.state = PrivacyState::failed;
+  automatic.overlay_active = false;
+  if (!owner.KeepAfterStatus(automatic, true) || owner.KeepAfterStatus(automatic, false)) return 23;
+  automatic.state = PrivacyState::off;
+  if (!owner.KeepAfterStatus(automatic, true) || owner.KeepAfterStatus(automatic, false)) return 24;
+  automatic.state = PrivacyState::on;
+  automatic.overlay_active = true;
+  if (!owner.KeepAfterStatus(automatic, true)) return 25;
+  automatic.state = PrivacyState::stopping;
+  ++automatic.local_unlock_revision;
+  bool remembered = true;
+  if (owner.ShouldRememberUnlock("A", 121, automatic)) remembered = false;
+  if (remembered || owner.ShouldRememberUnlock("B", 121, automatic) ||
+      owner.ShouldRememberUnlock("A", 122, automatic)) return 26;
+  PrivacyPreferenceOwner replacement{"A", "pair-a", 122, automatic.local_unlock_revision, true};
+  if (replacement.ShouldRememberUnlock("A", 122, automatic)) return 27;
+
+  // 使用收发队列共用的附着校验，模拟旧 RTC 的实时 HostInfo 先于快照。
+  LocalHostAttachment host_pipe, gui_pipe;
+  host_pipe.Attach();
+  gui_pipe.Attach();
+  const auto old_host = host_pipe.Current(), old_gui = gui_pipe.Current();
+  host_pipe.Detach();
+  gui_pipe.Detach();
+  if (LocalHostAttachment::Matches(old_host, host_pipe.Current())) return 28;
+  host_pipe.Attach();
+  gui_pipe.Attach();
+  const auto host = host_pipe.Current(), gui = gui_pipe.Current();
   PrivacySessionPolicy restarted_frontend;
-  if (restarted_frontend.ObserveMirroredTransport("A", 121, false) ||
-      restarted_frontend.ObserveMirroredTransport("A", 121, true) ||
-      !restarted_frontend.ObserveMirroredTransport("A", 122, true)) return 22;
+  const auto deliver = [&](uint64_t epoch, uint64_t rtc_attachment, uint64_t receive_attachment) {
+    if (!LocalHostAttachment::Matches(receive_attachment, gui_pipe.Current())) return false;
+    const auto eligible = LocalHostAttachment::Matches(rtc_attachment, host)
+        ? receive_attachment : 0;
+    return restarted_frontend.ObserveMirroredTransport("A", epoch, eligible, gui_pipe.Current());
+  };
+  if (LocalHostAttachment::Matches(old_host, host) ||
+      deliver(121, old_host, gui) || restarted_frontend.Connected("A", false) ||
+      restarted_frontend.SetSupported("A", true) ||
+      deliver(121, old_host, gui) || deliver(121, host, old_gui) ||
+      restarted_frontend.MirroredAutomaticAllowed("A", gui)) return 29;
+  restarted_frontend.Disconnected("A");
+  if (!deliver(122, host, gui) || restarted_frontend.Connected("A", true) ||
+      !restarted_frontend.SetSupported("A", true) || deliver(122, host, gui) ||
+      deliver(121, host, old_gui) || deliver(121, old_host, gui) ||
+      restarted_frontend.TransportEpoch("A", 4) != 122 ||
+      !restarted_frontend.MirroredAutomaticAllowed("A", gui)) return 30;
+  gui_pipe.Detach();
+  if (restarted_frontend.MirroredAutomaticAllowed("A", gui_pipe.Current())) return 31;
   std::cout << "Remote privacy preferences passed\n";
 }

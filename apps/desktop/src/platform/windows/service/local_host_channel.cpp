@@ -98,46 +98,56 @@ bool LocalHostChannel::Read(HANDLE pipe, HANDLE event, void* data, DWORD size) {
 }
 
 bool LocalHostChannel::Send(const nlohmann::json& message) {
-  if (!connected_) return false;
+  return Send(message, Attachment());
+}
+
+bool LocalHostChannel::Send(const nlohmann::json& message, uint64_t attachment) {
+  if (!LocalHostAttachment::Matches(attachment, Attachment())) return false;
   auto bytes = nlohmann::json::to_cbor(message);
   if (bytes.empty() || bytes.size() > kMaxPacket) return false;
   const uint32_t size = static_cast<uint32_t>(bytes.size());
   bytes.insert(bytes.begin(), sizeof(size), 0);
   std::memcpy(bytes.data(), &size, sizeof(size));
   std::lock_guard lock(mutex_);
-  if (!connected_ || outgoing_bytes_ + bytes.size() > kMaxQueue) return false;
+  if (!LocalHostAttachment::Matches(attachment, Attachment()) ||
+      outgoing_bytes_ + bytes.size() > kMaxQueue) return false;
   outgoing_bytes_ += bytes.size();
   outgoing_.push_back(std::move(bytes));
   return true;
 }
 void LocalHostChannel::Reconnect() {
-  std::lock_guard lock(mutex_);
-  connected_ = false;
+  Reconnect(Attachment());
 }
-std::vector<nlohmann::json> LocalHostChannel::Receive() {
+void LocalHostChannel::Reconnect(uint64_t attachment) {
   std::lock_guard lock(mutex_);
-  std::vector<nlohmann::json> result;
+  if (LocalHostAttachment::Matches(attachment, Attachment())) attachment_.Detach();
+}
+std::vector<LocalHostChannel::ReceivedMessage> LocalHostChannel::Receive() {
+  std::lock_guard lock(mutex_);
+  std::vector<ReceivedMessage> result;
   result.swap(incoming_);
   incoming_bytes_ = 0;
   return result;
 }
 bool LocalHostChannel::QueueIncoming(nlohmann::json message, size_t size) {
   std::lock_guard lock(mutex_);
-  if (incoming_bytes_ + size > kMaxQueue) return false;
+  const auto attachment = Attachment();
+  if (!attachment || incoming_bytes_ + size > kMaxQueue) return false;
   incoming_bytes_ += size;
-  incoming_.push_back(std::move(message));
+  incoming_.push_back({attachment, std::move(message)});
   return true;
 }
 void LocalHostChannel::SetConnected(bool connected) {
   std::lock_guard lock(mutex_);
-  connected_ = connected;
+  if (connected) attachment_.Attach();
+  else attachment_.Detach();
   outgoing_.clear();
   outgoing_bytes_ = 0;
   if (!connected) {
     incoming_.clear();
     incoming_bytes_ = 0;
   }
-  incoming_.push_back({{"op", connected ? "attached" : "detached"}});
+  incoming_.push_back({Attachment(), {{"op", connected ? "attached" : "detached"}}});
 }
 
 void LocalHostChannel::Run() {
@@ -203,7 +213,7 @@ void LocalHostChannel::Run() {
     writing.hEvent = write_event.value;
     bool write_pending = false;
     ULONGLONG write_started = 0;
-    while (connected_ && WaitForSingleObject(stop_, 2) == WAIT_TIMEOUT) {
+    while (Connected() && WaitForSingleObject(stop_, 2) == WAIT_TIMEOUT) {
       if (write_pending) {
         DWORD completed = 0;
         if (GetOverlappedResult(pipe.value, &writing, &completed, FALSE)) {
