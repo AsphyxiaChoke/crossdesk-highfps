@@ -14,6 +14,10 @@
 #include "localization.h"
 #include "runtime/gui_runtime.h"
 
+#ifdef _WIN32
+#include "platform/windows/service/interactive_state.h"
+#endif
+
 namespace crossdesk {
 
 bool GuiRuntime::IsAuthorizedController(const std::string& remote_id) {
@@ -45,22 +49,11 @@ void GuiRuntime::SetControllerPrivacySupport(const std::string& remote_id,
     return;
   }
 
-  const bool automatic_enable =
-      privacy_sessions_.SetSupported(remote_id, supported
-#ifdef _WIN32
-          , PrivacyIdentityReady(remote_id)
-#endif
-      );
-  ApplyPrivacyAdmission(remote_id, automatic_enable &&
-#ifdef _WIN32
-                        ShouldAutoEnablePrivacy(remote_id)
-#else
-                        config_center_->IsEnablePrivacyScreen()
-#endif
-  );
+  privacy_sessions_.SetSupported(remote_id, supported);
+  ApplyPrivacyAdmission();
 }
 
-void GuiRuntime::ApplyPrivacyAdmission(const std::string& remote_id, bool automatic_enable) {
+void GuiRuntime::ApplyPrivacyAdmission() {
 #ifdef _WIN32
   if (privacy_preference_owner_ &&
       (!privacy_sessions_.IsOnlyController(privacy_preference_owner_->controller) ||
@@ -72,17 +65,15 @@ void GuiRuntime::ApplyPrivacyAdmission(const std::string& remote_id, bool automa
 #endif
   if (!privacy_sessions_.CanEnable()) {
     privacy_.Disable();
-  } else if (automatic_enable && privacy_sessions_.IsOnlyController(remote_id)) {
-#ifdef _WIN32
-    const auto epoch = PrivacyTransportEpoch(remote_id);
-    const auto status = privacy_.Snapshot();
-    if (!epoch || !AutomaticPrivacyAllowed(remote_id) ||
-        status.local_unlock_revision != privacy_preference_unlock_revision_) return;
-    privacy_preference_owner_ = PrivacyPreferenceOwner{
-        remote_id, PrivacyPreferenceKey(remote_id), epoch, status.local_unlock_revision, true};
-#endif
-    privacy_.EnableOnConnection();
+    return;
   }
+#ifndef _WIN32
+  const auto waiting = privacy_sessions_.WaitingForAutomatic();
+  if (privacy_sessions_.TakeAutomatic(waiting, config_center_->IsEnablePrivacyScreen(),
+                                    true, [] { return true; }) ==
+      PrivacySessionPolicy::AutomaticAction::enable)
+    privacy_.EnableOnConnection();
+#endif
 }
 
 #ifdef _WIN32
@@ -172,13 +163,21 @@ bool GuiRuntime::DeferDisplayPublication() {
 void GuiRuntime::QueuePrivacyCommand(const std::string& remote_id,
                                      const PrivacyCommand& command) {
   if (!TrustedControllerAllowed(remote_id)) return;
+#ifdef _WIN32
+  std::unique_lock session_lock(connection_status_mutex_);
+#else
   std::shared_lock session_lock(connection_status_mutex_);
+#endif
   const auto found = connection_status_.find(remote_id);
   if (found == connection_status_.end() ||
-      found->second != MiniRtcConnectionStatus::MiniRtcConnectionConnected ||
-      !privacy_sessions_.Supports(remote_id)) return;
+      found->second != MiniRtcConnectionStatus::MiniRtcConnectionConnected) return;
   const auto epoch = controller_connection_epochs_.find(remote_id);
   if (epoch == controller_connection_epochs_.end()) return;
+#ifdef _WIN32
+  // 显式命令一到即撤销候选，防止 GUI 已取出上一批命令时抢先自动开启。
+  privacy_sessions_.OnPrivacyCommand(remote_id, command.flag);
+#endif
+  if (!privacy_sessions_.Supports(remote_id)) return;
   std::lock_guard lock(privacy_commands_mutex_);
   if (privacy_commands_.size() >= 32) return;
   LOG_INFO("Privacy: queued controller command, flag={}",
@@ -218,8 +217,6 @@ void GuiRuntime::HandlePrivacy() {
 #ifdef _WIN32
     const bool explicit_toggle = command.flag == PrivacyCommandFlag::enable ||
                                  command.flag == PrivacyCommandFlag::disable;
-    if (command.flag != PrivacyCommandFlag::query)
-      privacy_sessions_.CancelAutomatic(remote_id);
     const auto before = privacy_.Snapshot();
     auto key = explicit_toggle && !unattended_host_ && privacy_sessions_.IsOnlyController(remote_id)
         ? PrivacyPreferenceKey(remote_id) : std::string{};
@@ -269,9 +266,42 @@ void GuiRuntime::HandlePrivacy() {
   {
     std::unique_lock lock(connection_status_mutex_);
 #ifdef _WIN32
+    // 先接收本轮管道镜像和显式命令，再在会话写锁内检查并消费首次机会。
     const auto waiting = privacy_sessions_.WaitingForAutomatic();
-    if (!waiting.empty() && privacy_sessions_.TakeAutomatic(waiting, PrivacyIdentityReady(waiting)))
-      ApplyPrivacyAdmission(waiting, ShouldAutoEnablePrivacy(waiting));
+    if (!waiting.empty()) {
+      const auto epoch = PrivacyTransportEpoch(waiting);
+      const auto unlock_revision = privacy_.Snapshot().local_unlock_revision;
+      const auto key = PrivacyPreferenceKey(waiting);
+      const bool lan = waiting.rfind("lan/", 0) == 0;
+      const bool identity_ready = !lan || !key.empty();
+      const bool allowed = epoch && !unattended_host_ &&
+          TrustedControllerAllowed(waiting) && config_center_->IsPrivacyLocalUnlockAllowed() &&
+          unlock_revision == privacy_preference_unlock_revision_ &&
+          privacy_sessions_.MirroredAutomaticAllowed(
+              waiting, local_host_ ? local_host_->Attachment() : 0) &&
+          (!identity_ready || PrivacySessionPolicy::RememberedOrDefault(
+              config_center_->PrivacyLastEnabled(key), config_center_->IsEnablePrivacyScreen()));
+      const auto desktop_ready = [&] {
+        // 服务镜像先等恢复采样，避免锁屏时发出的旧探测挂起刚启动的遮屏。
+        if (managed_host_frontend_ && !lan && local_interactive_stage_ != "user-desktop")
+          return false;
+        return !windows_consent_ui_.load() &&
+               !IsSecureDesktopInteractionRequired(local_interactive_stage_) &&
+               IsWindowsPrivacyDesktopAvailable();
+      };
+      switch (privacy_sessions_.TakeAutomatic(waiting, allowed, identity_ready, desktop_ready)) {
+        case PrivacySessionPolicy::AutomaticAction::report_desktop_wait:
+          LOG_INFO("Privacy: desktop not ready; deferring automatic activation (epoch={})", epoch);
+          break;
+        case PrivacySessionPolicy::AutomaticAction::enable:
+          privacy_preference_owner_ = PrivacyPreferenceOwner{
+              waiting, key, epoch, unlock_revision, true};
+          privacy_.EnableOnConnection();
+          break;
+        case PrivacySessionPolicy::AutomaticAction::none:
+          break;
+      }
+    }
     if (privacy_preference_owner_) {
       const auto& owner = *privacy_preference_owner_;
       const auto& id = owner.controller;

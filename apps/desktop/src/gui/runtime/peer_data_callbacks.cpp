@@ -716,7 +716,7 @@ void PeerEventHandler::OnReceiveDataBuffer(
       }
       LOG_DEBUG("Remote hostname: [{}]", host_name);
       if (source_id == runtime->control_data_label_) {
-        // Admit automatic privacy before the same hello can release capture.
+        // 先记录隐私屏能力，再处理同一条 HostInfo 的显示准备。
         runtime->SetControllerPrivacySupport(
             remote_id, remote_action.i.supports_privacy_screen);
         runtime->ReceiveDisplayResolutionStartup(remote_id, handler,

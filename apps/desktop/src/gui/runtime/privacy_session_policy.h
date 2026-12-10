@@ -14,6 +14,7 @@
 #include <unordered_map>
 
 #include "platform/windows/service/local_host_attachment.h"
+#include "remote_action.h"
 
 namespace crossdesk {
 
@@ -21,24 +22,26 @@ namespace crossdesk {
 // displays, so every connected controller must explicitly support its controls.
 class PrivacySessionPolicy {
  public:
+  enum class AutomaticAction { none, report_desktop_wait, enable };
+
   // Web controllers render through the browser and expose no privacy UI.
   static bool IsWebController(const std::string& remote_id) {
     return remote_id.find("web") != std::string::npos;
   }
 
-  bool Connected(const std::string& remote_id, bool automatic_privacy,
-                 bool identity_ready = true) {
+  void Connected(const std::string& remote_id, bool automatic_privacy) {
     const auto [entry, inserted] = controllers_.try_emplace(remote_id, false);
     if (inserted && controllers_.size() == 1 && automatic_privacy &&
         !IsWebController(remote_id)) {
       automatic_controller_ = remote_id;
+      reported_desktop_wait_ = false;
     }
     if (controllers_.size() > 1) automatic_controller_.clear();
     const auto early = early_support_.find(remote_id);
-    if (early == early_support_.end()) return false;
+    if (early == early_support_.end()) return;
     const bool supported = early->second;
     early_support_.erase(early);
-    return SetSupported(remote_id, supported, identity_ready);
+    SetSupported(remote_id, supported);
   }
 
   // Only transport-authenticated metadata from a connecting session is cached
@@ -58,28 +61,38 @@ class PrivacySessionPolicy {
     }
   }
 
-  // Consume automatic activation once, on the first controller's host info.
-  // Repeated metadata or a later join must not undo an explicit privacy exit.
-  bool SetSupported(const std::string& remote_id, bool supported,
-                    bool identity_ready = true) {
+  // 能力消息只更新资格；后续消息不能重新授予已经取消的机会。
+  void SetSupported(const std::string& remote_id, bool supported) {
     const auto entry = controllers_.find(remote_id);
-    if (entry == controllers_.end()) return false;
+    if (entry == controllers_.end()) return;
     entry->second = supported && !IsWebController(remote_id);
     if (!entry->second) CancelAutomatic(remote_id);
-    return TakeAutomatic(remote_id, identity_ready);
   }
 
   const std::string& WaitingForAutomatic() const { return automatic_controller_; }
 
-  bool TakeAutomatic(const std::string& remote_id, bool identity_ready) {
-    if (automatic_controller_ != remote_id || !identity_ready ||
-        !IsOnlyController(remote_id) || !Supports(remote_id)) return false;
+  // 硬门槛失败即取消；能力、身份晚到或桌面暂不可用时保留机会。
+  template <typename DesktopAvailable>
+  AutomaticAction TakeAutomatic(const std::string& remote_id, bool allowed,
+                                bool identity_ready, DesktopAvailable desktop_available) {
+    if (automatic_controller_.empty() || automatic_controller_ != remote_id)
+      return AutomaticAction::none;
+    if (!allowed || !IsOnlyController(remote_id)) {
+      automatic_controller_.clear();
+      return AutomaticAction::none;
+    }
+    if (!identity_ready || !Supports(remote_id)) return AutomaticAction::none;
+    if (!desktop_available()) {
+      if (reported_desktop_wait_) return AutomaticAction::none;
+      reported_desktop_wait_ = true;
+      return AutomaticAction::report_desktop_wait;
+    }
     automatic_controller_.clear();
-    return true;
+    return AutomaticAction::enable;
   }
 
-  void CancelAutomatic(const std::string& remote_id) {
-    if (automatic_controller_ == remote_id) automatic_controller_.clear();
+  void OnPrivacyCommand(const std::string& remote_id, PrivacyCommandFlag flag) {
+    if (flag != PrivacyCommandFlag::query) CancelAutomatic(remote_id);
   }
 
   bool CanAutomaticallyEnable(const std::string& remote_id, bool authorized,
@@ -133,6 +146,10 @@ class PrivacySessionPolicy {
   }
 
  private:
+  void CancelAutomatic(const std::string& remote_id) {
+    if (automatic_controller_ == remote_id) automatic_controller_.clear();
+  }
+
   std::unordered_map<std::string, bool> controllers_;
   std::unordered_map<std::string, bool> early_support_;
   struct MirroredTransport {
@@ -142,6 +159,7 @@ class PrivacySessionPolicy {
   };
   std::unordered_map<std::string, MirroredTransport> mirrored_transports_;
   std::string automatic_controller_;
+  bool reported_desktop_wait_ = false;
 };
 
 }  // namespace crossdesk

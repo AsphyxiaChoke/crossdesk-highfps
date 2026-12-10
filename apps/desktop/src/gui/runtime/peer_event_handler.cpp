@@ -597,25 +597,19 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
           handler->RecordIncomingConnection(remote_id, connected_at);
         }
         runtime->disconnect_lock_.Connected(remote_id);
-        // Local privacy requires explicit desktop capability. Host info may
-        // arrive before Connected; consume that saved capability here.
-        const bool automatic_enable = runtime->privacy_sessions_.Connected(
+        // HostInfo 可能先于 Connected 到达；接纳会话后才应用缓存的能力。
+        runtime->privacy_sessions_.Connected(
             remote_id,
 #ifdef _WIN32
             !runtime->unattended_host_ && (!transport_epoch ||
                 runtime->privacy_sessions_.ObserveMirroredTransport(
                     remote_id, transport_epoch, automatic_attachment,
-                    runtime->local_host_ ? runtime->local_host_->Attachment() : 0)),
-            runtime->PrivacyIdentityReady(remote_id)
+                    runtime->local_host_ ? runtime->local_host_->Attachment() : 0))
 #else
             runtime->config_center_->IsEnablePrivacyScreen()
 #endif
         );
-        runtime->ApplyPrivacyAdmission(remote_id, automatic_enable
-#ifdef _WIN32
-            && runtime->ShouldAutoEnablePrivacy(remote_id)
-#endif
-        );
+        runtime->ApplyPrivacyAdmission();
       }
       if (status != MiniRtcConnectionConnected &&
           runtime->controller_connection_epochs_.erase(remote_id)) {

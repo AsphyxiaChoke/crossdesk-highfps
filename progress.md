@@ -344,3 +344,28 @@ MSVC 构建并运行 `repository_structure_test`，通过。双物理屏切换�
 - `docs/Windows远控控制中心验收.md`：补充隐私阻断与锁屏重试的验收步骤。
 - `progress.md`：追加本轮验证记录。
 - 回滚：执行 `git revert <本轮提交 SHA>`；提交前基线为 `816553976afdf44322f9194afadcc3ae4464e850`。
+
+## 2026-12-10 - Task: 修复 Windows 锁屏连入过早消耗首次隐私屏机会
+
+### What was done
+
+- 锁屏接入保留同一连接的首次自动开启机会。GUI 先处理会话、服务镜像和显式命令，只有当前偏好、代次及普通桌面均允许时才消费机会并开启。
+- 锁屏等待只记录一次脱敏日志。断开、代次或附着变更、多人、显式命令、本机解除、偏好撤销或不支持隐私屏时，取消同代机会。服务承载的连接等待桌面状态恢复，并保留旧代次抑制和急停清记忆。
+
+### Testing
+
+- 基线探针复现锁屏消费机会、未遮屏、解锁后也未触发。专项回归覆盖早到和晚到的 HostInfo、LAN 签名晚到、桌面与服务采样交错、自动开启恰好一次、取消路径、M02-A 和 M02-B。
+- 在 `D:\CrossDesk-stage2-verify\lockscreen-auto-privacy` 隔离构建 Windows x64 Release `crossdesk`、`crossdesk_service` 及相关目标；Windows 全量测试 28 项通过、0 项失败。客户端版本、本地化资源（1221 条、12 种语言）和 Git 差异检查通过。
+- MiniRTC 固定于 `132bc270244a96f9a51319abf1291887a0290aa6`，gitlink 未改。已只读核对本机 LocalSystem 服务和会话 1 的主机及 GUI；候选版本尚未进行设备连入、输入凭据、UAC 或物理显示验收。
+
+### Notes
+
+- `apps/desktop/src/gui/runtime/gui_runtime.h`：调整会话资格回调入口。
+- `apps/desktop/src/gui/runtime/peer_event_handler.cpp`：连入后登记首次候选及早到的能力。
+- `apps/desktop/src/gui/runtime/peer_data_callbacks.cpp`：更新 HostInfo 能力和显示准备顺序的说明。
+- `apps/desktop/src/gui/runtime/privacy_runtime.cpp`：在 GUI 循环复查并一次消费候选；显式命令到达时取消。
+- `apps/desktop/src/gui/runtime/privacy_session_policy.h`：分离能力登记与候选消费，记录每代等待状态。
+- `apps/desktop/tests/remote_privacy_preferences_test.cpp`：补锁屏恢复、等待取消和服务镜像代次回归。
+- `docs/Windows锁屏自动隐私屏验收.md`：说明实际行为及现场验收步骤。
+- `progress.md`：追加本轮记录。
+- 回滚：执行 `git revert <本轮提交 SHA>`；提交前基线为 `5f7f1e0c3b4abb64ce5f9ec6973eb3b5ee9808a7`。

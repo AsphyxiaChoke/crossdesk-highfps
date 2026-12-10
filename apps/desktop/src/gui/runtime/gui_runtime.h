@@ -257,9 +257,8 @@ class GuiRuntime : protected gui_detail::GuiState {
   std::mutex controller_trust_mutex_;
   std::map<std::string, ControllerTrust> controller_trust_;
   void SetControllerPrivacySupport(const std::string& remote_id, bool supported);
-  // Caller holds connection_status_mutex_ exclusively. Turns privacy off when
-  // any connected controller lacks support, or on for the first automatic one.
-  void ApplyPrivacyAdmission(const std::string& remote_id, bool automatic_enable);
+  // 调用方持有会话写锁；控制端不支持时关闭隐私屏。
+  void ApplyPrivacyAdmission();
 #ifdef _WIN32
   std::string PrivacyPreferenceKey(const std::string& remote_id);
   bool ShouldAutoEnablePrivacy(const std::string& remote_id);
