@@ -88,6 +88,8 @@ jobs:
         if: matrix.flavor == 'cuda'
         shell: pwsh
         working-directory: ${{ runner.temp }}
+        env:
+          XMAKE_COLORTERM: nocolor
         run: |
           xmake repo -u
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -98,10 +100,14 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $info = xmake require --info '--extra={system=false}' 'cuda 12.6.3'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $install = $info | Select-String '-> installdir:\s*(.+)$' | Select-Object -First 1
+          $info = $info -replace '\x1b\[[0-9;]*[a-zA-Z]', ''
+          $install = $info | Select-String -Pattern '^\s*installdir\s*=\s*"([^"]+)"', '^\s*->\s*installdir:\s*(.+)$' | Select-Object -First 1
           if (!$install) { throw 'CUDA package installation directory was not reported' }
           $path = $install.Matches[0].Groups[1].Value.Trim()
-          if (!(Test-Path -LiteralPath "$path\include\cuda.h")) { throw 'Missing CUDA SDK headers' }
+          if (!(Test-Path -LiteralPath "$path\include\cuda.h" -PathType Leaf) -or
+              !(Test-Path -LiteralPath "$path\bin\nvcc.exe" -PathType Leaf)) {
+            throw "Missing CUDA SDK headers or nvcc.exe in $path"
+          }
           "CUDA_PATH=$path" >> $env:GITHUB_ENV
           Pop-Location
 
@@ -115,6 +121,15 @@ jobs:
           Expand-Archive -LiteralPath $zip -DestinationPath $nsis
           $exe = Get-ChildItem -LiteralPath $nsis -Filter makensis.exe -File -Recurse | Select-Object -First 1
           if (!$exe -or (& $exe.FullName /VERSION) -notmatch '3\.11') { throw 'NSIS 3.11 is required' }
+          # /PPO 也要解析插件；只使用仓库内的 Unicode DLL，不依赖 runner 的全局安装。
+          $plugin = Join-Path $env:GITHUB_WORKSPACE 'apps/desktop/scripts/windows/nsProcess.dll'
+          $pluginDir = Join-Path $exe.DirectoryName 'Plugins\x86-unicode'
+          if (!(Test-Path -LiteralPath $plugin -PathType Leaf) -or
+              (Get-FileHash -LiteralPath $plugin -Algorithm SHA256).Hash -ne '30C6C3DD3CC7FCEA6E6081CE821ADC7B2888542DAE30BF00E881C0A105EB4D11') {
+            throw 'The checked-in nsProcess.dll is missing or has an unexpected SHA-256'
+          }
+          if (!(Test-Path -LiteralPath $pluginDir -PathType Container)) { throw 'NSIS Unicode plugin directory is missing' }
+          Copy-Item -LiteralPath $plugin -Destination $pluginDir -Force
           $exe.DirectoryName >> $env:GITHUB_PATH
           if (!(Get-Command 7z.exe -ErrorAction SilentlyContinue) -and
               !(Test-Path -LiteralPath "$env:ProgramFiles\7-Zip\7z.exe" -PathType Leaf)) {
