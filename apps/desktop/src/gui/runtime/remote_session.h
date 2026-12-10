@@ -283,6 +283,10 @@ struct RemoteSession {
   std::function<void()> refresh_cursor_image_;
   // Shared by minirtc callbacks, Slint rendering and SDL audio callbacks.
   std::atomic<MiniRtcConnectionStatus> connection_status_ = MiniRtcConnectionStatus::MiniRtcConnectionClosed;
+#if defined(_WIN32)
+  // 实际进入 Connected 的单调时间，仅供标题栏显示。
+  std::atomic<int64_t> connected_since_ms_{0};
+#endif
   std::atomic<MiniRtcTraversalMode> traversal_mode_{MiniRtcTraversalMode::MiniRtcTraversalUnknown};
   int fps_ = 0;
   int frame_count_ = 0;

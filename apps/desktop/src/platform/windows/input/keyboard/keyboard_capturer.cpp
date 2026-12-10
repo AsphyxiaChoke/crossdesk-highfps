@@ -152,6 +152,7 @@ int PlatformKeyboardCapturer::Unhook() {
   captured_keys_.fill({});
   text_keys_.reset();
   fullscreen_shortcut_.Reset();
+  next_display_shortcut_.Reset();
   return 0;
 }
 
@@ -161,12 +162,14 @@ void PlatformKeyboardCapturer::SnapshotLocalKeys() {
   // held local modifier here would swallow its release and leave Windows stuck.
   local_keys_down_.fill(false);
   fullscreen_press_ = {};
+  next_display_press_ = {};
   for (int code = VK_BACK; code < 0xFF; ++code)
     local_keys_down_[code] = (GetAsyncKeyState(code) & 0x8000) != 0;
   // GetAsyncKeyState reports both Enter keys as VK_RETURN. Allow an
   // inherited release from either until the hook observes its side.
   local_keys_down_[kKeypadEnterSlot] = local_keys_down_[VK_RETURN];
   fullscreen_shortcut_.Reset(local_keys_down_[VK_LCONTROL] && local_keys_down_[VK_RMENU]);
+  next_display_shortcut_.Reset(local_keys_down_[VK_LCONTROL] && local_keys_down_[VK_RMENU]);
   if (GetForegroundWindow() == capture_window_ && CaptureAllowed()) ForwardLocalModifiers();
 }
 
@@ -490,12 +493,16 @@ void PlatformKeyboardCapturer::DrainWindowKeyReleases() {
 
 void PlatformKeyboardCapturer::RecoverWindowKeyRelease(size_t slot, DWORD time) {
   if (slot >= captured_keys_.size()) return;
-  const auto& press = slot == 'F' && fullscreen_shortcut_.InProgress()
-                    ? fullscreen_press_ : captured_keys_[slot];
-  if (!press.ConfirmsRelease(time)) return;
+  const auto* press = &captured_keys_[slot];
+  if (slot == 'F' && fullscreen_shortcut_.InProgress()) press = &fullscreen_press_;
+  if (next_display_shortcut_.InProgress() &&
+      (slot == CaptureSlot(VK_RIGHT, true) || slot == CaptureSlot(VK_RIGHT, false))) {
+    press = &next_display_press_;
+  }
+  if (!press->ConfirmsRelease(time)) return;
   // The normal hook path consumes the press. On focus loss it releases the
   // whole chord, so this key must still be present when that path runs.
-  const auto key = press.key;
+  const auto key = press->key;
 
   KBDLLHOOKSTRUCT release{};
   release.vkCode = key.key_code;
@@ -535,6 +542,10 @@ bool PlatformKeyboardCapturer::HandleKeyboardInput(
       fullscreen_press_.last_down = keyboard.time;
     if (!fullscreen_shortcut_.InProgress() || (key_code == 'F' && !is_down))
       fullscreen_shortcut_.Reset(local_keys_down_[VK_LCONTROL] && local_keys_down_[VK_RMENU]);
+    if (is_down && key_code == VK_RIGHT && next_display_shortcut_.InProgress())
+      next_display_press_.last_down = keyboard.time;
+    if (!next_display_shortcut_.InProgress() || (key_code == VK_RIGHT && !is_down))
+      next_display_shortcut_.Reset(local_keys_down_[VK_LCONTROL] && local_keys_down_[VK_RMENU]);
     ReleaseCapturedKeys();
     return false;
   }
@@ -543,6 +554,15 @@ bool PlatformKeyboardCapturer::HandleKeyboardInput(
   const auto held = [this](int vk) { return captured_keys_[vk].key.key_code != 0; };
   const bool repeat =
       is_down && (captured_keys_[slot].key.key_code != 0 || local_keys_down_[slot]);
+  if (next_display_shortcut_.Handle(key_code, is_down, repeat, keyboard.time, held,
+          [&] {
+            return GetPropW(foreground_window, kNextStreamDisplayEnabled) &&
+                PostMessageW(foreground_window, kNextStreamDisplayMessage, 0, 0);
+          })) {
+    next_display_press_ = {is_down ? KeyboardKey{key_code, keyboard.scanCode, extended}
+                                   : KeyboardKey{}, keyboard.time};
+    return true;
+  }
   if (fullscreen_shortcut_.Handle(key_code, is_down, repeat, keyboard.time, held,
                                   [this] { return RequestLocalFullscreen(user_ptr_); })) {
     fullscreen_press_ = {is_down ? KeyboardKey{key_code, keyboard.scanCode, extended}

@@ -436,6 +436,14 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
       state.step = unlock::Step::idle;
     }
     const auto previous_status = props->connection_status_.exchange(status);
+#if defined(_WIN32)
+    if (status != MiniRtcConnectionConnected) {
+      props->connected_since_ms_ = 0;
+    } else if (previous_status != MiniRtcConnectionConnected) {
+      props->connected_since_ms_ = std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+#endif
     if (status != MiniRtcConnectionStatus::MiniRtcConnectionConnecting && status != MiniRtcConnectionStatus::MiniRtcConnectionGathering)
       props->connection_auth_.Complete();
 

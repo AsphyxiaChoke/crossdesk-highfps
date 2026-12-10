@@ -219,3 +219,41 @@ MSVC 构建并运行 `repository_structure_test`，通过。双物理屏切换�
 - `docs/USER_GUIDE.md`：同步 Windows 游戏捕获和释放说明。
 - `progress.md`：追加本轮记录。
 - 回滚：执行 `git revert <Windows 游戏模式独立合批发送的提交>`，恢复原移动发送节奏。
+
+## 2026-12-10 - Task: Windows 远控顶部控制中心
+
+### What was done
+
+- 主窗和分窗共用标题栏的控制中心，支持多屏和分窗、会话画质、窗口、声音、安全、外设和文件工具。退出远控保留确认、一次性锁屏状态及失败回到原发起窗。
+- 全屏顶边唤出同款标题栏，菜单接管本地手势，游戏捕获与菜单互斥。同步系统主题、快捷键和 12 语言文案。
+
+### Testing
+
+- Windows x64 Release（`USE_CUDA=false`）仓库外 `xmake b crossdesk` 通过。PowerShell 7 运行 `scripts/test_windows.ps1`，27 项通过、0 项失败。
+- 三项 Slint 测试覆盖主/分窗菜单重绘、全屏视频几何、子菜单一次回调、开关菜单与捕获互斥、退出确认、模拟失败回开、Esc 和外点/滚轮输入隔离，同时保留旧平台、光标、黑边和原下拉回归。
+- 客户端版本、本地化生成、提交 diff 和 MiniRTC 固定版本检查通过。实际 DWM、混合 DPI、读屏、两端 ACK 与实鼠标时延仍按验收文档进行现场测试。
+
+### Notes
+
+- `apps/desktop/src/gui/application/gui_application.cpp`：绑定共享菜单操作、稳定屏幕 slot、会话时长、输入与失败原窗路由。
+- `apps/desktop/src/gui/application/gui_application.h`：声明控制中心同步和操作入口。
+- `apps/desktop/src/gui/assets/localization/localization_data.h`：更新生成的桌面语言资源。
+- `apps/desktop/src/gui/runtime/peer_event_handler.cpp`：在既有连接状态更新处记录单调时间。
+- `apps/desktop/src/gui/runtime/remote_session.h`：保存供 Windows 标题栏读取的 Connected 起点。
+- `apps/desktop/src/gui/ui/crossdesk_ui.slint`：导出共用菜单模型和主题。
+- `apps/desktop/src/gui/ui/stream_control_center.slint`：实现公共按钮、叠层菜单、滚动子页和手势阻断。
+- `apps/desktop/src/gui/ui/stream_window.slint`：让主/分窗接入标题栏、全屏揭示及视频上方菜单。
+- `apps/desktop/src/platform/common/input/windows_fullscreen_shortcut.h`：让既有组合键判断可用于本地的下一屏动作。
+- `apps/desktop/src/platform/windows/gui/stream_titlebar.cpp`：注入 Windows 菜单主题并注册右侧交互的 DPI 命中区。
+- `apps/desktop/src/platform/windows/gui/window_fullscreen_shortcut.cpp`：在窗口消息路径识别、消费和派发工具栏快捷键。
+- `apps/desktop/src/platform/windows/gui/window_fullscreen_shortcut.h`：声明下一屏快捷键处理入口。
+- `apps/desktop/src/platform/windows/input/keyboard/keyboard_capturer.cpp`：捕获期间截获当前支持的下一屏快捷键。
+- `apps/desktop/src/platform/windows/input/keyboard/keyboard_capturer.h`：记录组合键按下和抬起状态。
+- `apps/desktop/tests/slint_popup_render_test.cpp`：覆盖宽/窄菜单、外点输入、退出确认及失败回开。
+- `apps/desktop/tests/slint_stream_render_test.cpp`：验证保留缓冲重绘和全屏坐标。
+- `apps/desktop/tests/slint_ui_smoke_test.cpp`：覆盖菜单打开与游戏捕获的互斥。
+- `docs/USER_GUIDE.md`：记录 Windows 新入口和会话快捷键。
+- `docs/Windows远控控制中心验收.md`：说明本地回归和现场验收方法。
+- `localization/catalog.json`：登记菜单的 12 语言文案。
+- `progress.md`：追加本轮记录。
+- 回滚：执行 `git revert <Windows 远控顶部控制中心的提交>`，保留独立游戏鼠标定时器。

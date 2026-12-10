@@ -1209,6 +1209,32 @@ void SyncWindowCursor(Window& window, void* handle, const CapturedCursorImage* b
 
 }  // namespace
 
+#if defined(_WIN32)
+namespace {
+enum CenterPage { kRoot, kDisplays, kVideo, kWindow, kSound, kSecurity,
+                  kInput, kTools, kExit, kPageCount };
+enum class CenterAction { None, Back, Display, OpenDisplay, NextDisplay, Quality, Rate, Policy,
+                          Resolution, AutoFit, ViewOnly, Stats, CloseDisplay, Audio, Microphone,
+                          Privacy, Game, MouseGain, WheelGain, Modifiers, Clipboard, Files,
+                          Fullscreen, Disconnect, DisconnectLock, Cancel };
+
+struct CenterMenuModel {
+  std::array<std::shared_ptr<slint::VectorModel<ui::ControlCenterRow>>, kPageCount> rows;
+  std::shared_ptr<slint::VectorModel<ui::ControlCenterPage>> pages;
+
+  void Init() {
+    if (pages) return;
+    std::vector<ui::ControlCenterPage> model;
+    for (auto& row : rows) {
+      row = std::make_shared<slint::VectorModel<ui::ControlCenterRow>>();
+      model.push_back({row});
+    }
+    pages = std::make_shared<slint::VectorModel<ui::ControlCenterPage>>(std::move(model));
+  }
+};
+}  // namespace
+#endif
+
 struct GuiApplication::StreamView {
   explicit StreamView(std::shared_ptr<RemoteSession> props)
       : session(std::move(props)), renderer(CreateVideoRenderer()),
@@ -1236,7 +1262,10 @@ struct GuiApplication::StreamView {
     gui_detail::DisplayWindowFrame::Presenter presenter;
     FirstFrameRetry first_frame_retry;
     FirstFrameRetry::Clock::time_point visible_since = FirstFrameRetry::Clock::now();
-#if defined(__APPLE__)
+#if defined(_WIN32)
+    CenterMenuModel center;
+    WindowsStreamFullscreen fullscreen;
+#elif defined(__APPLE__)
     bool titlebar_ready = false;
 #elif defined(__linux__) && !defined(__OHOS__)
     WindowDragState drag;
@@ -1279,6 +1308,13 @@ struct GuiApplication::StreamView {
 #if defined(_WIN32)
   std::optional<ScopedHighResTimerPeriod> game_timer_period;
   slint::Timer game_mouse_timer;
+  CenterMenuModel center;
+  std::vector<slint::SharedString> center_display_names;
+  std::optional<slint::ComponentWeakHandle<ui::DisplayWindow>> disconnect_origin;
+  std::chrono::steady_clock::time_point center_next_update{};
+  int64_t center_seconds = -2;
+  slint::SharedString center_summary;
+  slint::SharedString center_device_name;
 #endif
   enum class SensitivityCapture { Ready, Active, Unavailable, Handoff, HandoffInside, WarpedEdge };
   SensitivityCapture sensitivity_capture = SensitivityCapture::Ready;
@@ -1984,9 +2020,53 @@ void GuiApplication::InitializeUi() {
         for (auto& [_, view] : ui_->streams) {
           if (view.Visible() && target == view.window->window().win32_hwnd())
             return RequestWindowFullscreen(view);
+          for (auto& [slot, display] : view.display_windows) {
+            auto& native = display.window->window();
+            if (target == native.win32_hwnd() && native.is_visible() && !native.is_minimized() &&
+                !display.window->get_local_input_active()) {
+              slint::invoke_from_event_loop([this, id = view.session->remote_id_, slot, target] {
+                auto* view = FindStreamView(id);
+                if (!view || GetForegroundWindow() != target) return;
+                const auto it = view->display_windows.find(slot);
+                if (it != view->display_windows.end() && target == it->second.window->window().win32_hwnd())
+                  OnControlCenterCommand(*view, slot, static_cast<int>(CenterAction::Fullscreen), 0);
+              });
+              return true;
+            }
+          }
         }
         return false;
-      }, [this](const MSG& release) { devices_.ObserveWindowKeyRelease(release); })) {
+      }, [this](const MSG& release) { devices_.ObserveWindowKeyRelease(release); },
+      [this](HWND target) {
+        if (!ui_ || exit_ || !target || target != GetForegroundWindow()) return false;
+        const auto request = [this, target](StreamView& view, int slot) {
+          if (view.center_display_names.size() < 2 || view.window->get_modal_visible() ||
+              view.session->connection_status_ != MiniRtcConnectionConnected) return false;
+          slint::invoke_from_event_loop([this, id = view.session->remote_id_, slot, target] {
+            auto* stream = FindStreamView(id);
+            if (!stream || GetForegroundWindow() != target) return;
+            if (slot < 0 && stream->window->window().win32_hwnd() == target &&
+                !stream->window->get_local_input_active()) {
+              NextControlCenterDisplay(*stream, slot);
+            } else if (const auto it = stream->display_windows.find(slot);
+                       it != stream->display_windows.end() && it->second.window->window().win32_hwnd() == target &&
+                       !it->second.window->get_local_input_active()) {
+              NextControlCenterDisplay(*stream, slot);
+            }
+          });
+          return true;
+        };
+        for (auto& [_, view] : ui_->streams) {
+          if (view.Visible() && view.window->window().win32_hwnd() == target &&
+              !view.window->get_local_input_active()) return request(view, -1);
+          for (auto& [slot, display] : view.display_windows) {
+            const auto& native = display.window->window();
+            if (native.is_visible() && !native.is_minimized() && native.win32_hwnd() == target &&
+                !display.window->get_local_input_active()) return request(view, slot);
+          }
+        }
+        return false;
+      })) {
     LOG_WARN("Could not install the window keyboard message hook");
   }
 #endif
@@ -3379,7 +3459,9 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
       [this, window = slint::ComponentWeakHandle(stream), session = view.session,
        pending = std::weak_ptr<DropBatch>{}](const slint::SharedString& path) mutable {
         const auto target = window.lock();
-        if (!target || (*target)->get_modal_visible() || (*target)->get_fullscreen_transitioning() ||
+        if (!target || (*target)->get_modal_visible() ||
+            ((*target)->get_control_center_enabled() && (*target)->get_local_input_active()) ||
+            (*target)->get_fullscreen_transitioning() ||
             !session->stream_window_open_ || session->view_only_ ||
             session->closing_ ||
             session->connection_status_ != MiniRtcConnectionStatus::MiniRtcConnectionConnected)
@@ -3419,7 +3501,9 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
           batch = std::make_shared<DropBatch>(DropBatch{screen_x, screen_y, {}});
           pending = batch;
           slint::invoke_from_event_loop([this, window, session, batch, message] {
-            if (session->closing_ || session->view_only_ || !session->stream_window_open_ || !window.lock() ||
+            auto target = window.lock();
+            if (session->closing_ || session->view_only_ || !session->stream_window_open_ || !target ||
+                ((*target)->get_control_center_enabled() && (*target)->get_local_input_active()) ||
                 FindRemoteSession(session->remote_id_) != session) return;
             const auto error = [window, message] {
               slint::invoke_from_event_loop([window, message] {
@@ -3467,7 +3551,24 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     NotifyVideoFrameReady(*view.session);
 #endif
   });
-  stream->on_lock_and_disconnect([this, &view] { RequestDisconnectLock(view); });
+  stream->on_lock_and_disconnect([this, &view] {
+#if defined(_WIN32)
+    if (!view.window->get_disconnect_lock_pending()) view.disconnect_origin.reset();
+#endif
+    RequestDisconnectLock(view);
+  });
+#if defined(_WIN32)
+  stream->on_center_opened([this, &view] {
+    if (controlled_remote_id_ == view.session->remote_id_ && ui_->input_display < 0 &&
+        ui_->gallery_control_id.empty()) ReleaseControl(true);
+    EndGameMouse(view);
+    EndSensitivityCapture(view);
+    SyncControlCenter(view, true);
+  });
+  stream->on_center_command([this, &view](int action, int value) {
+    OnControlCenterCommand(view, -1, action, value);
+  });
+#endif
   stream->on_disconnect([this, &view] {
     if (FindRemoteSession(view.session->remote_id_) == view.session)
       DisconnectSession(view.session->remote_id_);
@@ -3876,8 +3977,13 @@ void GuiApplication::Tick() {
     if (ui_->input_display < 0) {
       focused_stream->window->invoke_toggle_fullscreen();
     } else {
+#if defined(_WIN32)
+      OnControlCenterCommand(*focused_stream, ui_->input_display,
+                             static_cast<int>(CenterAction::Fullscreen), 0);
+#else
       auto& window = focused_stream->display_windows.at(ui_->input_display).window->window();
       window.set_fullscreen(!window.is_fullscreen());
+#endif
     }
   }
 #if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
@@ -4851,7 +4957,7 @@ void GuiApplication::SetStreamKeyboardFocus(StreamView& view, bool focused, int 
   }
   auto& window = display ? display->window() : view.window->window();
   const bool visible = window.is_visible() && !window.is_minimized();
-  const bool local_ui = !display && view.window->get_local_input_active();
+  const bool local_ui = display ? display->get_local_input_active() : view.window->get_local_input_active();
   focused = focused && visible && props->stream_window_open_ && !props->closing_ && !local_ui &&
       props->connection_status_ == MiniRtcConnectionConnected &&
       (!display || (display->get_control_enabled() &&
@@ -5192,6 +5298,7 @@ void GuiApplication::InitializeStreamWindow(StreamView& view) {
 #endif
 #if defined(_WIN32)
   stream->set_windows_titlebar(true);
+  stream->set_control_center_enabled(true);
   stream->set_fullscreen_shortcut_label("Ctrl+Alt+F");
 #elif defined(__APPLE__)
   stream->set_fullscreen_shortcut_label("Globe+F");
@@ -5315,6 +5422,18 @@ void GuiApplication::BindDisplayWindowInput(StreamView& view, int slot) {
 #endif
 #if defined(_WIN32)
   window->set_windows_titlebar(true);
+  window->set_control_center_enabled(true);
+  RegisterFontAwesome(window->window());
+  window->on_center_opened([this, &view, slot] {
+    SetStreamKeyboardFocus(view, false, slot);
+    EndGameMouse(view);
+    EndSensitivityCapture(view);
+    SyncControlCenter(view, true);
+  });
+  window->on_center_command([this, &view, slot](int action, int value) {
+    OnControlCenterCommand(view, slot, action, value);
+  });
+  window->on_toggle_microphone([&view] { view.window->invoke_toggle_microphone(); });
 #elif defined(__linux__) && !defined(__OHOS__)
   window->window().set_xdg_app_id("crossdesk-remote-control");
   window->set_custom_titlebar(view.window->get_custom_titlebar());
@@ -5344,7 +5463,10 @@ void GuiApplication::BindDisplayWindowInput(StreamView& view, int slot) {
     if (kind == slint::PointerEventKind::Cancel) {
       if (controlled_remote_id_ == view.session->remote_id_ && ui_->input_display == slot)
         ReleasePressedMouseButtons();
-    } else if (AcceptStreamInput(view, slot)) {
+    } else if (AcceptStreamInput(view, slot) &&
+               (kind != slint::PointerEventKind::Up ||
+                !view.display_windows.at(slot).window->get_control_center_enabled() ||
+                ui_->pressed_mouse_buttons.count(static_cast<int>(button)))) {
       SendPointerInput(static_cast<int>(button), static_cast<int>(kind), x, y, shift);
     }
   });
@@ -5440,6 +5562,11 @@ void GuiApplication::SyncDisplayWindows(StreamView& view) {
     if (display.window->get_windows_titlebar() && native.win32_hwnd() &&
         !ConfigureWindowsStreamTitlebar(display.window))
       display.window->set_windows_titlebar(false);
+    display.window->set_fullscreen_top_padding(
+        display.fullscreen.Update(native.win32_hwnd(), native.is_fullscreen()));
+    const bool foreground = !native.is_minimized() && native.win32_hwnd() &&
+        GetForegroundWindow() == native.win32_hwnd();
+    display.window->set_window_active(foreground);
 #endif
 #endif
     auto& frame = *display.frame;
@@ -5527,6 +5654,10 @@ void GuiApplication::SyncStreamDisplayTabs(StreamView& view, bool connected) {
   }
   displays.reserve(display_info.size());
   tab_labels.reserve(display_info.size());
+#if defined(_WIN32)
+  view.center_display_names.clear();
+  view.center_display_names.reserve(display_info.size());
+#endif
   for (size_t index = 0; index < display_info.size(); ++index) {
     const auto& name = display_info[index].name;
     auto full_name = UiText(localization::FormatDisplayLabel(index, name, localization_language_index_));
@@ -5534,6 +5665,9 @@ void GuiApplication::SyncStreamDisplayTabs(StreamView& view, bool connected) {
         ? localization::Literal("虚拟屏", localization_language_index_)
         : localization::display_screen[localization_language_index_];
     auto tab_label = UiText(type + " " + std::to_string(index + 1));
+#if defined(_WIN32)
+    view.center_display_names.push_back(full_name);
+#endif
     if (auto detached = view.display_windows.find(int(index)); detached != view.display_windows.end()) {
       auto& window = detached->second.window;
       window->set_remote_cursor_display_width(display_info[index].width);
@@ -5600,6 +5734,294 @@ void GuiApplication::SyncStreamDisplayTabs(StreamView& view, bool connected) {
   stream->set_selected_display(selected);
 }
 
+#if defined(_WIN32)
+void GuiApplication::SyncControlCenter(StreamView& view, bool immediate) {
+  auto& stream = view.window;
+  const auto& strings = stream->global<ui::StreamStrings>();
+  const auto literal = [this](const char* key) {
+    return UiText(localization::Literal(key, localization_language_index_));
+  };
+  const bool connected = view.session->connection_status_ == MiniRtcConnectionConnected;
+  const auto since = view.session->connected_since_ms_.load();
+  const auto clock = std::chrono::steady_clock::now();
+  const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(clock.time_since_epoch()).count();
+  const int64_t seconds = connected && since > 0 ? std::max<int64_t>(0, now - since) / 1000 : -1;
+  if (view.center_seconds != seconds) {
+    view.center_seconds = seconds;
+    view.center_summary = "—";
+    if (seconds >= 0) {
+      const auto two_digits = [](int64_t value) {
+        return (value < 10 ? "0" : "") + std::to_string(value);
+      };
+      auto elapsed = two_digits(seconds / 60 % 60) + ":" + two_digits(seconds % 60);
+      if (seconds >= 3600) elapsed = std::to_string(seconds / 3600) + ":" + elapsed;
+      auto rtt = view.session->net_traffic_stats_.SmoothedRttMs(clock);
+      auto network = rtt ? (*rtt < 1 ? "<1 ms" : std::to_string(int(std::lround(*rtt))) + " ms") : "—";
+      view.center_summary = UiText(network + " · " + elapsed);
+    }
+  }
+  const bool rebuild = immediate || clock >= view.center_next_update;
+  if (rebuild) view.center_next_update = clock + 100ms;
+
+  const auto sync = [&](const auto& target, CenterMenuModel& center, int slot) {
+    if (const auto hwnd = target->window().win32_hwnd()) {
+      const bool enable_next = connected && view.center_display_names.size() > 1 &&
+                               !target->get_local_input_active();
+      if (enable_next != (GetPropW(hwnd, kNextStreamDisplayEnabled) != nullptr)) {
+        if (enable_next) SetPropW(hwnd, kNextStreamDisplayEnabled, reinterpret_cast<HANDLE>(1));
+        else RemovePropW(hwnd, kNextStreamDisplayEnabled);
+      }
+    }
+    target->set_center_device_name(view.center_device_name);
+    target->set_center_connection_summary(view.center_summary);
+    target->set_center_can_open_display(stream->get_display_windows_supported());
+    if (!target->get_control_center_open() || !rebuild) return;
+    const bool detached = slot >= 0;
+    center.Init();
+    if (!target->get_control_center_pages()) target->set_control_center_pages(center.pages);
+    std::array<std::vector<ui::ControlCenterRow>, kPageCount> pages;
+    using A = CenterAction;
+    const auto add = [&](CenterPage page, slint::SharedString label, A action = A::None,
+                         bool enabled = false, int value = 0, slint::SharedString note = {},
+                         bool checked = false, bool toggle = false, bool danger = false) {
+      pages[page].push_back({std::move(label), std::move(note), static_cast<int>(action),
+                             value, 0, enabled, checked, toggle, danger, false, false});
+    };
+    const auto group = [&](CenterPage page, slint::SharedString label) {
+      add(kRoot, std::move(label), A::None, true, 0, {}, false, false, page == kExit);
+      pages[kRoot].back().page = page;
+      add(page, literal("返回"), A::Back, true);
+    };
+    group(kDisplays, literal("显示屏"));
+    group(kVideo, literal("画质"));
+    group(kWindow, literal("窗口"));
+    group(kSound, literal("声音"));
+    group(kSecurity, literal("安全"));
+    group(kInput, literal("外设 / 输入"));
+    group(kTools, literal("工具"));
+    pages[kRoot].push_back({.separator = true});
+    add(kRoot, target->get_fullscreen_enabled() ? strings.get_exit_fullscreen() : strings.get_fullscreen(),
+        A::Fullscreen, true, 0, "Ctrl+Alt+F");
+    group(kExit, literal("退出远控"));
+    const int selected = detached ? slot : view.session->selected_display_.load();
+    for (int i = 0; i < static_cast<int>(view.center_display_names.size()); ++i) {
+      const bool is_detached = view.display_windows.contains(i);
+      add(kDisplays, view.center_display_names[i], A::Display, connected, i,
+          is_detached ? literal("已分窗") : slint::SharedString{}, i == selected, true);
+      if (!is_detached) add(kDisplays, strings.get_open_display_window(), A::OpenDisplay,
+          stream->get_display_windows_supported(), i);
+    }
+    add(kDisplays, literal("切换下一个屏幕"), A::NextDisplay,
+        connected && view.center_display_names.size() > 1, 0, "Ctrl+Alt+→");
+
+    const bool video_enabled = stream->get_video_settings_enabled();
+    add(kVideo, strings.get_video_quality());
+    const std::array qualities{strings.get_quality_low(), strings.get_quality_medium(), strings.get_quality_high()};
+    for (int i = 0; i < static_cast<int>(qualities.size()); ++i)
+      add(kVideo, qualities[i], A::Quality, video_enabled, i, {}, stream->get_video_quality_index() == i, true);
+    add(kVideo, strings.get_frame_rate());
+    for (int i = 0; i < static_cast<int>(kVideoFrameRates.size()); ++i)
+      add(kVideo, UiText(std::to_string(kVideoFrameRates[i]) + " FPS"), A::Rate,
+          video_enabled && (kVideoFrameRates[i] <= 60 || stream->get_high_frame_rate_supported()),
+          i, {}, stream->get_frame_rate_index() == i, true);
+    add(kVideo, strings.get_adaptation_policy());
+    const std::array priorities{strings.get_priority_frame_rate(), strings.get_priority_quality(), strings.get_priority_balanced()};
+    for (int i = 0; i < static_cast<int>(priorities.size()); ++i)
+      add(kVideo, priorities[i], A::Policy, video_enabled, i, {}, stream->get_adaptation_policy_index() == i, true);
+    if (!video_enabled) add(kVideo, strings.get_video_settings_unavailable());
+    if (!stream->get_video_settings_feedback().empty()) add(kVideo, stream->get_video_settings_feedback());
+    add(kVideo, literal("当前编解码"));
+    add(kVideo, strings.get_stats_encoder() + ": " + stream->get_stats_encoder());
+    add(kVideo, strings.get_stats_decoder() + ": " + stream->get_stats_decoder());
+
+    add(kWindow, strings.get_remote_resolution());
+    if (detached) add(kWindow, literal("请在主远控窗口调整"));
+    else {
+      for (size_t i = 0; i < view.resolution_model->row_count(); ++i) {
+        const auto mode = view.resolution_model->row_data(i);
+        if (mode) add(kWindow, *mode, A::Resolution, stream->get_remote_resolution_enabled(),
+                      static_cast<int>(i), {}, stream->get_remote_resolution_index() == static_cast<int>(i), true);
+      }
+      if (!stream->get_remote_resolution_feedback().empty()) add(kWindow, stream->get_remote_resolution_feedback());
+    }
+    add(kWindow, literal("自适应分辨率"), A::AutoFit, !detached && stream->get_auto_fit_available(),
+        0, {}, !detached && stream->get_auto_fit_enabled(), true);
+    add(kWindow, strings.get_view_only(), A::ViewOnly, connected, 0, {}, stream->get_view_only(), true);
+    add(kWindow, stream->get_stats_visible() ? strings.get_hide_stats() : strings.get_show_stats(),
+        A::Stats, connected, 0, {}, stream->get_stats_visible(), true);
+    if (detached) add(kWindow, literal("关闭此分窗"), A::CloseDisplay, true);
+
+    add(kSound, literal("播放远端声音"), A::Audio, connected, 0, {}, stream->get_audio_enabled(), true);
+    add(kSound, literal("共享麦克风"), A::Microphone,
+        stream->get_microphone_visible() && !stream->get_microphone_pending() && !stream->get_view_only(),
+        0, {}, stream->get_microphone_active(), true);
+    if (stream->get_microphone_visible()) add(kSound, stream->get_microphone_tooltip());
+    add(kSecurity, stream->get_privacy_active() ? strings.get_privacy_disable() : strings.get_privacy_enable(),
+        A::Privacy, stream->get_privacy_can_toggle(), 0, {}, stream->get_privacy_active(), true);
+    add(kSecurity, stream->get_privacy_status_text());
+
+    add(kInput, strings.get_game_mode(), A::Game, !detached && stream->get_game_mouse_available(),
+        0, {}, stream->get_game_mode_enabled(), true);
+    if (detached) add(kInput, literal("请在主远控窗口调整"));
+    const auto gains = [&](slint::SharedString title, A action, float percent) {
+      add(kInput, title, action, true, int(percent), UiText(std::to_string(int(percent)) + "%"));
+      pages[kInput].back().adjustable = true;
+    };
+    gains(strings.get_mouse_sensitivity(), A::MouseGain, stream->get_mouse_sensitivity_percent());
+    gains(strings.get_wheel_sensitivity(), A::WheelGain, stream->get_wheel_sensitivity_percent());
+    if (!stream->get_sensitivity_error().empty()) add(kInput, stream->get_sensitivity_error());
+    if (stream->get_swap_macos_ctrl_cmd_visible())
+      add(kInput, strings.get_swap_macos_ctrl_cmd(), A::Modifiers, connected, 0, {}, stream->get_swap_macos_ctrl_cmd(), true);
+    add(kInput, stream->get_clipboard_enabled() ? strings.get_clipboard_disable() : strings.get_clipboard_enable(),
+        A::Clipboard, connected && stream->get_clipboard_globally_enabled() && !stream->get_view_only(),
+        0, {}, stream->get_clipboard_enabled() && stream->get_clipboard_globally_enabled(), true);
+    if (!stream->get_clipboard_globally_enabled()) add(kInput, strings.get_clipboard_global_off());
+    if (!stream->get_clipboard_save_error().empty()) add(kInput, stream->get_clipboard_save_error());
+    add(kTools, strings.get_select_file(), A::Files, connected && !stream->get_view_only());
+
+    const bool pending = stream->get_disconnect_lock_pending();
+    pages[kExit].clear();
+    add(kExit, strings.get_cancel(), A::Cancel, !pending);
+    add(kExit, strings.get_confirm_disconnect());
+    add(kExit, strings.get_disconnect_description());
+    if (stream->get_automatic_disconnect_lock()) add(kExit, strings.get_automatic_lock_description());
+    if (stream->get_other_controllers_connected()) add(kExit, strings.get_other_controllers());
+    if (stream->get_disconnect_lock_failed()) add(kExit, strings.get_lock_unconfirmed());
+    if (pending) add(kExit, strings.get_requesting_lock());
+    add(kExit, strings.get_disconnect(), A::Disconnect, !pending, 0, {}, false, false, true);
+    if (stream->get_manual_disconnect_lock())
+      add(kExit, literal("断开并本次锁屏"), A::DisconnectLock,
+          !pending && !stream->get_other_controllers_connected(), 0, {}, false, false, true);
+
+    for (size_t i = 0; i < pages.size(); ++i)
+      ui::UpdateModelRows(*center.rows[i], std::move(pages[i]));
+  };
+  stream->set_center_label(literal("控制中心"));
+  sync(stream, view.center, -1);
+  for (auto& [slot, display] : view.display_windows) {
+    auto& window = display.window;
+    window->set_center_label(stream->get_center_label());
+    window->set_microphone_visible(stream->get_microphone_visible());
+    window->set_microphone_active(stream->get_microphone_active());
+    window->set_microphone_pending(stream->get_microphone_pending());
+    window->set_microphone_tooltip(stream->get_microphone_tooltip());
+    window->set_session_modal_visible(stream->get_modal_visible());
+    window->set_disconnect_lock_pending(stream->get_disconnect_lock_pending());
+    window->set_stats_visible(stream->get_stats_visible());
+    window->set_stats_rows(view.stats_model);
+    sync(window, display.center, slot);
+  }
+}
+
+bool GuiApplication::NextControlCenterDisplay(StreamView& view, int slot) {
+  const auto count = static_cast<int>(view.center_display_names.size());
+  if (count <= 1 || view.session->connection_status_ != MiniRtcConnectionConnected) return false;
+  const int current = slot >= 0 ? slot : view.session->selected_display_.load();
+  OnControlCenterCommand(view, slot, static_cast<int>(CenterAction::Display), (current + 1) % count);
+  return true;
+}
+
+void GuiApplication::OnControlCenterCommand(StreamView& view, int slot, int action, int value) {
+  auto& stream = view.window;
+  const auto found = view.display_windows.find(slot);
+  if (slot >= 0 && found == view.display_windows.end()) return;
+  auto* detached = slot >= 0 ? &found->second : nullptr;
+  if (view.session->closing_ || stream->get_modal_visible()) return;
+  const auto close = [&] {
+    if (detached) detached->window->invoke_close_control_center();
+    else stream->invoke_close_control_center();
+  };
+  const auto set_page = [&](int page) {
+    if (detached) detached->window->set_control_center_page(page);
+    else stream->set_control_center_page(page);
+  };
+  const auto change_video = [&](int quality, int rate, int policy) {
+    if (stream->get_video_settings_enabled()) stream->invoke_change_video_settings(quality, rate, policy);
+  };
+  const auto command = static_cast<CenterAction>(action);
+  switch (command) {
+    case CenterAction::Back: set_page(kRoot); break;
+    case CenterAction::Cancel: close(); break;
+    case CenterAction::NextDisplay: NextControlCenterDisplay(view, slot); break;
+    case CenterAction::Display:
+    case CenterAction::OpenDisplay: {
+      if (value < 0 || value >= static_cast<int>(view.center_display_names.size())) return;
+      close();
+      if (auto display = view.display_windows.find(value); display != view.display_windows.end()) {
+        auto& native = display->second.window->window();
+        native.set_minimized(false);
+        SetForegroundWindow(native.win32_hwnd());
+      } else if (const auto tab = std::find(view.tab_displays.begin(), view.tab_displays.end(), value);
+                 tab != view.tab_displays.end()) {
+        const int index = static_cast<int>(tab - view.tab_displays.begin());
+        if (command == CenterAction::OpenDisplay) stream->invoke_open_display_window(index);
+        else {
+          stream->invoke_switch_display(index);
+          if (detached) {
+            stream->window().set_minimized(false);
+            SetForegroundWindow(stream->window().win32_hwnd());
+          }
+        }
+      }
+      break;
+    }
+    case CenterAction::Quality: change_video(value, stream->get_frame_rate_index(), stream->get_adaptation_policy_index()); break;
+    case CenterAction::Rate: change_video(stream->get_video_quality_index(), value, stream->get_adaptation_policy_index()); break;
+    case CenterAction::Policy: change_video(stream->get_video_quality_index(), stream->get_frame_rate_index(), value); break;
+    case CenterAction::Resolution: if (!detached) stream->invoke_change_remote_resolution(value); break;
+    case CenterAction::AutoFit: if (!detached) stream->invoke_toggle_auto_fit(); break;
+    case CenterAction::ViewOnly: stream->invoke_toggle_mouse_control(); break;
+    case CenterAction::Stats: stream->invoke_toggle_stats(); break;
+    case CenterAction::CloseDisplay: if (detached) { close(); detached->Hide(); } break;
+    case CenterAction::Audio: stream->invoke_toggle_audio(); break;
+    case CenterAction::Microphone: stream->invoke_toggle_microphone(); break;
+    case CenterAction::Privacy: stream->invoke_toggle_privacy(); break;
+    case CenterAction::Game: if (!detached) { close(); stream->invoke_toggle_game_mode(); } break;
+    case CenterAction::MouseGain:
+    case CenterAction::WheelGain: {
+      int mouse = int(stream->get_mouse_sensitivity_percent());
+      int wheel = int(stream->get_wheel_sensitivity_percent());
+      auto& gain = command == CenterAction::MouseGain ? mouse : wheel;
+      gain = std::clamp(value, 10, 500);
+      stream->invoke_save_input_sensitivity(mouse, wheel);
+      break;
+    }
+    case CenterAction::Modifiers: stream->invoke_save_swap_macos_ctrl_cmd(!stream->get_swap_macos_ctrl_cmd()); break;
+    case CenterAction::Clipboard: stream->invoke_toggle_clipboard(); break;
+    case CenterAction::Files: close(); stream->invoke_select_file(); break;
+    case CenterAction::Fullscreen: {
+      close();
+      if (!detached) {
+        stream->invoke_toggle_fullscreen();
+      } else {
+        auto& window = detached->window;
+        auto& native = window->window();
+        const bool enter = !native.is_fullscreen();
+        if (!enter) window->set_fullscreen_top_padding(detached->fullscreen.Update(native.win32_hwnd(), false));
+        native.set_fullscreen(enter);
+        window->set_fullscreen_enabled(enter);
+        if (enter) window->set_fullscreen_top_padding(detached->fullscreen.Update(native.win32_hwnd(), true));
+        native.request_redraw();
+      }
+      break;
+    }
+    case CenterAction::Disconnect:
+      if (!stream->get_disconnect_lock_pending()) { close(); stream->invoke_disconnect(); }
+      return;
+    case CenterAction::DisconnectLock:
+      if (!stream->get_disconnect_lock_pending()) {
+        view.disconnect_origin.reset();
+        if (detached) view.disconnect_origin.emplace(detached->window);
+        RequestDisconnectLock(view);
+      }
+      break;
+    case CenterAction::None: return;
+  }
+  SyncControlCenter(view, true);
+}
+#endif
+
+
 void GuiApplication::SyncStreamWindow(StreamView& view) {
   SyncSessionUnlock(view);
   auto& stream = view.window;
@@ -5609,6 +6031,7 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   if (view.endpoint_window_number > 1) title += " #" + std::to_string(view.endpoint_window_number);
   stream->set_session_title(UiText(title));
 #if _WIN32
+  view.center_device_name = UiText(name.empty() ? view.endpoint : name);
   ConfigureWindowsStreamTaskbar(stream->window().win32_hwnd());
   ConfigureWindowsWindowIcons(stream->window().win32_hwnd());
 #elif defined(__APPLE__)
@@ -5714,6 +6137,14 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   }
   if (lock_result == false) {
     stream->set_disconnect_lock_failed(true);
+#if defined(_WIN32)
+    const auto origin = std::exchange(view.disconnect_origin, {});
+    if (auto detached = origin ? origin->lock() : std::nullopt;
+        detached && (*detached)->window().is_visible()) {
+      (*detached)->invoke_open_control_center(kExit);
+      SyncControlCenter(view, true);
+    } else
+#endif
     stream->invoke_open_disconnect_menu();
   }
 #ifndef __OHOS__
@@ -6010,6 +6441,9 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
             : std::to_string(static_cast<int>(std::lround(*display_rtt))) + " ms";
   }
   stream->set_stats_connection_latency(UiText(connection_latency));
+#if defined(_WIN32)
+  SyncControlCenter(view);
+#endif
   if (refresh_latency) {
     LOG_DEBUG("Latency stats: remote={} video_ms={} video_samples={} video_endpoint={} "
               "rtt_raw_ms={} rtt_display_ms={}",

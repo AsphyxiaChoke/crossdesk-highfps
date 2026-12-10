@@ -18,7 +18,8 @@ class WindowFullscreenShortcut {
  public:
   ~WindowFullscreenShortcut();
   bool Start(std::function<bool(HWND)> request,
-             std::function<void(const MSG&)> observe_release = {});
+             std::function<void(const MSG&)> observe_release = {},
+             std::function<bool(HWND)> next_display = {});
   void SetDeskHubCapsLockHandler(std::function<bool(HWND, bool, bool)> handler);
   bool InProgress(HWND window) const {
     // The release might have gone to another application during a focus change.
@@ -32,6 +33,8 @@ class WindowFullscreenShortcut {
   HHOOK hook_ = nullptr;
   HWND target_ = nullptr;
   WindowsFullscreenShortcut shortcut_;
+  WindowsFullscreenShortcut next_display_shortcut_{VK_RIGHT};
+  std::function<bool(HWND)> next_display_;
   std::function<bool(HWND)> request_;
   std::function<void(const MSG&)> observe_release_;
   std::function<bool(HWND, bool, bool)> deskhub_caps_lock_;

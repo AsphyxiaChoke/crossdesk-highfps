@@ -13,15 +13,20 @@
 
 namespace crossdesk {
 
+// 消息只传递本地窗口的请求，由现有消息钩子在 GUI 线程验证和处理。
+inline constexpr UINT kNextStreamDisplayMessage = WM_APP + 0x2c7;
+inline constexpr wchar_t kNextStreamDisplayEnabled[] = L"CrossDesk.NextStreamDisplay";
+
 class WindowsFullscreenShortcut {
  public:
-  bool InProgress() const { return owns_f_; }
+  explicit WindowsFullscreenShortcut(int trigger = 'F') : trigger_(trigger) {}
+  bool InProgress() const { return owns_trigger_; }
   bool AltGrHeld() const { return altgr_; }
 
   void Reset(bool inherited_altgr = false) {
     left_ctrl_time_.reset();
     altgr_ = inherited_altgr;
-    owns_f_ = false;
+    owns_trigger_ = false;
   }
 
   template <typename Held, typename Request>
@@ -33,9 +38,9 @@ class WindowsFullscreenShortcut {
     left_ctrl_time_.reset();
     if (key == VK_LCONTROL && down && !repeat) left_ctrl_time_ = time;
 
-    if (key != 'F') return false;
-    if (owns_f_) {
-      if (!down) owns_f_ = false;
+    if (key != trigger_) return false;
+    if (owns_trigger_) {
+      if (!down) owns_trigger_ = false;
       return true;
     }
     if (!down || repeat || altgr_) return false;
@@ -43,14 +48,15 @@ class WindowsFullscreenShortcut {
         !(held(VK_LMENU) || held(VK_RMENU)) ||
         held(VK_LSHIFT) || held(VK_RSHIFT) || held(VK_LWIN) || held(VK_RWIN))
       return false;
-    owns_f_ = request();
-    return owns_f_;
+    owns_trigger_ = request();
+    return owns_trigger_;
   }
 
  private:
+  int trigger_;
   std::optional<DWORD> left_ctrl_time_;
   bool altgr_ = false;
-  bool owns_f_ = false;
+  bool owns_trigger_ = false;
 };
 
 }  // namespace crossdesk

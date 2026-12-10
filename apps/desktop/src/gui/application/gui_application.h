@@ -130,6 +130,11 @@ private:
   void SyncStreamDisplayTabs(StreamView& view, bool connected);
   void SyncDisplayWindows(StreamView& view);
   void BindDisplayWindowInput(StreamView& view, int slot);
+#if defined(_WIN32)
+  void SyncControlCenter(StreamView& view, bool immediate = false);
+  void OnControlCenterCommand(StreamView& view, int slot, int action, int value);
+  bool NextControlCenterDisplay(StreamView& view, int slot);
+#endif
   bool SwitchStreamDisplay(StreamView& view, int slot);
   void SyncSessionUnlock(StreamView& view);
   void SyncStreamCursor(StreamView& view);

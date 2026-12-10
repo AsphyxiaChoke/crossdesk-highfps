@@ -125,6 +125,95 @@ bool VerifyStreamPopups(RenderTestPlatform& platform) {
                "Closing local menus must restore remote input");
 }
 
+template <typename Window>
+bool VerifyControlCenter(RenderTestPlatform& platform, Window& window, int width) {
+  using namespace crossdesk::ui;
+  auto& screen = *platform.adapter;
+  window->window().set_size(slint::LogicalSize({float(width), 460}));
+  window->set_control_center_enabled(true);
+  window->set_windows_titlebar(true);
+  window->show();
+  const auto model = [](auto rows) {
+    return ControlCenterPage{std::make_shared<slint::VectorModel<ControlCenterRow>>(std::move(rows))};
+  };
+  std::vector<ControlCenterPage> pages(9);
+  pages[0] = model(std::vector<ControlCenterRow>{
+      {.label = "Displays", .page = 1, .enabled = true},
+      {.label = "End remote session", .page = 8, .enabled = true, .danger = true}});
+  pages[1] = model(std::vector<ControlCenterRow>{
+      {.label = "Select display", .action = 1, .value = 2, .enabled = true}});
+  pages[8] = model(std::vector<ControlCenterRow>{
+      {.label = "Cancel", .action = 2, .enabled = true},
+      {.label = "Disconnect and lock", .action = 3, .enabled = true, .danger = true}});
+  window->set_control_center_pages(
+      std::make_shared<slint::VectorModel<ControlCenterPage>>(std::move(pages)));
+  int down = 0, up = 0, scroll = 0, keys = 0, switched = 0, lock = 0, open_count = 0;
+  window->on_center_opened([&] { ++open_count; });
+  window->on_pointer_input([&](auto, auto kind, auto...) {
+    if (kind == slint::PointerEventKind::Down) ++down;
+    if (kind == slint::PointerEventKind::Up) ++up;
+  });
+  window->on_scroll_input([&](auto...) { ++scroll; });
+  window->on_key_input([&](auto...) { ++keys; });
+  window->on_center_command([&](int action, int value) {
+    if (action == 1 && value == 2) ++switched;
+    if (action == 3) ++lock;
+    window->invoke_close_control_center();
+  });
+  screen.Settle(3);
+  const float right = window->get_windows_right_end();
+  const float width_menu = std::min(244.0f, float(width) - 16);
+  const float main_x = std::clamp(right - width_menu, 8.0f, float(width) - width_menu - 8);
+  const bool side = main_x >= 282;
+  const float child_x = side ? main_x - 40 : 30;
+  const float row_y = window->get_video_area_top() + 6 + 5 + 17;
+  screen.Click(right - 20, 15);
+  if (!Check(window->get_control_center_open() && window->get_local_input_active(),
+             "The titlebar button must open the local menu")) return false;
+  screen.Click(main_x + 30, row_y);
+  if (!Check(window->get_control_center_page() == 1, "Click must enter the display submenu")) return false;
+  screen.Click(child_x, row_y, 4);
+  if (!Check(switched == 1 && !window->get_control_center_open(), "A submenu row must act once")) return false;
+
+  window->invoke_open_control_center(0);
+  screen.Settle(3);
+  screen.Click(main_x + 30, row_y + 34);
+  if (!Check(window->get_control_center_page() == 8 && lock == 0,
+             "Entering the exit page cannot disconnect")) return false;
+  screen.Click(child_x, row_y + 34, 4);
+  if (!Check(lock == 1 && !window->get_control_center_open(), "Lock confirmation must act once")) return false;
+  window->invoke_open_control_center(8);
+  window->set_disconnect_lock_pending(true);
+  screen.Settle(3);
+  screen.Key(slint::platform::key_codes::Escape);
+  if (!Check(window->get_control_center_open() && lock == 1 && keys == 0,
+             "Pending lock must keep Escape local without dismissing or acting again")) return false;
+  window->set_disconnect_lock_pending(false);
+  screen.Settle(3);
+  window->window().dispatch_key_press_event(slint::platform::key_codes::Escape);
+  if (!Check(window->get_control_center_open(), "Escape must consume its down before dismissal")) return false;
+  window->window().dispatch_key_release_event(slint::platform::key_codes::Escape);
+  screen.Settle(3);
+  if (!Check(!window->get_control_center_open() && open_count == 3 && keys == 0,
+             "Escape must dismiss once without forwarding either edge")) return false;
+
+  const slint::LogicalPosition outside({float(width) / 2, 420});
+  for (auto button : {slint::PointerEventButton::Left, slint::PointerEventButton::Right,
+                      slint::PointerEventButton::Middle}) {
+    window->invoke_open_control_center(0);
+    screen.Settle(3);
+    window->window().dispatch_pointer_scroll_event(outside, 0, -60);
+    window->window().dispatch_pointer_press_event(outside, button);
+    window->window().dispatch_pointer_release_event(outside, button);
+    screen.Settle(3);
+    if (!Check(!window->get_control_center_open(), "An outside gesture must dismiss on release")) return false;
+  }
+  if (!Check(down == 0 && up == 0 && keys == 0 && scroll == 0,
+             "Local menu input must not reach the peer")) return false;
+  screen.Click(float(width) / 2, 420);
+  return Check(down == 1 && up == 1, "The next video click must deliver a matching down and up");
+}
+
 bool VerifyWorkbenchPopups(RenderTestPlatform& platform) {
   auto main = CreateMainWindow();
   auto& screen = *platform.adapter;
@@ -396,5 +485,14 @@ int main() {
   if (!VerifyServerPanel(*backend)) return 4;
   if (!VerifyAutostartSettings(*backend)) return 5;
   if (!VerifyUpdateRecovery(*backend)) return 6;
+  {
+    auto stream = crossdesk::ui::StreamWindow::create();
+    if (!VerifyControlCenter(*backend, stream, 1024)) return 7;
+  }
+  {
+    auto display = crossdesk::ui::DisplayWindow::create();
+    display->set_control_enabled(true);
+    if (!VerifyControlCenter(*backend, display, 340)) return 8;
+  }
   std::cout << "Slint popup rendering and local input passed.\n";
 }

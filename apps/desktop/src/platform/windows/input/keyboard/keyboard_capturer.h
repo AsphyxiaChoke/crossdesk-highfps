@@ -71,6 +71,7 @@ class PlatformKeyboardCapturer final : public KeyboardCapturer {
   bool alternate_hook_ = false;
   WindowsRawKeyboardGuard raw_keyboard_guard_;
   WindowsFullscreenShortcut fullscreen_shortcut_;
+  WindowsFullscreenShortcut next_display_shortcut_{VK_RIGHT};
   HHOOK retired_hook_ = nullptr;
   std::array<bool, 256> local_keys_down_{};
   std::array<CapturedKeyPress<DWORD>, 256> captured_keys_{};
@@ -78,6 +79,7 @@ class PlatformKeyboardCapturer final : public KeyboardCapturer {
   HKL dead_key_layout_ = nullptr;
   bool caps_lock_ = false;
   CapturedKeyPress<DWORD> fullscreen_press_{};
+  CapturedKeyPress<DWORD> next_display_press_{};
   std::thread capture_thread_;
   DWORD capture_thread_id_ = 0;
   bool capture_start_complete_ = false;

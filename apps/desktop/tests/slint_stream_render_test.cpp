@@ -403,5 +403,58 @@ int main() {
   stream->set_host_cursor(position);
   tick();
   if (red(mx, my)) return 1;
+  for (auto test : {true, false}) {
+    const auto check_center = [&](const auto& window, TestWindow& wnd) {
+      using namespace crossdesk::ui;
+      window->set_control_center_enabled(true);
+      window->set_windows_titlebar(true);
+      window->set_fullscreen_enabled(false);
+      auto entries = std::make_shared<slint::VectorModel<ControlCenterRow>>(
+          std::vector<ControlCenterRow>{{.label = "Displays", .page = 1, .enabled = true}});
+      window->set_control_center_pages(std::make_shared<slint::VectorModel<ControlCenterPage>>(
+          std::vector<ControlCenterPage>{{entries}}));
+      wnd.Render();
+      const int x = int(window->get_windows_right_end()) - 130;
+      const int y = int(window->get_video_area_top()) + 10;
+      const auto sample = [&] { return wnd.pixels[y * 1280 + x]; };
+      const auto before = sample();
+      window->invoke_open_control_center(0);
+      wnd.Render();
+      const auto light = sample();
+      window->template global<ControlCenterTheme>().set_surface(slint::Color::from_argb_uint8(255, 32, 37, 44));
+      wnd.Render();
+      const auto dark = sample();
+      window->invoke_close_control_center();
+      wnd.Render();
+      const auto after = sample();
+      if (light.r < 240 || dark.r != 32 || before.r != after.r || before.g != after.g || before.b != after.b) {
+        std::cerr << "Control Center surface at " << x << ',' << y << " red samples: "
+                  << int(before.r) << '/' << int(light.r) << '/' << int(dark.r)
+                  << '/' << int(after.r) << '\n';
+        return false;
+      }
+      window->set_fullscreen_enabled(true);
+      wnd.Render();
+      const auto top = window->get_video_area_top();
+      slint::platform::update_timers_and_animations();
+      wnd.Render();
+      window->window().dispatch_pointer_move_event(slint::LogicalPosition({600, 2}));
+      for (int frame = 0; frame < 12; ++frame) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(16));
+        slint::platform::update_timers_and_animations();
+        wnd.Render();
+      }
+      if (window->get_windows_right_end() <= 0 || top != window->get_video_area_top()) {
+        std::cerr << "Fullscreen bar end=" << window->get_windows_right_end()
+                  << ", video top before/after=" << top << '/' << window->get_video_area_top() << '\n';
+        return false;
+      }
+      return true;
+    };
+    if (!(test ? check_center(stream, adapter) : check_center(detached, display_adapter))) {
+      std::cerr << "Control Center must repaint in both themes and keep fullscreen video geometry stable\n";
+      return 1;
+    }
+  }
   std::cout << "Stream stats and cursor retained-buffer rendering passed.\n";
 }

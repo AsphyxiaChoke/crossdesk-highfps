@@ -48,6 +48,21 @@ void ApplyTitlebarTheme(HWND window, const auto& stream) {
   theme.set_high_contrast(high_contrast);
   const BOOL dark = !high_contrast && ReadSetting(kPersonalize, L"AppsUseLightTheme").value_or(1) == 0;
   DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
+  const auto& menu = stream.template global<ui::ControlCenterTheme>();
+  menu.set_surface(ToColor(high_contrast ? GetSysColor(COLOR_MENU)
+                                        : dark ? RGB(32, 37, 44) : RGB(255, 255, 255)));
+  menu.set_text(ToColor(high_contrast ? GetSysColor(COLOR_MENUTEXT)
+                                     : dark ? RGB(238, 242, 246) : RGB(23, 32, 51)));
+  menu.set_secondary(ToColor(high_contrast ? GetSysColor(COLOR_MENUTEXT)
+                                          : dark ? RGB(170, 180, 192) : RGB(102, 112, 133)));
+  menu.set_border(ToColor(high_contrast ? GetSysColor(COLOR_WINDOWFRAME)
+                                       : dark ? RGB(59, 69, 81) : RGB(225, 230, 238)));
+  menu.set_danger(ToColor(high_contrast ? GetSysColor(COLOR_MENUTEXT)
+                                       : dark ? RGB(255, 139, 128) : RGB(180, 35, 24)));
+  menu.set_selection(ToColor(high_contrast ? GetSysColor(COLOR_HIGHLIGHT)
+                                            : dark ? RGB(58, 71, 91) : RGB(232, 239, 248)));
+  menu.set_selection_text(ToColor(high_contrast ? GetSysColor(COLOR_HIGHLIGHTTEXT)
+                                                 : dark ? RGB(238, 242, 246) : RGB(23, 32, 51)));
   if (high_contrast) {
     theme.set_active_background(ToColor(GetSysColor(COLOR_ACTIVECAPTION)));
     theme.set_active_text(ToColor(GetSysColor(COLOR_CAPTIONTEXT)));
@@ -171,8 +186,13 @@ LRESULT HitTest(HWND window, const auto& stream, const auto& bar,
     if (left) return HTLEFT;
     if (right) return HTRIGHT;
   }
-  if (point.y < bar.height && point.x >= std::ceil(stream.get_windows_tabs_width() * scale))
-    return HTCAPTION;
+  if (point.y < bar.height) {
+    // 右侧操作与 DWM 按钮采用同一逻辑到物理像素比例。
+    if (point.x >= std::floor(stream.get_windows_right_start() * scale) &&
+        point.x < std::ceil(stream.get_windows_right_end() * scale)) return HTCLIENT;
+    if (stream.get_control_center_open()) return HTCLIENT;
+    if (point.x >= std::ceil(stream.get_windows_tabs_width() * scale)) return HTCAPTION;
+  }
   return HTCLIENT;
 }
 
@@ -261,6 +281,7 @@ bool ConfigureWindowsStreamTitlebar(const slint::ComponentHandle<Window>& stream
   if (!GetWindowSubclass(window, TitlebarProc<Window>, kTitlebarSubclassId, &data)) {
     if (IsIconic(window) || (GetWindowLongW(window, GWL_STYLE) & WS_CAPTION) != WS_CAPTION)
       return true;
+    ApplyTitlebarTheme(window, *stream);
     const DWORD ex_style = GetWindowLongW(window, GWL_EXSTYLE);
     auto bar = std::make_unique<Titlebar<Window>>(slint::ComponentWeakHandle(stream), !(ex_style & kCaptionEdge));
     data = reinterpret_cast<DWORD_PTR>(bar.get());
@@ -270,7 +291,6 @@ bool ConfigureWindowsStreamTitlebar(const slint::ComponentHandle<Window>& stream
       ResetCaptionFrame<Window>(window);
       return false;
     }
-    ApplyTitlebarTheme(window, *stream);
     ApplyCaptionColor(window, *stream, GetActiveWindow() == window);
   }
   auto* bar = reinterpret_cast<Titlebar<Window>*>(data);

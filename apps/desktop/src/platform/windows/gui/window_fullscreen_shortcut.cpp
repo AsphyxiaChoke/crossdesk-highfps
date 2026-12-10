@@ -16,11 +16,13 @@ WindowFullscreenShortcut::~WindowFullscreenShortcut() {
 }
 
 bool WindowFullscreenShortcut::Start(std::function<bool(HWND)> request,
-                                    std::function<void(const MSG&)> observe_release) {
+                                    std::function<void(const MSG&)> observe_release,
+                                    std::function<bool(HWND)> next_display) {
   if (active_) return false;
   hook_ = SetWindowsHookExW(WH_GETMESSAGE, Filter, nullptr, GetCurrentThreadId());
   if (!hook_) return false;
   request_ = std::move(request);
+  next_display_ = std::move(next_display);
   observe_release_ = std::move(observe_release);
   active_ = this;
   return true;
@@ -44,6 +46,10 @@ LRESULT CALLBACK WindowFullscreenShortcut::Filter(int code, WPARAM removal, LPAR
 }
 
 bool WindowFullscreenShortcut::Consume(const MSG& message) {
+  if (message.message == kNextStreamDisplayMessage) {
+    if (next_display_) next_display_(message.hwnd);
+    return true;
+  }
   const bool down = message.message == WM_KEYDOWN || message.message == WM_SYSKEYDOWN;
   if (!down && message.message != WM_KEYUP && message.message != WM_SYSKEYUP) return false;
   if (static_cast<ULONG_PTR>(GetMessageExtraInfo()) == kInjectedKeyboardInputMarker) return false;
@@ -57,11 +63,20 @@ bool WindowFullscreenShortcut::Consume(const MSG& message) {
       deskhub_caps_lock_(message.hwnd, down, repeat)) return true;
   if (key == VK_CONTROL) key = (flags & KF_EXTENDED) ? VK_RCONTROL : VK_LCONTROL;
   if (key == VK_MENU) key = (flags & KF_EXTENDED) ? VK_RMENU : VK_LMENU;
-  if (target_ != message.hwnd || (key == 'F' && down && !repeat && shortcut_.InProgress())) {
+  if (target_ != message.hwnd) {
+    target_ = message.hwnd;
+    next_display_shortcut_.Reset(held(VK_LCONTROL) && held(VK_RMENU));
+    shortcut_.Reset(held(VK_LCONTROL) && held(VK_RMENU));
+  }
+  if (key == VK_RIGHT && down && !repeat && next_display_shortcut_.InProgress())
+    next_display_shortcut_.Reset(held(VK_LCONTROL) && held(VK_RMENU));
+  if (key == 'F' && down && !repeat && shortcut_.InProgress()) {
     // Focus may have moved to another process, taking the previous key-up.
     target_ = message.hwnd;
     shortcut_.Reset(held(VK_LCONTROL) && held(VK_RMENU));
   }
+  if (next_display_shortcut_.Handle(key, down, repeat, message.time, held,
+          [&] { return next_display_ && next_display_(message.hwnd); })) return true;
   return shortcut_.Handle(key, down, repeat, message.time, held,
                           [&] { return request_(message.hwnd); });
 }
