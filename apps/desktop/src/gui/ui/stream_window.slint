@@ -428,6 +428,7 @@ component DisplayTabs inherits Rectangle {
     in property <length> window-width;
     in property <int> selected;
     in property <bool> can-open;
+    in property <bool> actions-enabled: true;
     in property <string> open-tooltip;
     in property <bool> windows-titlebar;
     in property <bool> simple-open-icon;
@@ -472,14 +473,16 @@ component DisplayTabs inherits Rectangle {
                 border-width: self.current && self.contrast-highlight ? 1px : 0px;
                 border-color: self.tab-text;
                 accessible-role: button;
+                accessible-enabled: root.actions-enabled;
                 accessible-label: self.full-name;
-                accessible-action-default => { root.select(index); }
+                accessible-action-default => { if root.actions-enabled { root.select(index); } }
                 label := Text {
                     x: 10px; width: parent.width - self.x - (root.labels.length > 1 ? 29px : 10px);
                     height: parent.height; text: short-label;
                     vertical-alignment: center; font-size: 13px; color: parent.tab-text;
                 }
                 tab-touch := TouchArea {
+                    enabled: root.actions-enabled;
                     x: 0px;
                     width: parent.width - (root.labels.length > 1 ? 28px : 0px);
                     changed has-hover => {
@@ -501,10 +504,10 @@ component DisplayTabs inherits Rectangle {
                     background: self.hovered && !self.contrast-outline ? parent.tab-text.with-alpha(0.18) : transparent;
                     private property <color> icon-color: parent.tab-text;
                     accessible-role: button;
-                    accessible-enabled: root.can-open;
+                    accessible-enabled: root.can-open && root.actions-enabled;
                     accessible-label: StreamStrings.open-display-window + " · " + parent.full-name;
                     accessible-description: root.can-open ? StreamStrings.display-window-quality-hint : root.open-tooltip;
-                    accessible-action-default => { if root.can-open { root.open(index); } }
+                    accessible-action-default => { if root.can-open && root.actions-enabled { root.open(index); } }
                     if root.simple-open-icon: Text {
                         text: "+"; color: parent.icon-color;
                         font-size: 15px; horizontal-alignment: center; vertical-alignment: center;
@@ -517,6 +520,7 @@ component DisplayTabs inherits Rectangle {
                         stroke-width: 1.4px;
                     }
                     open-touch := TouchArea {
+                        enabled: root.actions-enabled;
                         mouse-cursor: root.can-open ? pointer : default;
                         changed has-hover => {
                             if self.has-hover {
@@ -548,6 +552,7 @@ component StreamTitlebar inherits Rectangle {
     in property <bool> quick-display-visible;
     in property <bool> control-center-enabled;
     in property <bool> control-center-open;
+    in property <bool> business-actions-enabled: true;
     in property <bool> fullscreen;
     in property <string> device-name;
     in property <string> connection-summary;
@@ -558,10 +563,11 @@ component StreamTitlebar inherits Rectangle {
     in property <string> microphone-tooltip;
     out property <length> right-start: root.control-center-enabled && root.visible ? right-actions.x : 0px;
     out property <length> right-end: root.control-center-enabled && root.visible ? right-actions.x + right-actions.width : 0px;
-    out property <length> center-anchor: right-actions.x + right-actions.width;
+    out property <length> center-anchor: right-actions.x + center-button.x + center-button.width;
     out property <bool> hovered: caption-hover.has-hover || action-hover.has-hover
-        || mic-button.hovered || center-button.hovered || quick-display.hovered;
-    out property <bool> focused: center-button.focused || mic-button.focused || quick-display.focused;
+        || mic-button.hovered || center-button.hovered || quick-display.hovered || fullscreen-minimize.hovered;
+    out property <bool> focused: center-button.focused || mic-button.focused
+        || quick-display.focused || fullscreen-minimize.focused;
     callback open-center;
     callback open-displays;
     callback toggle-microphone;
@@ -630,6 +636,7 @@ component StreamTitlebar inherits Rectangle {
         width: 22px; height: min(25px, parent.height);
         label: "+"; tooltip: StreamStrings.open-display-window;
         text-color: root.caption-text;
+        enabled: root.business-actions-enabled;
         activate => { root.open-displays(); }
     }
     summary := Text {
@@ -642,7 +649,8 @@ component StreamTitlebar inherits Rectangle {
     right-actions := Rectangle {
         visible: root.control-center-enabled;
         z: 103;
-        width: center-button.width + (mic-button.visible ? mic-button.width + 4px : 0px);
+        property <length> minimize-space: fullscreen-minimize.visible ? fullscreen-minimize.width + 4px : 0px;
+        width: center-button.width + (mic-button.visible ? mic-button.width + 4px : 0px) + self.minimize-space;
         x: max(0px, parent.width - (root.windows-titlebar && !root.fullscreen ? root.windows-buttons-width : 0px) - 6px - self.width);
         height: parent.height;
         action-hover := TouchArea { }
@@ -655,19 +663,28 @@ component StreamTitlebar inherits Rectangle {
             x: 0px; y: (parent.height - self.height) / 2;
             width: 27px; height: min(25px, parent.height);
             toggle: true; selected: root.microphone-active;
-            enabled: root.microphone-enabled;
+            enabled: root.business-actions-enabled && root.microphone-enabled;
             activate => { root.toggle-microphone(); }
         }
         center-button := ControlCenterButton {
             label: root.center-label;
             text-color: root.caption-text;
-            x: parent.width - self.width; y: (parent.height - self.height) / 2;
+            x: parent.width - parent.minimize-space - self.width; y: (parent.height - self.height) / 2;
             width: min(max(58px, self.preferred-width), max(58px, root.width
                 - (root.windows-titlebar && !root.fullscreen ? root.windows-buttons-width : 0px)
-                - (mic-button.visible ? 37px : 6px)));
+                - (mic-button.visible ? 37px : 6px) - parent.minimize-space));
             height: min(25px, parent.height);
             selected: root.control-center-open; expanded: root.control-center-open;
+            enabled: root.business-actions-enabled;
             activate => { root.open-center(); }
+        }
+        fullscreen-minimize := ControlCenterButton {
+            visible: root.fullscreen && root.control-center-enabled;
+            label: "—"; tooltip: StreamStrings.window-minimize;
+            text-color: root.caption-text;
+            width: 27px; height: min(25px, parent.height);
+            x: parent.width - self.width; y: (parent.height - self.height) / 2;
+            activate => { root.minimize-stream-window(); }
         }
     }
     title-tabs := DisplayTabs {
@@ -686,9 +703,10 @@ component StreamTitlebar inherits Rectangle {
         window-width: root.width;
         selected: root.selected-display;
         can-open: root.display-windows-supported;
+        actions-enabled: root.business-actions-enabled;
         open-tooltip: root.display-window-tooltip;
-        select(index) => { root.activate-display-tab(index, false); }
-        open(index) => { root.activate-display-tab(index, true); }
+        select(index) => { if root.business-actions-enabled { root.activate-display-tab(index, false); } }
+        open(index) => { if root.business-actions-enabled { root.activate-display-tab(index, true); } }
     }
 }
 
@@ -719,7 +737,7 @@ export component DisplayWindow inherits Window {
     in-out property <bool> control-center-open;
     in-out property <int> control-center-page;
     private property <bool> fullscreen-bar-visible;
-    private property <length> center-bar-height: root.windows-caption-height;
+    private property <length> center-bar-height: root.fullscreen-enabled ? 32px : root.windows-caption-height;
     out property <length> windows-right-start: titlebar.right-start;
     out property <length> windows-right-end: titlebar.right-end;
     callback center-command(int, int);
@@ -754,8 +772,11 @@ export component DisplayWindow inherits Window {
     in property <bool> stats-visible;
     in property <[NetworkStatsRow]> stats-rows;
     in property <bool> session-modal-visible;
+    in property <string> session-modal-message;
+    in property <string> session-modal-open-main-label;
     in property <bool> disconnect-lock-pending;
     callback toggle-microphone;
+    callback show-main-stream;
     out property <bool> local-input-active: center-overlay.blocking || root.session-modal-visible;
     changed session-modal-visible => {
         if self.session-modal-visible { root.fullscreen-bar-visible = false; root.close-control-center(); }
@@ -853,6 +874,7 @@ export component DisplayWindow inherits Window {
             open-displays => { root.open-control-center(1); }
             control-center-enabled: root.control-center-enabled;
             control-center-open: root.control-center-open;
+            business-actions-enabled: !root.session-modal-visible;
             fullscreen: root.fullscreen-enabled;
             device-name: root.center-device-name;
             connection-summary: root.center-connection-summary;
@@ -896,6 +918,34 @@ export component DisplayWindow inherits Window {
             dismiss => { root.close-control-center(); }
             run(action, value) => { root.center-command(action, value); }
             set-page(page) => { root.control-center-page = page; }
+        }
+        if root.control-center-enabled && root.session-modal-visible: Rectangle {
+            z: 102;
+            width: min(400px, parent.width - 16px);
+            x: (parent.width - self.width) / 2;
+            y: root.titlebar-height + 8px;
+            height: notice.preferred-height;
+            background: ControlCenterTheme.surface;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: ControlCenterTheme.border;
+            TouchArea { scroll-event(event) => { accept } }
+            notice := VerticalLayout {
+                padding: 12px; spacing: 6px;
+                Text {
+                    text: root.session-modal-message;
+                    color: ControlCenterTheme.text;
+                    wrap: word-wrap;
+                    accessible-role: text;
+                    accessible-label: self.text;
+                }
+                ControlCenterButton {
+                    label: root.session-modal-open-main-label;
+                    width: min(self.preferred-width, parent.width - 24px);
+                    height: 28px;
+                    activate => { root.show-main-stream(); }
+                }
+            }
         }
         if root.control-center-enabled && root.stats-visible: Rectangle {
             z: 98;
@@ -998,7 +1048,7 @@ export component StreamWindow inherits Window {
     in-out property <bool> control-center-open;
     in-out property <int> control-center-page;
     private property <bool> fullscreen-bar-visible;
-    private property <length> center-bar-height: root.windows-caption-height;
+    private property <length> center-bar-height: root.fullscreen-enabled ? 32px : root.windows-caption-height;
     out property <length> windows-right-start: titlebar.right-start;
     out property <length> windows-right-end: titlebar.right-end;
     callback center-command(int, int);
@@ -1091,7 +1141,11 @@ export component StreamWindow inherits Window {
     in-out property <int> selected-display: 0;
     in property <bool> mouse-control-enabled: true;
     in property <bool> game-mouse-available;
-    in property <bool> game-mouse-active;
+    in-out property <bool> game-mouse-active;
+    public function start-game-mouse-capture() {
+        root.fullscreen-bar-visible = false;
+        root.game-mouse-active = true;
+    }
     in property <bool> game-mode-enabled;
     callback toggle-game-mode;
     callback capture-game-mouse(length, length);
@@ -1830,7 +1884,7 @@ export component StreamWindow inherits Window {
 
         titlebar := StreamTitlebar {
             visible: root.titlebar-height > 0px || (root.control-center-enabled && root.fullscreen-enabled
-                && root.fullscreen-bar-visible);
+                && root.fullscreen-bar-visible && !root.game-mouse-active);
             width: parent.width; height: root.fullscreen-enabled ? root.center-bar-height : root.titlebar-height;
             z: 101;
             fullscreen-revealed: root.fullscreen-bar-visible;
@@ -1838,6 +1892,7 @@ export component StreamWindow inherits Window {
             open-displays => { root.open-control-center(1); }
             control-center-enabled: root.control-center-enabled;
             control-center-open: root.control-center-open;
+            business-actions-enabled: !root.modal-visible;
             fullscreen: root.fullscreen-enabled;
             device-name: root.center-device-name;
             connection-summary: root.center-connection-summary;

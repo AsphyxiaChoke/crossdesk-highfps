@@ -26,6 +26,7 @@ class CapturedKeyboardQueue {
   struct Batch {
     std::vector<Event> events;
     bool resync = false;
+    bool escape_pressed = false;
     PressedKeys pressed;
   };
 
@@ -33,6 +34,7 @@ class CapturedKeyboardQueue {
     std::lock_guard lock(mutex_);
     UpdatePressedKey(pressed_, {input.key_code, input.scan_code, input.extended},
                      input.is_down);
+    if (input.key_code == 0x1b && input.is_down) escape_pressed_ = true;
     Enqueue({input, {}});
   }
 
@@ -41,10 +43,12 @@ class CapturedKeyboardQueue {
     Enqueue({{}, std::move(text)});
   }
 
-  Batch Drain() {
+  Batch Drain(bool only_for_escape = false) {
     std::lock_guard lock(mutex_);
+    if (only_for_escape && !escape_pressed_) return {};
     Batch batch;
     batch.resync = resync_;
+    batch.escape_pressed = std::exchange(escape_pressed_, false);
     if (resync_) batch.pressed = pressed_;
     batch.events.swap(events_);
     resync_ = false;
@@ -55,6 +59,7 @@ class CapturedKeyboardQueue {
     std::lock_guard lock(mutex_);
     events_.clear();
     resync_ = false;
+    escape_pressed_ = false;
     pressed_.clear();
   }
 
@@ -74,6 +79,7 @@ class CapturedKeyboardQueue {
   std::mutex mutex_;
   std::vector<Event> events_;
   bool resync_ = false;
+  bool escape_pressed_ = false;
   PressedKeys pressed_;
 };
 

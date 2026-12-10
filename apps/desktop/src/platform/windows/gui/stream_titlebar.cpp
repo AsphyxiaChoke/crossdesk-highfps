@@ -128,10 +128,20 @@ bool UpdateFrame(HWND window, const auto& stream, auto& bar) {
   const DWORD style = GetWindowLongW(window, GWL_STYLE);
   const DWORD frame_style = style & (WS_CAPTION | WS_THICKFRAME | WS_MAXIMIZE);
   const UINT dpi = GetDpiForWindow(window);
-  if (dpi == bar.dpi && frame_style == bar.frame_style) return true;
+  // 全屏不缓存标题栏几何；还原后重新读取 DWM 按钮的位置。
+  if ((style & WS_CAPTION) != WS_CAPTION) {
+    if (bar.height == 0) return true;
+    MARGINS margins{};
+    if (FAILED(DwmExtendFrameIntoClientArea(window, &margins))) return false;
+    bar.height = 0;
+    bar.dpi = 0;
+    return true;
+  }
+  const float scale = stream.window().scale_factor();
+  const bool scale_matches = std::abs(scale - dpi / 96.0f) < 0.01f;
+  if (dpi == bar.dpi && frame_style == bar.frame_style && scale_matches) return true;
   RECT frame{};
-  if ((style & WS_CAPTION) == WS_CAPTION &&
-      !AdjustWindowRectExForDpi(&frame, style, FALSE,
+  if (!AdjustWindowRectExForDpi(&frame, style, FALSE,
                                 GetWindowLongW(window, GWL_EXSTYLE) & ~kCaptionEdge, dpi))
     return false;
   // Winit extends the client to the window top when restored and to the work
@@ -140,18 +150,26 @@ bool UpdateFrame(HWND window, const auto& stream, auto& bar) {
   MARGINS margins{0, 0, height, 0};
   if (FAILED(DwmExtendFrameIntoClientArea(window, &margins))) return false;
   bar.height = height;
-  bar.dpi = dpi;
-  bar.frame_style = frame_style;
-  const float scale = stream.window().scale_factor();
+  if (!scale_matches) {
+    bar.dpi = 0;
+    return true;
+  }
   stream.set_windows_caption_height(height / scale);
   RECT buttons{}, outer{}, client{};
   POINT origin{};
   if (height && SUCCEEDED(DwmGetWindowAttribute(window, DWMWA_CAPTION_BUTTON_BOUNDS,
                                                &buttons, sizeof(buttons))) &&
-      buttons.right > buttons.left && GetWindowRect(window, &outer) &&
+      buttons.right > buttons.left && buttons.bottom > buttons.top && GetWindowRect(window, &outer) &&
       GetClientRect(window, &client) && ClientToScreen(window, &origin)) {
-    stream.set_windows_buttons_width((origin.x + client.right - outer.left - buttons.left) / scale);
+    const int reserved = origin.x + client.right - outer.left - buttons.left;
+    if (reserved > 0 && reserved <= client.right) {
+      stream.set_windows_buttons_width(reserved / scale);
+      bar.dpi = dpi;
+      bar.frame_style = frame_style;
+      return true;
+    }
   }
+  bar.dpi = 0;  // DWM/Slint 尚未同步到新布局时，下次轮询重测。
   return true;
 }
 
@@ -177,9 +195,10 @@ LRESULT HitTest(HWND window, const auto& stream, const auto& bar,
     if (PtInRect(&info.rgrect[5], screen)) return HTCLOSE;
   }
   if (!IsZoomed(window)) {
-    const int padding = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, bar.dpi);
-    const int x = GetSystemMetricsForDpi(SM_CXSIZEFRAME, bar.dpi) + padding;
-    const int y = GetSystemMetricsForDpi(SM_CYSIZEFRAME, bar.dpi) + padding;
+    const UINT dpi = GetDpiForWindow(window);
+    const int padding = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+    const int x = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + padding;
+    const int y = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + padding;
     const bool left = point.x < x, right = point.x >= client.right - x;
     if (point.y < y) return left ? HTTOPLEFT : right ? HTTOPRIGHT : HTTOP;
     if (point.y >= client.bottom - y) return left ? HTBOTTOMLEFT : right ? HTBOTTOMRIGHT : HTBOTTOM;

@@ -68,6 +68,24 @@ struct DisconnectLockRequest {
   }
 };
 
+// 失败结果与窗口可呈现的时机不同步；只有退出页成功打开才能消费。
+class DisconnectLockFailurePresentation {
+ public:
+  void Queue() { pending_ = true; }
+  void Reset() { pending_ = false; }
+  bool Pending() const { return pending_; }
+
+  template <typename Present>
+  bool TryPresent(bool modal, bool origin_available, Present&& present) {
+    if (!pending_ || modal || !present(origin_available)) return false;
+    Reset();
+    return true;
+  }
+
+ private:
+  bool pending_ = false;
+};
+
 }  // namespace crossdesk
 
 #endif

@@ -42,6 +42,9 @@
 
 #include "crossdesk_ui.h"
 #include "fa_solid_900.h"
+#if defined(_WIN32)
+#include "features/settings/control_center_frame_rates.h"
+#endif
 #include "features/about/about_catalog.h"
 #include "features/feedback/diagnostic_export.h"
 #include "features/file_transfer/transfer_notification_layout.h"
@@ -1311,6 +1314,8 @@ struct GuiApplication::StreamView {
   CenterMenuModel center;
   std::vector<slint::SharedString> center_display_names;
   std::optional<slint::ComponentWeakHandle<ui::DisplayWindow>> disconnect_origin;
+  DisconnectLockFailurePresentation disconnect_failure;
+  HWND disconnect_activation_attempt = nullptr;
   std::chrono::steady_clock::time_point center_next_update{};
   int64_t center_seconds = -2;
   slint::SharedString center_summary;
@@ -1318,6 +1323,12 @@ struct GuiApplication::StreamView {
 #endif
   enum class SensitivityCapture { Ready, Active, Unavailable, Handoff, HandoffInside, WarpedEdge };
   SensitivityCapture sensitivity_capture = SensitivityCapture::Ready;
+#if defined(_WIN32)
+  bool AllowsNextDisplay() const {
+    return NextStreamDisplayAllowed(window->get_game_mouse_active(),
+                                    sensitivity_capture == SensitivityCapture::Active);
+  }
+#endif
   std::optional<VideoEdge> sensitivity_exit_edge;
   PointerMotion sensitivity_motion;
   std::string endpoint;
@@ -2038,9 +2049,11 @@ void GuiApplication::InitializeUi() {
         return false;
       }, [this](const MSG& release) { devices_.ObserveWindowKeyRelease(release); },
       [this](HWND target) {
-        if (!ui_ || exit_ || !target || target != GetForegroundWindow()) return false;
+        if (!ui_ || exit_ || !target || target != GetForegroundWindow() ||
+            !NextStreamDisplayEnabled(target)) return false;
         const auto request = [this, target](StreamView& view, int slot) {
-          if (view.center_display_names.size() < 2 || view.window->get_modal_visible() ||
+          if (!view.AllowsNextDisplay() || view.center_display_names.size() < 2 ||
+              view.window->get_modal_visible() ||
               view.session->connection_status_ != MiniRtcConnectionConnected) return false;
           slint::invoke_from_event_loop([this, id = view.session->remote_id_, slot, target] {
             auto* stream = FindStreamView(id);
@@ -3098,13 +3111,24 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
       view.restore_game_mode = false;
       SaveStreamPreference(view, "game_mouse", false);
       EndGameMouse(view);
+      view.window->set_game_mode_enabled(false);
       return;
     }
-    if (!view.session->relative_mouse_supported_ || !AcceptStreamInput(view)) return;
+    if (!view.session->relative_mouse_supported_) return;
+#if defined(_WIN32)
+    if (!view.window->get_game_mouse_available() || view.window->get_modal_visible()) return;
+    if (controlled_remote_id_ == view.session->remote_id_ && ui_->input_display < 0 &&
+        ui_->gallery_control_id.empty()) {
+      ReleasePressedMouseButtons();
+      ResetPointerMotion();
+    }
+#else
+    if (!AcceptStreamInput(view)) return;
     ReleasePressedMouseButtons();
+    ResetPointerMotion();
+#endif
     view.window->invoke_reset_pressed_input();
     keyboard_.TakeEscapePress();
-    ResetPointerMotion();
     SaveStreamPreference(view, "game_mouse", true);
     view.window->set_game_mode_enabled(true);
   });
@@ -3113,14 +3137,23 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
         !view.session->relative_mouse_supported_) return;
     // Capture begins over the actual video, even with custom desktop pointer gain.
     if (!MapRemotePointer(*view.session, x, y, false)) return;
+#if defined(_WIN32)
+    UpdateNextDisplayShortcuts(view, true);
+#endif
     if (!view.window->window().set_relative_mouse_capture(true)) {
       EndGameMouse(view);
+#if defined(_WIN32)
+      UpdateNextDisplayShortcuts(view);
+#endif
       view.window->invoke_show_drop_error(UiText(localization::Literal(
           "无法捕获游戏鼠标", localization_language_index_)));
       return;
     }
+#if defined(_WIN32)
+    keyboard_.TakeEscapePress();
+#endif
     view.game_motion.Start();
-    view.window->set_game_mouse_active(true);
+    view.window->invoke_start_game_mouse_capture();
 #if defined(_WIN32)
     view.game_timer_period.emplace();
     if (!view.game_timer_period->active())
@@ -3446,7 +3479,9 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     SaveStreamPreference(view, "audio", props->audio_capture_button_pressed_);
     SyncAudioPlayback();
   });
-  stream->on_toggle_microphone([this, &view] { ToggleMicrophone(view.session); });
+  stream->on_toggle_microphone([this, &view] {
+    if (!view.window->get_modal_visible()) ToggleMicrophone(view.session);
+  });
   stream->on_select_file([this, &view] {
     OpenFileManager(view.session->remote_id_);
   });
@@ -3552,9 +3587,6 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
 #endif
   });
   stream->on_lock_and_disconnect([this, &view] {
-#if defined(_WIN32)
-    if (!view.window->get_disconnect_lock_pending()) view.disconnect_origin.reset();
-#endif
     RequestDisconnectLock(view);
   });
 #if defined(_WIN32)
@@ -3576,6 +3608,10 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
   stream->on_pointer_input([this, &view](slint::PointerEventButton button,
                                         slint::PointerEventKind kind, float x,
                                         float y) {
+    const bool relative = view.window->get_game_mouse_active();
+#if defined(_WIN32)
+    if (relative && StopGameMouseForEscape(view)) return;
+#endif
     if (kind == slint::PointerEventKind::Cancel) {
       // Pointer capture can end while the same window still owns the keyboard.
       if (ui_->input_display < 0 && ui_->gallery_control_id.empty() &&
@@ -3585,7 +3621,6 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
       return;
     }
     const auto mouse_button = static_cast<int>(button);
-    const bool relative = view.window->get_game_mouse_active();
     const bool accepted = AcceptStreamInput(view);
     bool send = false;
     if (accepted && relative) {
@@ -3608,6 +3643,9 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
   });
   stream->on_scroll_input([this, &view](float dx, float dy, float x, float y) {
     const bool relative = view.window->get_game_mouse_active();
+#if defined(_WIN32)
+    if (relative && StopGameMouseForEscape(view)) return;
+#endif
     if (!AcceptStreamInput(view)) return;
     const bool send = relative ? FlushGameMouseMotion(view)
         : view.sensitivity_capture == StreamView::SensitivityCapture::Active
@@ -5434,6 +5472,8 @@ void GuiApplication::BindDisplayWindowInput(StreamView& view, int slot) {
     OnControlCenterCommand(view, slot, action, value);
   });
   window->on_toggle_microphone([&view] { view.window->invoke_toggle_microphone(); });
+  window->on_minimize_stream_window([&display] { display.window->window().set_minimized(true); });
+  window->on_show_main_stream([this, &view] { ShowStreamWindow(view.session); });
 #elif defined(__linux__) && !defined(__OHOS__)
   window->window().set_xdg_app_id("crossdesk-remote-control");
   window->set_custom_titlebar(view.window->get_custom_titlebar());
@@ -5764,14 +5804,6 @@ void GuiApplication::SyncControlCenter(StreamView& view, bool immediate) {
   if (rebuild) view.center_next_update = clock + 100ms;
 
   const auto sync = [&](const auto& target, CenterMenuModel& center, int slot) {
-    if (const auto hwnd = target->window().win32_hwnd()) {
-      const bool enable_next = connected && view.center_display_names.size() > 1 &&
-                               !target->get_local_input_active();
-      if (enable_next != (GetPropW(hwnd, kNextStreamDisplayEnabled) != nullptr)) {
-        if (enable_next) SetPropW(hwnd, kNextStreamDisplayEnabled, reinterpret_cast<HANDLE>(1));
-        else RemovePropW(hwnd, kNextStreamDisplayEnabled);
-      }
-    }
     target->set_center_device_name(view.center_device_name);
     target->set_center_connection_summary(view.center_summary);
     target->set_center_can_open_display(stream->get_display_windows_supported());
@@ -5812,7 +5844,7 @@ void GuiApplication::SyncControlCenter(StreamView& view, bool immediate) {
           stream->get_display_windows_supported(), i);
     }
     add(kDisplays, literal("切换下一个屏幕"), A::NextDisplay,
-        connected && view.center_display_names.size() > 1, 0, "Ctrl+Alt+→");
+        connected && view.AllowsNextDisplay() && view.center_display_names.size() > 1, 0, "Ctrl+Alt+→");
 
     const bool video_enabled = stream->get_video_settings_enabled();
     add(kVideo, strings.get_video_quality());
@@ -5820,10 +5852,11 @@ void GuiApplication::SyncControlCenter(StreamView& view, bool immediate) {
     for (int i = 0; i < static_cast<int>(qualities.size()); ++i)
       add(kVideo, qualities[i], A::Quality, video_enabled, i, {}, stream->get_video_quality_index() == i, true);
     add(kVideo, strings.get_frame_rate());
-    for (int i = 0; i < static_cast<int>(kVideoFrameRates.size()); ++i)
-      add(kVideo, UiText(std::to_string(kVideoFrameRates[i]) + " FPS"), A::Rate,
-          video_enabled && (kVideoFrameRates[i] <= 60 || stream->get_high_frame_rate_supported()),
-          i, {}, stream->get_frame_rate_index() == i, true);
+    const auto rates = ControlCenterFrameRates(stream->get_high_frame_rate_supported());
+    for (int i = 0; i < static_cast<int>(rates.size()); ++i) {
+      add(kVideo, UiText(std::to_string(rates[i]) + " FPS"), A::Rate,
+          video_enabled, i, {}, stream->get_frame_rate_index() == i, true);
+    }
     add(kVideo, strings.get_adaptation_policy());
     const std::array priorities{strings.get_priority_frame_rate(), strings.get_priority_quality(), strings.get_priority_balanced()};
     for (int i = 0; i < static_cast<int>(priorities.size()); ++i)
@@ -5860,7 +5893,8 @@ void GuiApplication::SyncControlCenter(StreamView& view, bool immediate) {
         A::Privacy, stream->get_privacy_can_toggle(), 0, {}, stream->get_privacy_active(), true);
     add(kSecurity, stream->get_privacy_status_text());
 
-    add(kInput, strings.get_game_mode(), A::Game, !detached && stream->get_game_mouse_available(),
+    add(kInput, strings.get_game_mode(), A::Game,
+        !detached && (stream->get_game_mouse_available() || stream->get_game_mode_enabled()),
         0, {}, stream->get_game_mode_enabled(), true);
     if (detached) add(kInput, literal("请在主远控窗口调整"));
     const auto gains = [&](slint::SharedString title, A action, float percent) {
@@ -5905,17 +5939,40 @@ void GuiApplication::SyncControlCenter(StreamView& view, bool immediate) {
     window->set_microphone_active(stream->get_microphone_active());
     window->set_microphone_pending(stream->get_microphone_pending());
     window->set_microphone_tooltip(stream->get_microphone_tooltip());
+    window->set_session_modal_message(literal("请在远控主窗口处理会话提示。"));
+    window->set_session_modal_open_main_label(literal("打开远控主窗口"));
     window->set_session_modal_visible(stream->get_modal_visible());
     window->set_disconnect_lock_pending(stream->get_disconnect_lock_pending());
     window->set_stats_visible(stream->get_stats_visible());
     window->set_stats_rows(view.stats_model);
     sync(window, display.center, slot);
   }
+  UpdateNextDisplayShortcuts(view);
+}
+
+void GuiApplication::UpdateNextDisplayShortcuts(StreamView& view, bool capture_starting) {
+  const bool allowed = !capture_starting && view.AllowsNextDisplay() && !view.session->closing_ &&
+      view.session->connection_status_ == MiniRtcConnectionConnected &&
+      view.center_display_names.size() > 1 && !view.window->get_modal_visible();
+  const auto update = [&](const auto& target) {
+    auto& window = target->window();
+    if (const auto hwnd = window.win32_hwnd()) {
+      const bool enable = allowed && window.is_visible() && !window.is_minimized() &&
+                          !target->get_local_input_active();
+      if (enable != NextStreamDisplayEnabled(hwnd)) {
+        if (enable) SetPropW(hwnd, kNextStreamDisplayEnabled, reinterpret_cast<HANDLE>(1));
+        else RemovePropW(hwnd, kNextStreamDisplayEnabled);
+      }
+    }
+  };
+  update(view.window);
+  for (auto& [_, display] : view.display_windows) update(display.window);
 }
 
 bool GuiApplication::NextControlCenterDisplay(StreamView& view, int slot) {
   const auto count = static_cast<int>(view.center_display_names.size());
-  if (count <= 1 || view.session->connection_status_ != MiniRtcConnectionConnected) return false;
+  if (!view.AllowsNextDisplay() || count <= 1 ||
+      view.session->connection_status_ != MiniRtcConnectionConnected) return false;
   const int current = slot >= 0 ? slot : view.session->selected_display_.load();
   OnControlCenterCommand(view, slot, static_cast<int>(CenterAction::Display), (current + 1) % count);
   return true;
@@ -6009,11 +6066,7 @@ void GuiApplication::OnControlCenterCommand(StreamView& view, int slot, int acti
       if (!stream->get_disconnect_lock_pending()) { close(); stream->invoke_disconnect(); }
       return;
     case CenterAction::DisconnectLock:
-      if (!stream->get_disconnect_lock_pending()) {
-        view.disconnect_origin.reset();
-        if (detached) view.disconnect_origin.emplace(detached->window);
-        RequestDisconnectLock(view);
-      }
+      if (!stream->get_disconnect_lock_pending()) RequestDisconnectLock(view, slot);
       break;
     case CenterAction::None: return;
   }
@@ -6138,14 +6191,10 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   if (lock_result == false) {
     stream->set_disconnect_lock_failed(true);
 #if defined(_WIN32)
-    const auto origin = std::exchange(view.disconnect_origin, {});
-    if (auto detached = origin ? origin->lock() : std::nullopt;
-        detached && (*detached)->window().is_visible()) {
-      (*detached)->invoke_open_control_center(kExit);
-      SyncControlCenter(view, true);
-    } else
-#endif
+    view.disconnect_failure.Queue();
+#else
     stream->invoke_open_disconnect_menu();
+#endif
   }
 #ifndef __OHOS__
   const bool game_mouse_available = visible && props->relative_mouse_supported_ &&
@@ -6153,20 +6202,26 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
       status == MiniRtcConnectionStatus::MiniRtcConnectionConnected;
   stream->set_game_mouse_available(game_mouse_available);
   // 恢复模式选项；光标只有在用户点击视频后才捕获。
-  if (view.restore_game_mode && game_mouse_available && AcceptStreamInput(view)) {
+  if (view.restore_game_mode && game_mouse_available
+#if !defined(_WIN32)
+      && AcceptStreamInput(view)
+#endif
+  ) {
     view.restore_game_mode = false;
     stream->set_game_mode_enabled(true);
   }
-  if (stream->get_game_mode_enabled()) {
+  if (
+#if defined(_WIN32)
+      stream->get_game_mouse_active()
+#else
+      stream->get_game_mode_enabled()
+#endif
+  ) {
     if (!game_mouse_available || !focus_on_stream_window_ || ui_->input_display >= 0 ||
         controlled_remote_id_ != props->remote_id_ || stream->get_local_input_active()) {
       EndGameMouse(view);
     }
-#if defined(_WIN32)
-    else if (!stream->get_game_mouse_active() && keyboard_.TakeEscapePress()) {
-      EndGameMouse(view);
-    }
-#else
+#if !defined(_WIN32)
     else {
       FlushGameMouseMotion(view);
     }
@@ -6443,6 +6498,38 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   stream->set_stats_connection_latency(UiText(connection_latency));
 #if defined(_WIN32)
   SyncControlCenter(view);
+  if (status != MiniRtcConnectionConnected) {
+    view.disconnect_failure.Reset();
+    view.disconnect_origin.reset();
+    view.disconnect_activation_attempt = nullptr;
+  } else if (view.disconnect_failure.Pending()) {
+    auto origin = view.disconnect_origin ? view.disconnect_origin->lock() : std::nullopt;
+    const bool origin_available = origin && (*origin)->window().is_visible() &&
+                                  (*origin)->window().win32_hwnd();
+    const auto open_exit = [&](const auto& target) {
+      auto& native = target->window();
+      const auto hwnd = native.win32_hwnd();
+      if (!hwnd || !native.is_visible()) return false;
+      if (hwnd != view.disconnect_activation_attempt) {
+        view.disconnect_activation_attempt = hwnd;
+        if (native.is_minimized()) native.set_minimized(false);
+        if (GetForegroundWindow() != hwnd && !SetForegroundWindow(hwnd)) {
+          FLASHWINFO flash{sizeof(flash), hwnd, FLASHW_TRAY, 3, 0};
+          FlashWindowEx(&flash);
+        }
+      }
+      if (native.is_minimized() || GetForegroundWindow() != hwnd) return false;
+      target->set_window_active(true);
+      target->invoke_open_control_center(kExit);
+      return target->get_control_center_open() && target->get_control_center_page() == kExit;
+    };
+    if (view.disconnect_failure.TryPresent(stream->get_modal_visible(), origin_available,
+          [&](bool detached) { return detached ? open_exit(*origin) : open_exit(stream); })) {
+      view.disconnect_origin.reset();
+      view.disconnect_activation_attempt = nullptr;
+      SyncControlCenter(view, true);
+    }
+  }
 #endif
   if (refresh_latency) {
     LOG_DEBUG("Latency stats: remote={} video_ms={} video_samples={} video_endpoint={} "
@@ -7941,7 +8028,7 @@ void GuiApplication::CloseDisconnectedSessions() {
   }
 }
 
-void GuiApplication::RequestDisconnectLock(StreamView& view) {
+void GuiApplication::RequestDisconnectLock(StreamView& view, int slot) {
   const auto& session = view.session;
   if (!session->peer_ || session->closing_ || session->view_only_ ||
       session->connection_status_ != MiniRtcConnectionConnected ||
@@ -7956,6 +8043,15 @@ void GuiApplication::RequestDisconnectLock(StreamView& view) {
     action.lock_request_id = next_disconnect_lock_request_;
     session->disconnect_lock_request_.Begin(action.lock_request_id);
   }
+#if defined(_WIN32)
+  view.disconnect_origin.reset();
+  if (const auto origin = view.display_windows.find(slot); origin != view.display_windows.end())
+    view.disconnect_origin.emplace(origin->second.window);
+  view.disconnect_failure.Reset();
+  view.disconnect_activation_attempt = nullptr;
+#else
+  (void)slot;
+#endif
   view.window->set_disconnect_lock_failed(false);
   view.window->set_disconnect_lock_pending(true);
   const auto message = action.to_json();
@@ -8045,8 +8141,14 @@ bool GuiApplication::PrepareSensitivityCapture(StreamView& view, VideoPoint loca
   }
   if (state == Capture::Ready && bounds->Contains(local) &&
       !stream->invoke_is_local_control_area(local.x, local.y)) {
+#if defined(_WIN32)
+    UpdateNextDisplayShortcuts(view, true);
+#endif
     if (!stream->window().set_relative_mouse_capture(true)) {
       state = Capture::Unavailable;
+#if defined(_WIN32)
+      UpdateNextDisplayShortcuts(view);
+#endif
     } else {
       keyboard_.TakeEscapePress();
       state = Capture::Active;
@@ -8102,6 +8204,9 @@ void GuiApplication::EndSensitivityCapture(StreamView& view, std::optional<Video
   view.sensitivity_exit_edge = placed ? edge : std::nullopt;
   stream->global<ui::RemoteCursor>().invoke_reset();
   stream->set_sensitivity_capture_active(false);
+#if defined(_WIN32)
+  UpdateNextDisplayShortcuts(view);
+#endif
   view.sensitivity_motion = {};
   if (placed) {
     if (edge) {
@@ -8237,8 +8342,14 @@ void GuiApplication::EndGameMouse(StreamView& view) {
   view.game_timer_period.reset();
 #endif
   view.game_motion.Stop();
-  if (!view.window->get_game_mode_enabled() && !view.window->get_game_mouse_active()) return;
+  if (!view.window->get_game_mouse_active()
+#if !defined(_WIN32)
+      && !view.window->get_game_mode_enabled()
+#endif
+  ) return;
+#if !defined(_WIN32)
   view.window->set_game_mode_enabled(false);
+#endif
   if (view.window->get_game_mouse_active()) {
     if (controlled_remote_id_ == view.session->remote_id_ && ui_->gallery_control_id.empty())
       ReleasePressedMouseButtons(true);
@@ -8246,17 +8357,38 @@ void GuiApplication::EndGameMouse(StreamView& view) {
 #ifndef __OHOS__
     view.window->window().set_relative_mouse_capture(false);
 #endif
+#if defined(_WIN32)
+    UpdateNextDisplayShortcuts(view);
+#endif
   }
   view.window->invoke_reset_pressed_input();
 }
 
+bool GuiApplication::StopGameMouseForEscape(StreamView& view) {
+#if defined(_WIN32)
+  // 原生钩子可能先于 16 ms Tick 收到 Esc；只在有 Esc 时提前按原顺序发送键盘队列。
+  const auto hwnd = view.window->window().win32_hwnd();
+  if (!hwnd || GetForegroundWindow() != hwnd || !focus_on_stream_window_ ||
+      ui_->input_display >= 0 || ui_->releasing_input || !ui_->gallery_control_id.empty() ||
+      controlled_remote_id_ != view.session->remote_id_) return false;
+  const bool queued_escape = devices_.DrainCapturedKeyboardInput(true);
+  const bool escape = keyboard_.TakeEscapePress();
+  if (!queued_escape && !escape) return false;
+#else
+  if (!keyboard_.TakeEscapePress()) return false;
+#endif
+  EndGameMouse(view);
+  return true;
+}
+
 bool GuiApplication::FlushGameMouseMotion(StreamView& view) {
 #ifndef __OHOS__
-  if (keyboard_.TakeEscapePress()) {
-    EndGameMouse(view);
-    return false;
-  }
+  if (StopGameMouseForEscape(view)) return false;
+#if defined(_WIN32)
+  if (!view.window->get_game_mouse_active()) return false;
+#else
   if (!view.window->get_game_mouse_active()) return true;
+#endif
   const float gain = config_center_->GetMouseSensitivityPercent() / 100.0f;
   if (view.game_motion.Flush(gain,
           [&view](double& x, double& y) {

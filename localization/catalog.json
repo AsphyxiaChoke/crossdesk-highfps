@@ -14,6 +14,34 @@
     "he"
   ],
   "strings": {
+    "请在远控主窗口处理会话提示。": {
+      "zh-Hans": "请在远控主窗口处理会话提示。",
+      "en": "Respond to the session prompt in the main remote control window.",
+      "ru": "Ответьте на запрос сеанса в главном окне удалённого управления.",
+      "zh-Hant": "請在遠端控制主視窗處理工作階段提示。",
+      "ja": "リモート操作のメインウィンドウでセッションの通知に対応してください。",
+      "ko": "원격 제어 기본 창에서 세션 알림을 처리하세요.",
+      "de": "Reagieren Sie im Hauptfenster der Fernsteuerung auf den Sitzungshinweis.",
+      "fr": "Répondez à l’invite de session dans la fenêtre principale de contrôle à distance.",
+      "es": "Responde al aviso de sesión en la ventana principal de control remoto.",
+      "pt-BR": "Responda ao aviso da sessão na janela principal do controle remoto.",
+      "tr": "Oturum bildirimini ana uzaktan denetim penceresinde yanıtlayın.",
+      "he": "יש להגיב להודעת החיבור בחלון הראשי של השליטה מרחוק."
+    },
+    "打开远控主窗口": {
+      "zh-Hans": "打开远控主窗口",
+      "en": "Open main remote control window",
+      "ru": "Открыть главное окно удалённого управления",
+      "zh-Hant": "開啟遠端控制主視窗",
+      "ja": "リモート操作のメインウィンドウを開く",
+      "ko": "원격 제어 기본 창 열기",
+      "de": "Hauptfenster der Fernsteuerung öffnen",
+      "fr": "Ouvrir la fenêtre principale de contrôle à distance",
+      "es": "Abrir la ventana principal de control remoto",
+      "pt-BR": "Abrir janela principal do controle remoto",
+      "tr": "Ana uzaktan denetim penceresini aç",
+      "he": "פתיחת החלון הראשי של השליטה מרחוק"
+    },
     "切换应用时进入画中画": {
       "zh-Hans": "切换应用时进入画中画",
       "en": "Enter Picture in Picture when switching apps",
@@ -18468,6 +18496,8 @@
       "退出远控",
       "已分窗",
       "切换下一个屏幕",
+      "请在远控主窗口处理会话提示。",
+      "打开远控主窗口",
       "当前编解码",
       "请在主远控窗口调整",
       "自适应分辨率",

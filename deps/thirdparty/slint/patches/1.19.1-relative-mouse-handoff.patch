@@ -34,7 +34,7 @@ diff --git a/internal/backends/winit/winitwindowadapter.rs b/internal/backends/w
 index 4afcf5e..9e01e35 100644
 --- a/internal/backends/winit/winitwindowadapter.rs
 +++ b/internal/backends/winit/winitwindowadapter.rs
-@@ -2077,28 +2077,48 @@ impl WindowAdapter for WinitWindowAdapter {
+@@ -2077,28 +2077,49 @@ impl WindowAdapter for WinitWindowAdapter {
  
      fn set_relative_mouse_capture(&self, enabled: bool) -> bool {
          use winit::window::CursorGrabMode;
@@ -90,6 +90,7 @@ index 4afcf5e..9e01e35 100644
 +            }
 +            handoff();
 +        }
++        self.shared_backend_data.relative_mouse_delta.take();
 +        owner.set(None);
 +        window.set_cursor_visible(true);
 +        released

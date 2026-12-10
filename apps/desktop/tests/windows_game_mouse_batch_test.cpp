@@ -1,4 +1,5 @@
 #include "gui/features/input/game_mouse_motion_batch.h"
+#include "gui/features/input/captured_keyboard_queue.h"
 #include "platform/windows/gui/scoped_high_res_timer_period.h"
 
 #include <algorithm>
@@ -70,6 +71,45 @@ MMRESULT WINAPI End(UINT period) {
   return TIMERR_NOERROR;
 }
 
+bool EscapeBeforeMouseTick() {
+  for (const char* edge : {"", "down", "wheel"}) {
+    crossdesk::CapturedKeyboardQueue keys;
+    Capture capture;
+    capture.batch.Start();
+    bool timer_running = true;
+    const int begins = begin_calls;
+    const int ends = end_calls;
+    std::optional<ScopedHighResTimerPeriod> period(std::in_place, Begin, End);
+    capture.pending_x = 11;
+    keys.Push({'A', true, 30, false});
+    if (keys.Drain(true).escape_pressed) return false;
+    keys.Push({VK_ESCAPE, true, 1, false});
+    keys.Push({VK_ESCAPE, false, 1, false});
+    const auto early = keys.Drain(true);
+    if (!early.escape_pressed || early.events.size() != 3 ||
+        early.events[0].key.key_code != 'A' ||
+        early.events[1].key.key_code != VK_ESCAPE || !early.events[1].key.is_down ||
+        early.events[2].key.key_code != VK_ESCAPE || early.events[2].key.is_down) return false;
+    // 无需等 16 ms Tick 即可走停止路径；晚到的鼠标回调不消耗批次。
+    timer_running = false;
+    period.reset();
+    capture.batch.Stop();
+    if (*edge) capture.Edge(edge);
+    else if (capture.Flush(1)) return false;
+    if (timer_running || period || end_calls != ends + 1 || begin_calls != begins + 1 ||
+        !capture.events.empty() || !keys.Drain().events.empty()) return false;
+  }
+  crossdesk::CapturedKeyboardQueue keys;
+  for (int i = 0; i < 513; ++i) keys.Push({'A', true, 30, false});
+  keys.Push({VK_ESCAPE, true, 1, false});
+  keys.Push({VK_ESCAPE, false, 1, false});
+  const auto overflow = keys.Drain(true);
+  if (!overflow.escape_pressed || !overflow.resync || !overflow.events.empty()) return false;
+  keys.Push({VK_ESCAPE, true, 1, false});
+  keys.Clear();
+  return !keys.Drain(true).escape_pressed;
+}
+
 bool Run() {
   auto capture = RunAtDpi(96);
   if (capture.output.size() != 250 || capture.output != RunAtDpi(144).output ||
@@ -137,7 +177,9 @@ bool Run() {
   } catch (int) {}
   begin_result = TIMERR_NOCANDO;
   { ScopedHighResTimerPeriod period(Begin, End); if (period.active()) return false; }
-  return begin_calls == 3 && end_calls == 2;
+  if (begin_calls != 3 || end_calls != 2) return false;
+  begin_result = TIMERR_NOERROR;
+  return EscapeBeforeMouseTick();
 }
 }  // namespace
 

@@ -556,7 +556,7 @@ bool PlatformKeyboardCapturer::HandleKeyboardInput(
       is_down && (captured_keys_[slot].key.key_code != 0 || local_keys_down_[slot]);
   if (next_display_shortcut_.Handle(key_code, is_down, repeat, keyboard.time, held,
           [&] {
-            return GetPropW(foreground_window, kNextStreamDisplayEnabled) &&
+            return NextStreamDisplayEnabled(foreground_window) &&
                 PostMessageW(foreground_window, kNextStreamDisplayMessage, 0, 0);
           })) {
     next_display_press_ = {is_down ? KeyboardKey{key_code, keyboard.scanCode, extended}

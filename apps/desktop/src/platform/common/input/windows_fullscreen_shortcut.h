@@ -17,6 +17,14 @@ namespace crossdesk {
 inline constexpr UINT kNextStreamDisplayMessage = WM_APP + 0x2c7;
 inline constexpr wchar_t kNextStreamDisplayEnabled[] = L"CrossDesk.NextStreamDisplay";
 
+inline bool NextStreamDisplayAllowed(bool game_mouse_active, bool sensitivity_capture_active) {
+  return !game_mouse_active && !sensitivity_capture_active;
+}
+
+inline bool NextStreamDisplayEnabled(HWND window) {
+  return GetPropW(window, kNextStreamDisplayEnabled) != nullptr;
+}
+
 class WindowsFullscreenShortcut {
  public:
   explicit WindowsFullscreenShortcut(int trigger = 'F') : trigger_(trigger) {}

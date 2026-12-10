@@ -257,3 +257,34 @@ MSVC 构建并运行 `repository_structure_test`，通过。双物理屏切换�
 - `localization/catalog.json`：登记菜单的 12 语言文案。
 - `progress.md`：追加本轮记录。
 - 回滚：执行 `git revert <Windows 远控顶部控制中心的提交>`，保留独立游戏鼠标定时器。
+
+## 2026-12-10 - Task: 修补控制中心与游戏鼠标第 1 轮终审问题
+
+### What was done
+
+- 游戏模式的设置与指针捕获分离。已入原生队列的 Esc 在下一次定时刷新、按钮或滚轮之前结束捕获；实际 owner 清空原生等待批，进入捕获立即收起全屏操作栏。
+- 主窗和分窗全屏使用独立操作栏，恢复当前窗最小化。隐私等模态暂停业务快捷入口，前台分窗可跳回主窗处理。锁屏负 ACK 或超时保留到退出页成功显示；原分窗关闭则回主窗，连接保留。
+- 两种相对捕获阻止本地切屏热键；DWM 获取按钮几何失败会重试。开关、数值调节补无障碍语义，老被控端仅显示 30/60 FPS。
+
+### Testing
+
+- Windows x64 Release、`USE_CUDA=false`，在 `D:\CrossDesk-stage2-verify\uu-round1-repair` 完整编译 `crossdesk`；`scripts/test_windows.ps1` 28 项全部通过。真实 Win32 窗口夹具覆盖主窗和分窗的无 `WS_CAPTION` 全屏、操作栏命中、视频映射/Auto-Fit 稳定、最小化恢复和模态入口。失败路由夹具模拟负 ACK 和超时，未连接真实远端。
+- 键盘捕获、Esc 与 1 ms 请求配对、原生 owner 待发位移清理、偏好保存回读已用专项和隔离探针复验。版本、本地化（1220 条、12 种语言）、Git 差异及 MiniRTC 指针检查通过。
+
+### Notes
+
+- `apps/desktop/src/gui/application/gui_application.cpp`、`gui_application.h`：同步捕获与热键状态，保留用户开关，恢复失败窗口和提示入口。
+- `apps/desktop/src/gui/features/devices/session_device_manager.cpp`、`session_device_manager.h`：活动捕获时只因 Esc 提前处理原生键队列。
+- `apps/desktop/src/gui/features/input/captured_keyboard_queue.h`、`keyboard_controller.h`：保留并消费 Esc 信号，包括队列溢出的情况。
+- `apps/desktop/src/gui/features/settings/control_center_frame_rates.h`：按远端能力选择画质页可用帧率范围。
+- `apps/desktop/src/gui/runtime/disconnect_lock_policy.h`：失败提示仅在退出页打开后消费。
+- `apps/desktop/src/gui/ui/stream_window.slint`：全屏操作栏尺寸、最小化、捕获互斥、模态门控与分窗返回入口。
+- `apps/desktop/src/gui/ui/stream_control_center.slint`：开关和灵敏度值的无障碍状态及动作。
+- `apps/desktop/src/platform/windows/gui/stream_titlebar.cpp`：区分原生命中与全屏操作栏，DWM 几何未就绪时重试。
+- `apps/desktop/src/platform/common/input/windows_fullscreen_shortcut.h`、`apps/desktop/src/platform/windows/input/keyboard/keyboard_capturer.cpp`：共享切屏许可条件，钩子按 HWND 标记决定是否认领按键。
+- `deps/thirdparty/slint/patches/1.19.1-relative-mouse-handoff.patch`、`deps/thirdparty/slint/xmake.lua`：owner 清空累加位移，更新补丁校验与缓存标记。
+- `apps/desktop/tests/windows_game_mouse_batch_test.cpp`、`windows_keyboard_capturer_test.cpp`、`remote_stream_preferences_test.cpp`、`windows_stream_titlebar_test.cpp`：补队列、快捷键、偏好、锁屏失败路由与原生窗口回归。
+- `apps/desktop/xmake/targets.lua`、`scripts/test_windows.ps1`：注册 Windows 标题栏验证目标。
+- `localization/catalog.json`、`apps/desktop/src/gui/assets/localization/localization_data.h`：同步分窗提示及返回主窗文案。
+- `docs/Windows远控控制中心验收.md`、`progress.md`：更新验收步骤和本轮记录。
+- 回滚：以 `de8c8ef020178308f30a728987dc8713844c5069` 为提交前基线，或对本轮修补提交运行 `git revert <修补提交 SHA>`。

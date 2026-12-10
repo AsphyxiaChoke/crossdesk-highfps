@@ -17,8 +17,9 @@ package("slint")
     add_patches("1.19.1", path.join(os.scriptdir(), "patches/1.19.1-relative-mouse.patch"),
         "624cf3280b25cfbee35dae7e02177d09b2638f020696d34870367311f66cf39c")
     add_configs("relative_mouse_handoff", {description = "Place the cursor after ungrabbing and before showing it", default = true, type = "boolean", readonly = true})
+    add_configs("relative_mouse_discard_on_release", {description = "Discard accumulated motion on capture release", default = true, type = "boolean", readonly = true})
     add_patches("1.19.1", path.join(os.scriptdir(), "patches/1.19.1-relative-mouse-handoff.patch"),
-        "162eb65de4ca7d0ee98a2d78919373c77b5b24ffadd9a83126f35a6a007d8ffd")
+        "362c338d4bccc388cc96810c0b54e635bc12ba6a183dfecec92572da51cba776")
 
     add_configs("native_file_drop", {description = "Forward native file drops to their destination window", default = true, type = "boolean", readonly = true})
     add_patches("1.19.1", path.join(os.scriptdir(), "patches/1.19.1-native-file-drop.patch"),

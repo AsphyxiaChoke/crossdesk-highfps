@@ -118,6 +118,7 @@ private:
   void ReleasePressedMouseButtons(bool relative = false);
   void EndGameMouse(StreamView& view);
   bool FlushGameMouseMotion(StreamView& view);
+  bool StopGameMouseForEscape(StreamView& view);
   void ReleaseControl(bool preserve_local_ui = false);
   void SyncAudioPlayback();
   void SaveGalleryWindowState();
@@ -134,6 +135,7 @@ private:
   void SyncControlCenter(StreamView& view, bool immediate = false);
   void OnControlCenterCommand(StreamView& view, int slot, int action, int value);
   bool NextControlCenterDisplay(StreamView& view, int slot);
+  void UpdateNextDisplayShortcuts(StreamView& view, bool capture_starting = false);
 #endif
   bool SwitchStreamDisplay(StreamView& view, int slot);
   void SyncSessionUnlock(StreamView& view);
@@ -190,7 +192,7 @@ private:
 #endif
   void ConnectFromUi(const std::string &remote_id);
   void DisconnectSession(const std::string &remote_id);
-  void RequestDisconnectLock(StreamView& view);
+  void RequestDisconnectLock(StreamView& view, int slot = -1);
   uint32_t next_disconnect_lock_request_ = 0;
   void CloseDisconnectedSessions();
   void ResetPointerMotion();

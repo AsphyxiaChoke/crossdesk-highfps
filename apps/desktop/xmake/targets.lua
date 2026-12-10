@@ -384,9 +384,24 @@ function setup_targets()
             set_kind("binary")
             set_languages("c++20")
             set_default(false)
-            add_includedirs("apps/desktop/src", "libs/controller/include", "libs/wire/include")
+            add_includedirs("apps/desktop/src", "apps/desktop/src/platform/common/input",
+                "libs/controller/include", "libs/wire/include")
             add_files("apps/desktop/tests/windows_game_mouse_batch_test.cpp")
             add_syslinks("winmm")
+
+        target("windows_stream_titlebar_test")
+            set_kind("binary")
+            set_languages("c++20")
+            set_default(false)
+            add_cxxflags("/bigobj")
+            add_packages("slint")
+            add_deps("crossdesk_ui")
+            add_includedirs("apps/desktop/src", "apps/desktop/src/gui", "libs/wire/include")
+            add_files("apps/desktop/tests/windows_stream_titlebar_test.cpp",
+                "apps/desktop/src/platform/windows/gui/stream_titlebar.cpp",
+                "apps/desktop/src/platform/windows/gui/stream_fullscreen.cpp")
+            add_syslinks("User32", "Advapi32", "Comctl32", "Dwmapi")
+            add_rules("crossdesk.slint_runtime")
     end
 
     target("slint_stream_render_test")

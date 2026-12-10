@@ -22,6 +22,8 @@ std::array<bool, 256> windows_down{};
 bool raw_registered = false;
 bool old_hook_expired = false;
 bool leave_during_install = false;
+bool next_display_enabled = false;
+int next_display_posts = 0;
 bool ok = true;
 std::string scenario;
 std::vector<crossdesk::KeyboardInput> forwarded;
@@ -77,6 +79,14 @@ BOOL Peek(LPMSG, HWND, UINT, UINT, UINT) { return FALSE; }
 UINT_PTR Timer(HWND, UINT_PTR, UINT, TIMERPROC) { return 1; }
 BOOL KillTimer(HWND, UINT_PTR) { return TRUE; }
 BOOL Post(DWORD, UINT, WPARAM, LPARAM) { return TRUE; }
+HANDLE Property(HWND window, LPCWSTR) {
+  return window == stream && next_display_enabled ? reinterpret_cast<HANDLE>(1) : nullptr;
+}
+BOOL PostWindow(HWND window, UINT, WPARAM, LPARAM) {
+  if (window != stream) return FALSE;
+  ++next_display_posts;
+  return TRUE;
+}
 BOOL GetMessage(LPMSG message, HWND, UINT, UINT) {
   if (next_step == steps.size()) {
     finished.set_value();
@@ -115,6 +125,8 @@ void Reset(int key, const std::string& name) {
   callback = nullptr;
   windows_down.fill(false);
   raw_registered = old_hook_expired = leave_during_install = false;
+  next_display_enabled = false;
+  next_display_posts = 0;
   scenario = name + " key=" + std::to_string(key);
   forwarded.clear();
   steps.clear();
@@ -139,6 +151,8 @@ void Reset(int key, const std::string& name) {
 #define SetTimer mock::Timer
 #define KillTimer mock::KillTimer
 #define PostThreadMessageW mock::Post
+#define GetPropW mock::Property
+#define PostMessageW mock::PostWindow
 #define GetMessageW mock::GetMessage
 
 // Logging is not part of the routing contract and needs no global logger here.
@@ -171,6 +185,34 @@ void Run(int key) {
 
 int main() {
   int scenarios = 0;
+  for (int capture = 0; capture <= 2; ++capture) {
+    mock::Reset(VK_LCONTROL, "next display shortcut during pointer capture");
+    mock::steps.push_back([=](MSG&) {
+      mock::next_display_enabled = crossdesk::NextStreamDisplayAllowed(capture == 1, capture == 2);
+      mock::Event(VK_LCONTROL, true, mock::stream, false);
+      mock::Event(VK_LMENU, true, mock::stream, true);
+      const auto count_right = [](bool down) {
+        return std::count_if(mock::forwarded.begin(), mock::forwarded.end(), [=](const auto& key) {
+          return key.key_code == VK_RIGHT && key.is_down == down;
+        });
+      };
+      mock::Event(VK_RIGHT, true, mock::stream, true);
+      mock::Event(VK_RIGHT, false, mock::stream, true);
+      mock::Expect(mock::next_display_posts == (capture == 0 ? 1 : 0) &&
+                   count_right(true) == (capture == 0 ? 0 : 1) &&
+                   count_right(false) == (capture == 0 ? 0 : 1),
+                   "only uncaptured chords may be claimed locally");
+      mock::next_display_enabled = crossdesk::NextStreamDisplayAllowed(false, false);
+      mock::Event(VK_RIGHT, true, mock::stream, true);
+      mock::Event(VK_RIGHT, false, mock::local, false);
+      mock::Expect(mock::next_display_posts == (capture == 0 ? 2 : 1) &&
+                   count_right(false) == (capture == 0 ? 0 : 1),
+                   "shortcut must resume without a remote orphan release");
+      mock::Event(VK_LCONTROL, false, mock::local, false);
+    });
+    Run(VK_LCONTROL);
+    ++scenarios;
+  }
   for (const int key : {VK_LCONTROL, VK_RCONTROL, VK_LSHIFT, VK_RSHIFT,
                         VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN}) {
     mock::Reset(key, "captured press and release");

@@ -48,6 +48,13 @@ int main() {
       read.GetVideoSettings(other_signal) || read.GetVideoSettings(other_port)) return 4;
   if (!read.MigrateLegacy({{lan, {{"stats", true}}}}) || read.GetSessionPreferences(lan).contains("stats"))
     return 5;
+  // 用户可以在没有启动鼠标捕获的情况下开启设置，再明确关闭；重连读到关闭。
+  if (!read.RememberSessionPreference(current, "game_mouse", true) ||
+      !read.GetSessionPreferences(current).value("game_mouse", false) ||
+      !read.RememberSessionPreference(current, "game_mouse", false)) return 7;
+  RemoteDisplaySettingsStore reconnected;
+  if (!reconnected.Load(path) ||
+      reconnected.GetSessionPreferences(current).value("game_mouse", true)) return 8;
   {
     std::ofstream output(path, std::ios::trunc);
     output << "invalid";

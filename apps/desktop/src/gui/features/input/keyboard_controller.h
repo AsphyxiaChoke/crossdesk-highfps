@@ -31,6 +31,7 @@ public:
                      bool extended = false);
   // Native capture and window key events are drained on the UI thread.
   bool TakeEscapePress() { return std::exchange(escape_pressed_, false); }
+  void MarkEscapePressed() { escape_pressed_ = true; }
   void SendWindowKey(int key_code, bool is_down, bool shift, bool altgr = false,
                      const std::string& text = {}, bool prefer_key = false);
 #if defined(__linux__) && !defined(__OHOS__)
