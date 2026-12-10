@@ -1,8 +1,23 @@
 #include "gui/runtime/local_host_status.h"
 #include "gui/runtime/privacy_preference_request.h"
 #include "gui/runtime/privacy_session_policy.h"
+#include "platform/windows/service/desktop_transition_policy.h"
 
 #include <iostream>
+#include <mutex>
+#include <vector>
+
+#ifdef _WIN32
+#include "privacy/privacy_controller.h"
+#include <atomic>
+#include <chrono>
+#include <thread>
+
+// 测试只使用注入的后端，不加载实体屏或输入钩子。
+std::unique_ptr<crossdesk::PrivacyBackend> crossdesk::CreateWindowsPrivacyBackend() {
+  return nullptr;
+}
+#endif
 
 namespace {
 using crossdesk::PrivacySessionPolicy;
@@ -24,6 +39,85 @@ struct AutomaticProbe {
     return action;
   }
 };
+#ifdef _WIN32
+using namespace std::chrono_literals;
+
+struct ProbeBackend : crossdesk::PrivacyBackend {
+  ProbeBackend(std::atomic<int>& attempts, std::atomic<bool>& blocking, bool fail,
+               std::atomic<bool>* emergency_exit = nullptr)
+      : attempts(attempts), blocking(blocking), fail(fail), emergency_exit(emergency_exit) {}
+
+  crossdesk::PrivacyCapabilities Query() override { return {true, true, {}}; }
+  bool Enable(bool block, const crossdesk::PrivacyScreenText&, std::string& error) override {
+    blocking = block;
+    ++attempts;
+    if (fail) error = "test hard failure";
+    return !fail;
+  }
+  void UpdateText(const crossdesk::PrivacyScreenText&) override {}
+  void Recover() override {}
+  bool IsRecovered() const override { return true; }
+  crossdesk::PrivacyHealth Poll() override {
+    crossdesk::PrivacyHealth health{};
+    if (emergency_exit && emergency_exit->exchange(false)) health.emergency_exit = true;
+    return health;
+  }
+  void WaitForEvents(unsigned) override { std::this_thread::sleep_for(1ms); }
+  void Wake() override {}
+
+  std::atomic<int>& attempts;
+  std::atomic<bool>& blocking;
+  bool fail;
+  std::atomic<bool>* emergency_exit;
+};
+
+template <typename Condition>
+bool Await(Condition condition) {
+  const auto deadline = std::chrono::steady_clock::now() + 2s;
+  while (!condition() && std::chrono::steady_clock::now() < deadline)
+    std::this_thread::sleep_for(1ms);
+  return condition();
+}
+
+bool CheckCaptureRecovery(bool fail) {
+  using namespace crossdesk;
+  std::atomic<int> attempts{0};
+  std::atomic<bool> blocking{true};
+  std::atomic<bool> emergency_exit{false};
+  PrivacyController privacy([&] {
+    return std::make_unique<ProbeBackend>(attempts, blocking, fail, &emergency_exit);
+  });
+  if (!Await([&] { return privacy.Snapshot().state == PrivacyState::off; })) return false;
+  privacy.Enable(false, true, 1);  // 较新的急停必须拒绝旧意图提交。
+  if (privacy.Snapshot().state != PrivacyState::off) return false;
+  privacy.Enable(false, true, 0);
+  privacy.CaptureChanged(false);
+  if (privacy.Snapshot().state != PrivacyState::starting || attempts) return false;
+  privacy.CaptureChanged(true);
+  if (!Await([&] { return fail ? !privacy.Engaged() : privacy.Snapshot().state == PrivacyState::on; }) ||
+      attempts != 1 || blocking) return false;
+  if (!fail) {
+    privacy.Enable(false, true, 0);  // 同一次启动已完成，不再调用原生开启。
+    emergency_exit.store(true);
+    if (!Await([&] {
+          const auto snap = privacy.Snapshot();
+          return snap.state == PrivacyState::off && snap.local_unlock_revision == 1;
+        }))
+      return false;
+    // 急停后旧代次预期不得开启，新的手动开启在最新急停代次下应正常工作。
+    privacy.Enable(false, true, 0);
+    if (privacy.Snapshot().state != PrivacyState::off) return false;
+    privacy.Enable(true, true, 1);
+    if (!Await([&] { return privacy.Snapshot().state == PrivacyState::on; }) ||
+        attempts != 2 || !blocking)
+      return false;
+    privacy.Disable();
+    if (!Await([&] { return privacy.Snapshot().state == PrivacyState::off; })) return false;
+  }
+  privacy.ResumeAfterDesktopRecovery();
+  return attempts == (fail ? 1 : 2) && !privacy.AutomaticRecoveryRequested();
+}
+#endif
 }  // namespace
 
 int main() {
@@ -218,44 +312,153 @@ int main() {
   for (const bool omit_controllers : {false, true}) {
     PrivacySessionPolicy live_frontend;
     AutomaticProbe probe;
-    probe.service_ready = false;
     LocalHostStatus snapshot;
     const auto empty = nlohmann::json::object();
-    snapshot.Merge({{"controllers", empty}});
-    snapshot.controllers_dirty = false;
-
-    // 实时 HostInfo 先建镜像。锁屏时同代心跳保留候选，解锁只消费一次。
-    const auto admit = [&](uint64_t epoch) {
-      const bool allow = live_frontend.ObserveMirroredTransport("A", epoch, gui, gui);
-      live_frontend.Connected("A", allow);
-      live_frontend.SetSupported("A", true);
-      return probe.Poll(live_frontend, "A", live_frontend.MirroredAutomaticAllowed("A", gui));
+    const auto online = [](uint64_t epoch) {
+      return nlohmann::json{{"A", {{"epoch", epoch}}}};
     };
-    if (admit(121) != wait || admit(121) != none ||
-        live_frontend.WaitingForAutomatic() != "A") return 32;
+    uint64_t active_epoch = 0;
+    const auto apply = [&](nlohmann::json message) {
+      snapshot.Merge(std::move(message));
+      if (!snapshot.controllers_dirty) return;
+      const auto& controllers = snapshot.values.at("controllers");
+      const uint64_t next = controllers.contains("A") ? controllers.at("A").at("epoch").get<uint64_t>() : 0;
+      if (next != active_epoch) {
+        if (active_epoch) live_frontend.Disconnected("A");
+        if (next) {
+          live_frontend.Connected("A", live_frontend.ObserveMirroredTransport("A", next, gui, gui));
+          live_frontend.SetSupported("A", true);
+        }
+        active_epoch = next;
+      }
+      snapshot.controllers_dirty = false;
+    };
+    apply({{"controllers", empty}, {"controller_sequence", 1}});
+    apply({{"op", "controllers"}, {"controllers", online(121)}, {"controller_sequence", 3}});
+    if (probe.Poll(live_frontend, "A") != wait) return 32;
+    if (omit_controllers) apply({{"online", true}, {"controller_sequence", 4}});
+    else apply({{"controllers", empty}, {"controller_sequence", 2}});
+    if (active_epoch != 121 || snapshot.controller_sequence != 3 ||
+        live_frontend.WaitingForAutomatic() != "A") return 33;
+    apply({{"controllers", online(121)}, {"controller_sequence", 5}});
     probe.desktop_ready = true;
-    if (admit(121) != none || live_frontend.WaitingForAutomatic() != "A") return 48;
-    probe.service_ready = true;
-    if (admit(121) != activate || admit(121) != none) return 47;
-    snapshot.controllers_dirty = true;  // 实时消息建镜像后，原快照仍待对齐。
-    if (omit_controllers) snapshot.Merge({{"online", true}});
-    else snapshot.Merge({{"controllers", empty}});
-    const auto& controllers = snapshot.values.at("controllers");
-    if (!snapshot.controllers_dirty || controllers.contains("A")) return 33;
-    live_frontend.Disconnected("A");
-
-    snapshot.Merge({{"controllers", {{"A", {{"epoch", 121}}}}}});
-    if (admit(snapshot.values.at("controllers").at("A").at("epoch")) != none ||
-        live_frontend.MirroredAutomaticAllowed("A", gui) ||
-        live_frontend.TransportEpoch("A", 9) != 121) return 34;
-
-    live_frontend.Disconnected("A");
-    if (admit(122) != activate || !live_frontend.MirroredAutomaticAllowed("A", gui) ||
-        admit(122) != none || probe.enabled != 2) return 35;
-    live_frontend.Disconnected("A");
-    if (admit(121) != none || live_frontend.TransportEpoch("A", 9) != 121) return 36;
-    live_frontend.Disconnected("A");
-    if (admit(122) != none || live_frontend.MirroredAutomaticAllowed("A", gui)) return 37;
+    if (probe.Poll(live_frontend, "A") != activate) return 34;
+    apply({{"controllers", empty}, {"controller_sequence", 4}});
+    apply({{"online", true}});
+    if (active_epoch != 121 || probe.Poll(live_frontend, "A") != none) return 35;
+    apply({{"controllers", empty}, {"controller_sequence", 6}});
+    apply({{"controllers", online(121)}, {"controller_sequence", 7}});
+    if (probe.Poll(live_frontend, "A") != none ||
+        live_frontend.MirroredAutomaticAllowed("A", gui)) return 36;
+    apply({{"controllers", online(122)}, {"controller_sequence", 8}});
+    if (probe.Poll(live_frontend, "A") != activate ||
+        probe.Poll(live_frontend, "A") != none || probe.enabled != 2) return 37;
+    // 已取消代次遇到旧空快照或同代在线快照也绝不能重开；只有真正新代次可再开 1 次。
+    apply({{"controllers", online(123)}, {"controller_sequence", 9}});
+    live_frontend.OnPrivacyCommand("A", omit_controllers ? PrivacyCommandFlag::lock : PrivacyCommandFlag::disable);
+    apply({{"controllers", empty}, {"controller_sequence", 8}});
+    apply({{"online", true}});
+    apply({{"controllers", online(123)}, {"controller_sequence", 10}});
+    if (probe.Poll(live_frontend, "A") != none || probe.enabled != 2) return 63;
+    apply({{"controllers", online(124)}, {"controller_sequence", 11}});
+    if (probe.Poll(live_frontend, "A") != activate ||
+        probe.Poll(live_frontend, "A") != none || probe.enabled != 3) return 64;
   }
+
+  // 模拟首次取件之后、首次裁决之前进入同一收件箱的取消/状态变化。
+  for (int event = 0; event < 5; ++event) {
+    LocalHostAttachment channel;
+    channel.Attach();
+    const auto attachment = channel.Current();
+    std::mutex inbox_mutex;
+    std::vector<int> inbox{event};
+    PrivacySessionPolicy policy;
+    AutomaticProbe probe;
+    policy.Connected("A", true);
+    policy.SetSupported("A", true);
+    if (probe.Poll(policy, "A") != wait) return 49;
+    probe.desktop_ready = true;
+    const auto commit = [&] { probe.Poll(policy, "A"); };
+    if (channel.CommitIfDrained(attachment, inbox_mutex, inbox, commit) || probe.enabled) return 50;
+    switch (inbox.front()) {
+      case 0: policy.OnPrivacyCommand("A", PrivacyCommandFlag::disable); break;
+      case 1: policy.OnPrivacyCommand("A", PrivacyCommandFlag::lock); break;
+      case 2: policy.Disconnected("A"); break;
+      case 3: policy.Connected("B", true); policy.Disconnected("B"); break;
+      case 4: policy.SetSupported("A", false); policy.SetSupported("A", true); break;
+    }
+    inbox.clear();
+    if (!channel.CommitIfDrained(attachment, inbox_mutex, inbox, commit) || probe.enabled) return 51;
+    channel.Detach();
+    channel.Attach();
+    if (channel.CommitIfDrained(attachment, inbox_mutex, inbox, commit)) return 52;
+  }
+
+  // LAN 晚验签：全局默认按登记和裁决两次取值，已验证设备记忆优先。
+  for (const bool initial : {false, true}) {
+    for (const bool current : {false, true}) {
+      for (const auto remembered : {std::optional<bool>{}, std::optional{false}, std::optional{true}}) {
+        PrivacySessionPolicy policy;
+        AutomaticProbe probe{true};
+        policy.Connected("lan/a", true, initial);
+        policy.SetSupported("lan/a", true);
+        if (probe.Poll(policy, "lan/a", true, false) != none || probe.desktop_checks) return 53;
+        const bool allowed = policy.AllowsInitialPreference(remembered, current);
+        if (allowed != remembered.value_or(initial && current) ||
+            probe.Poll(policy, "lan/a", allowed) != (allowed ? activate : none) ||
+            probe.Poll(policy, "lan/a") != none) return 54;
+      }
+    }
+  }
+
+  // 首帧门槛在资格成立时生效，接手后由启动状态延续，失败或拒绝即释放。
+  for (const bool allowed : {false, true}) {
+    PrivacySessionPolicy policy;
+    policy.Connected("A", true);
+    policy.SetSupported("A", true);
+    const bool pending = policy.AutomaticReady("A", allowed, true);
+    if (pending != allowed || PrivacySessionPolicy::HoldFirstFrame(true, false, pending) ||
+        PrivacySessionPolicy::HoldFirstFrame(false, true, pending) ||
+        PrivacySessionPolicy::HoldFirstFrame(true, true, pending) != allowed) return 55;
+    AutomaticProbe probe{true};
+    const bool starting = probe.Poll(policy, "A", allowed) == activate;
+    if (policy.AutomaticReady("A", allowed, true) ||
+        PrivacySessionPolicy::HoldFirstFrame(true, true, starting) != allowed ||
+        PrivacySessionPolicy::HoldFirstFrame(true, true, false)) return 56;
+  }
+  if (!PrivacySessionPolicy::AwaitingDisplayAck(5, 6, 100, 101) ||
+      PrivacySessionPolicy::AwaitingDisplayAck(6, 6, 100, 101) ||
+      PrivacySessionPolicy::AwaitingDisplayAck(5, 6, 101, 101)) return 57;
+
+  // b11 各档：手机不发开启时走自动裁决，开启时接管同一机会并等待新采集。
+  using Deferred = PrivacySessionPolicy::DeferredEnableAction;
+  for (const auto mobile : {std::optional<bool>{}, std::optional{false}, std::optional{true}}) {
+    PrivacySessionPolicy policy;
+    AutomaticProbe probe;
+    policy.Connected("A", true);
+    policy.SetSupported("A", true);
+    if (probe.Poll(policy, "A") != wait) return 58;
+    const bool live_desktop = PreferUserDesktopInput(true, false);  // 前一拍服务采样仍是锁屏。
+    probe.desktop_ready = live_desktop;
+    if (mobile.value_or(false)) {
+      policy.OnPrivacyCommand("A", PrivacyCommandFlag::enable);
+      uint64_t deadline = 0;
+      if (PrivacySessionPolicy::DeferredEnable(true, false, false, 100, deadline) != Deferred::wait ||
+          deadline != 0 ||
+          PrivacySessionPolicy::DeferredEnable(true, live_desktop, false, 200, deadline) != Deferred::wait ||
+          deadline != 10200 ||
+          PrivacySessionPolicy::DeferredEnable(false, live_desktop, true, 201, deadline) != Deferred::cancel ||
+          PrivacySessionPolicy::DeferredEnable(true, live_desktop, true, 10200, deadline) != Deferred::expire ||
+          PrivacySessionPolicy::DeferredEnable(true, live_desktop, true, 202, deadline) != Deferred::enable)
+        return 59;
+      ++probe.enabled;  // 显式意图提交，原自动候选不会再次提交。
+    } else {
+      if (probe.Poll(policy, "A") != activate) return 60;
+    }
+    if (probe.Poll(policy, "A") != none || probe.enabled != 1) return 61;
+  }
+#ifdef _WIN32
+  if (!CheckCaptureRecovery(false) || !CheckCaptureRecovery(true)) return 62;
+#endif
   std::cout << "Remote privacy preferences passed\n";
 }

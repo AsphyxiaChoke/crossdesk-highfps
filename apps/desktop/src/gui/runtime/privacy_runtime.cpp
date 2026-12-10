@@ -59,6 +59,11 @@ void GuiRuntime::ApplyPrivacyAdmission() {
       (!privacy_sessions_.IsOnlyController(privacy_preference_owner_->controller) ||
        !privacy_sessions_.Supports(privacy_preference_owner_->controller)))
     ForgetPrivacyConnection(privacy_preference_owner_->controller);
+  if (deferred_privacy_enable_) {
+    const auto& id = deferred_privacy_enable_->request.remote_id;
+    if (!privacy_sessions_.IsOnlyController(id) || !privacy_sessions_.Supports(id))
+      deferred_privacy_enable_.reset();
+  }
   if (pending_privacy_preference_ &&
       !privacy_sessions_.IsOnlyController(pending_privacy_preference_->controller))
     pending_privacy_preference_.reset();
@@ -116,7 +121,68 @@ uint64_t GuiRuntime::PrivacyTransportEpoch(const std::string& remote_id) const {
       ? 0 : privacy_sessions_.TransportEpoch(remote_id, current->second);
 }
 
+bool GuiRuntime::InitialPrivacyAllowed(const std::string& id, const std::string& key,
+                                       bool identity_ready) {
+  return !unattended_host_ && PrivacyTransportEpoch(id) && TrustedControllerAllowed(id) &&
+         config_center_->IsPrivacyLocalUnlockAllowed() &&
+         privacy_.Snapshot().local_unlock_revision == privacy_preference_unlock_revision_ &&
+         privacy_sessions_.MirroredAutomaticAllowed(id, local_host_ ? local_host_->Attachment() : 0) &&
+         (!identity_ready || privacy_sessions_.AllowsInitialPreference(
+              config_center_->PrivacyLastEnabled(key), config_center_->IsEnablePrivacyScreen()));
+}
+
+bool GuiRuntime::PendingInitialPrivacy() {
+  std::shared_lock lock(connection_status_mutex_);
+  if (deferred_privacy_enable_) return true;
+  const auto& id = privacy_sessions_.WaitingForAutomatic();
+  if (id.empty() || !privacy_sessions_.Supports(id)) return false;
+  const auto key = PrivacyPreferenceKey(id);
+  const bool identity_ready = id.rfind("lan/", 0) != 0 || !key.empty();
+  return privacy_sessions_.AutomaticReady(id, InitialPrivacyAllowed(id, key, identity_ready),
+                                         identity_ready);
+}
+
+void GuiRuntime::SyncLocalPrivacyUnlockLocked(const PrivacyStatus& status) {
+  if (status.local_unlock_revision == privacy_preference_unlock_revision_) return;
+  privacy_preference_unlock_revision_ = status.local_unlock_revision;
+  pending_privacy_preference_.reset();
+  if (deferred_privacy_enable_ &&
+      deferred_privacy_enable_->unlock_revision != status.local_unlock_revision)
+    deferred_privacy_enable_.reset();
+  if (!privacy_sessions_.WaitingForAutomatic().empty())
+    privacy_sessions_.OnPrivacyCommand(privacy_sessions_.WaitingForAutomatic(),
+                                       PrivacyCommandFlag::disable);
+  if (privacy_preference_owner_) {
+    const auto& owner = *privacy_preference_owner_;
+    if (owner.ShouldRememberUnlock(owner.controller, PrivacyTransportEpoch(owner.controller), status) &&
+        !config_center_->RememberPrivacyLastEnabled(owner.key, false))
+      LOG_ERROR("Could not clear remembered privacy preference after local unlock");
+    privacy_preference_owner_.reset();
+  }
+}
+
+void GuiRuntime::TrackExplicitPrivacyPreference(const std::string& id, std::string key,
+                                                 uint64_t epoch, const PrivacyStatus& before,
+                                                 bool enable) {
+  if (key.empty()) return;
+  const auto after = privacy_.Snapshot();
+  if (after.revision == before.revision ||
+      before.local_unlock_revision != privacy_preference_unlock_revision_ ||
+      after.local_unlock_revision != before.local_unlock_revision ||
+      !(enable ? after.state == PrivacyState::starting || after.state == PrivacyState::on
+               : after.state == PrivacyState::stopping || after.state == PrivacyState::off)) return;
+  // 已提交的自动开启和手机的一次显式开启可重合；保留原启动的恢复责任。
+  if (!enable || !privacy_preference_owner_ || !privacy_preference_owner_->automatic ||
+      !privacy_preference_owner_->Matches(id, PrivacyTransportEpoch(id)))
+    privacy_preference_owner_ = PrivacyPreferenceOwner{id, key, PrivacyTransportEpoch(id),
+                                                         before.local_unlock_revision, false};
+  pending_privacy_preference_ = PrivacyPreferenceRequest{id, std::move(key), epoch,
+      SDL_GetTicks() + 180000, before.revision, before.local_unlock_revision, enable};
+}
+
 void GuiRuntime::ForgetPrivacyConnection(const std::string& remote_id) {
+  if (deferred_privacy_enable_ && deferred_privacy_enable_->request.remote_id == remote_id)
+    deferred_privacy_enable_.reset();
   if (pending_privacy_preference_ && pending_privacy_preference_->controller == remote_id)
     pending_privacy_preference_.reset();
   if (privacy_preference_owner_ && privacy_preference_owner_->controller == remote_id) {
@@ -129,13 +195,16 @@ void GuiRuntime::ForgetPrivacyConnection(const std::string& remote_id) {
 bool GuiRuntime::WaitingForPrivacyDisplay() {
   if (unattended_host_) {
     if (!local_gui_ready_) return false;
+    if (frontend_display_off_mode_ && PrivacySessionPolicy::AwaitingDisplayAck(
+          frontend_applied_controller_sequence_, host_display_barrier_sequence_,
+          SDL_GetTicks(), host_display_barrier_deadline_)) return true;
     // The frontend owns the guard. Allow its mirrored admission to catch up
     // within the existing hello deadline, even if the host got metadata early.
     if (frontend_auto_display_off_) {
       const auto now = SDL_GetTicks();
       std::lock_guard lock(display_resolution_commands_mutex_);
       for (const auto& [id, initial] : initial_display_resolutions_)
-        if (!PrivacySessionPolicy::IsWebController(id) && now < initial.state.deadline)
+        if (!PrivacySessionPolicy::IsWebController(id) && !initial.state.Ready(now))
           return true;
     }
     return frontend_preparing_display_off_;
@@ -148,12 +217,15 @@ bool GuiRuntime::WaitingForPrivacyDisplay() {
     return true;
   return privacy_.PreparingDisplayOff() ||
          (config_center_->GetPrivacyScreenMode() == PrivacyScreenMode::display_off &&
-          privacy_.Snapshot().state == PrivacyState::starting);
+          (PendingInitialPrivacy() || privacy_.Snapshot().state == PrivacyState::starting));
 }
 
 bool GuiRuntime::DeferDisplayPublication() {
-  if (display_publication_pending_.load()) return true;
-  if (!WaitingForPrivacyDisplay()) return false;
+  // 登录画面由安全桌面独立发布；普通桌面暂不可用时也释放显示信息。
+  const bool pending = display_publication_pending_.load() || WaitingForPrivacyDisplay();
+  if (!pending || !PrivacySessionPolicy::HoldFirstFrame(
+        config_center_->GetPrivacyScreenMode() == PrivacyScreenMode::display_off || unattended_host_,
+        !windows_consent_ui_.load() && IsWindowsPrivacyDesktopAvailable(), pending)) return false;
   if (!display_publication_pending_.exchange(true))
     LOG_INFO("Privacy: deferring desktop video and display geometry");
   return true;
@@ -174,8 +246,17 @@ void GuiRuntime::QueuePrivacyCommand(const std::string& remote_id,
   const auto epoch = controller_connection_epochs_.find(remote_id);
   if (epoch == controller_connection_epochs_.end()) return;
 #ifdef _WIN32
-  // 显式命令一到即撤销候选，防止 GUI 已取出上一批命令时抢先自动开启。
+  const bool had_candidate = privacy_sessions_.WaitingForAutomatic() == remote_id;
   privacy_sessions_.OnPrivacyCommand(remote_id, command.flag);
+  if (command.flag != PrivacyCommandFlag::query) deferred_privacy_enable_.reset();
+  if (command.flag == PrivacyCommandFlag::enable && !unattended_host_ &&
+      privacy_sessions_.IsOnlyController(remote_id) && privacy_sessions_.Supports(remote_id)) {
+    // 显式开启接管首次候选。保留命令输入策略和设备记忆，不改成自动命令。
+    const auto unlock_revision = privacy_.Snapshot().local_unlock_revision;
+    deferred_privacy_enable_ = DeferredPrivacyEnable{{remote_id, command, epoch->second},
+        unlock_revision, had_candidate ? 0 : SDL_GetTicks() + 10000};
+    return;
+  }
 #endif
   if (!privacy_sessions_.Supports(remote_id)) return;
   std::lock_guard lock(privacy_commands_mutex_);
@@ -203,6 +284,29 @@ void GuiRuntime::HandlePrivacy() {
     std::lock_guard lock(privacy_commands_mutex_);
     commands.swap(privacy_commands_);
   }
+#ifdef _WIN32
+  {
+    std::unique_lock lock(connection_status_mutex_);
+    SyncLocalPrivacyUnlockLocked(privacy_.Snapshot());
+  }
+  const auto attachment = local_host_ ? local_host_->Attachment() : 0;
+  const auto& mirror = local_host_status_.values;
+  const bool service_capture_managed = managed_host_frontend_ && attachment &&
+      mirror.contains("controllers") && !mirror.at("controllers").empty();
+  const bool privacy_needs_desktop = [&] {
+    std::shared_lock lock(connection_status_mutex_);
+    return !commands.empty() || privacy_.Engaged() || deferred_privacy_enable_ || privacy_preference_owner_ ||
+           !privacy_sessions_.WaitingForAutomatic().empty();
+  }();
+  const bool desktop_ready = privacy_needs_desktop && !windows_consent_ui_.load() &&
+                             IsWindowsPrivacyDesktopAvailable();
+  if (service_capture_managed && privacy_needs_desktop) {
+    if (!desktop_ready) privacy_.SuspendForDesktop();
+    const bool capture_ready = desktop_ready && mirror.value("capture", false);
+    if (privacy_.CaptureReady() != capture_ready) privacy_.CaptureChanged(capture_ready);
+    if (desktop_ready) privacy_.ResumeAfterDesktopRecovery();
+  }
+#endif
   for (const auto& [remote_id, command, queued_epoch] : commands) {
     if (!TrustedControllerAllowed(remote_id)) continue;
     // Keep admission and activation under the connection lock so an unknown
@@ -222,8 +326,16 @@ void GuiRuntime::HandlePrivacy() {
         ? PrivacyPreferenceKey(remote_id) : std::string{};
 #endif
     if (command.flag == PrivacyCommandFlag::enable) {
-      if (privacy_sessions_.CanEnable())
+      if (privacy_sessions_.CanEnable()) {
+#ifdef _WIN32
+        if (desktop_ready)
+          privacy_.Enable(command.block_local_input);
+        else
+          privacy_.RejectCommand("Privacy screen is unavailable on the lock screen or secure desktop");
+#else
         privacy_.Enable(command.block_local_input);
+#endif
+      }
     } else if (command.flag == PrivacyCommandFlag::lock) {
       if (privacy_sessions_.CanEnable()) {
         if (config_center_->SetPrivacyLocalUnlock(false) == 0) {
@@ -233,7 +345,14 @@ void GuiRuntime::HandlePrivacy() {
 #endif
           privacy_settings_changed_ = true;
           SyncPrivacyScreenSettings();
+#ifdef _WIN32
+          if (desktop_ready)
+            privacy_.Enable(true, true);
+          else
+            privacy_.RejectCommand("Privacy screen is unavailable on the lock screen or secure desktop");
+#else
           privacy_.Enable(true, true);
+#endif
         } else {
           privacy_.RejectCommand("Could not save the local privacy unlock setting; try again");
         }
@@ -243,20 +362,9 @@ void GuiRuntime::HandlePrivacy() {
     }
 #ifdef _WIN32
     if (command.flag != PrivacyCommandFlag::query) pending_privacy_preference_.reset();
-    if (explicit_toggle && !key.empty()) {
-      const auto after = privacy_.Snapshot();
-      const bool enable = command.flag == PrivacyCommandFlag::enable;
-      if (after.revision != before.revision &&
-          before.local_unlock_revision == privacy_preference_unlock_revision_ &&
-          after.local_unlock_revision == before.local_unlock_revision &&
-          (enable ? after.state == PrivacyState::starting || after.state == PrivacyState::on
-                  : after.state == PrivacyState::stopping || after.state == PrivacyState::off)) {
-        privacy_preference_owner_ = PrivacyPreferenceOwner{remote_id, key,
-            PrivacyTransportEpoch(remote_id), before.local_unlock_revision, false};
-        pending_privacy_preference_ = PrivacyPreferenceRequest{remote_id, std::move(key), queued_epoch,
-            SDL_GetTicks() + 180000, before.revision, before.local_unlock_revision, enable};
-      }
-    }
+    if (explicit_toggle)
+      TrackExplicitPrivacyPreference(remote_id, std::move(key), queued_epoch, before,
+                                     command.flag == PrivacyCommandFlag::enable);
 #endif
     last_privacy_status_tick_ = 0;
   }
@@ -266,41 +374,62 @@ void GuiRuntime::HandlePrivacy() {
   {
     std::unique_lock lock(connection_status_mutex_);
 #ifdef _WIN32
-    // 先接收本轮管道镜像和显式命令，再在会话写锁内检查并消费首次机会。
+    const auto commit_after_input = [&](const std::string& id, auto commit) {
+      if (!managed_host_frontend_ || (!attachment && id.rfind("lan/", 0) == 0)) {
+        commit();
+      } else if (local_host_) {
+        local_host_->WithDrainedInput(attachment, commit);
+      }
+    };
+    if (deferred_privacy_enable_) {
+      auto& deferred = *deferred_privacy_enable_;
+      const auto& [id, command, queued_epoch] = deferred.request;
+      const auto current = controller_connection_epochs_.find(id);
+      const auto before = privacy_.Snapshot();
+      const bool allowed = current != controller_connection_epochs_.end() && current->second == queued_epoch &&
+          TrustedControllerAllowed(id) && privacy_sessions_.IsOnlyController(id) &&
+          privacy_sessions_.Supports(id) && before.local_unlock_revision == deferred.unlock_revision;
+      const auto action = PrivacySessionPolicy::DeferredEnable(
+          allowed, desktop_ready, privacy_.CaptureReady(),
+          now, deferred.capture_deadline);
+      if (action == PrivacySessionPolicy::DeferredEnableAction::cancel) {
+        deferred_privacy_enable_.reset();
+      } else if (action == PrivacySessionPolicy::DeferredEnableAction::enable) {
+        auto key = PrivacyPreferenceKey(id);
+        commit_after_input(id, [&] {
+          // 控制器等待新采集就绪，并在执行前再由 Windows 后端检查桌面。
+          pending_privacy_preference_.reset();
+          privacy_.Enable(command.block_local_input, true, deferred.unlock_revision);
+          TrackExplicitPrivacyPreference(id, std::move(key), queued_epoch, before, true);
+          deferred_privacy_enable_.reset();
+          last_privacy_status_tick_ = 0;
+        });
+      } else if (action == PrivacySessionPolicy::DeferredEnableAction::expire) {
+        deferred_privacy_enable_.reset();
+        privacy_.RejectCommand("Windows desktop capture did not become ready");
+      }
+    }
     const auto waiting = privacy_sessions_.WaitingForAutomatic();
     if (!waiting.empty()) {
       const auto epoch = PrivacyTransportEpoch(waiting);
       const auto unlock_revision = privacy_.Snapshot().local_unlock_revision;
       const auto key = PrivacyPreferenceKey(waiting);
-      const bool lan = waiting.rfind("lan/", 0) == 0;
-      const bool identity_ready = !lan || !key.empty();
-      const bool allowed = epoch && !unattended_host_ &&
-          TrustedControllerAllowed(waiting) && config_center_->IsPrivacyLocalUnlockAllowed() &&
-          unlock_revision == privacy_preference_unlock_revision_ &&
-          privacy_sessions_.MirroredAutomaticAllowed(
-              waiting, local_host_ ? local_host_->Attachment() : 0) &&
-          (!identity_ready || PrivacySessionPolicy::RememberedOrDefault(
-              config_center_->PrivacyLastEnabled(key), config_center_->IsEnablePrivacyScreen()));
-      const auto desktop_ready = [&] {
-        // 服务镜像先等恢复采样，避免锁屏时发出的旧探测挂起刚启动的遮屏。
-        if (managed_host_frontend_ && !lan && local_interactive_stage_ != "user-desktop")
-          return false;
-        return !windows_consent_ui_.load() &&
-               !IsSecureDesktopInteractionRequired(local_interactive_stage_) &&
-               IsWindowsPrivacyDesktopAvailable();
-      };
-      switch (privacy_sessions_.TakeAutomatic(waiting, allowed, identity_ready, desktop_ready)) {
-        case PrivacySessionPolicy::AutomaticAction::report_desktop_wait:
-          LOG_INFO("Privacy: desktop not ready; deferring automatic activation (epoch={})", epoch);
-          break;
-        case PrivacySessionPolicy::AutomaticAction::enable:
-          privacy_preference_owner_ = PrivacyPreferenceOwner{
-              waiting, key, epoch, unlock_revision, true};
-          privacy_.EnableOnConnection();
-          break;
-        case PrivacySessionPolicy::AutomaticAction::none:
-          break;
-      }
+      const bool identity_ready = waiting.rfind("lan/", 0) != 0 || !key.empty();
+      const bool allowed = InitialPrivacyAllowed(waiting, key, identity_ready);
+      commit_after_input(waiting, [&] {
+        switch (privacy_sessions_.TakeAutomatic(waiting, allowed, identity_ready,
+                                               [&] { return desktop_ready; })) {
+          case PrivacySessionPolicy::AutomaticAction::report_desktop_wait:
+            LOG_INFO("Privacy: desktop not ready; deferring automatic activation (epoch={})", epoch);
+            break;
+          case PrivacySessionPolicy::AutomaticAction::enable:
+            privacy_preference_owner_ = PrivacyPreferenceOwner{waiting, key, epoch, unlock_revision, true};
+            privacy_.EnableOnConnection(unlock_revision);
+            break;
+          case PrivacySessionPolicy::AutomaticAction::none:
+            break;
+        }
+      });
     }
     if (privacy_preference_owner_) {
       const auto& owner = *privacy_preference_owner_;
@@ -314,7 +443,8 @@ void GuiRuntime::HandlePrivacy() {
         ForgetPrivacyConnection(id);
       } else if (owner.automatic && privacy_.AutomaticRecoveryRequested() &&
                  privacy_.Snapshot().local_unlock_revision == privacy_preference_unlock_revision_) {
-        privacy_.ApplyAutomaticRecovery(AutomaticPrivacyAllowed(id));
+        const bool allowed = AutomaticPrivacyAllowed(id);
+        commit_after_input(id, [&] { privacy_.ApplyAutomaticRecovery(allowed); });
       }
     }
     bool automatic_intent = false;
@@ -325,17 +455,7 @@ void GuiRuntime::HandlePrivacy() {
     status = privacy_.Snapshot();
 #endif
 #ifdef _WIN32
-    if (status.local_unlock_revision != privacy_preference_unlock_revision_) {
-      privacy_preference_unlock_revision_ = status.local_unlock_revision;
-      pending_privacy_preference_.reset();
-      if (privacy_preference_owner_) {
-        const auto& owner = *privacy_preference_owner_;
-        if (owner.ShouldRememberUnlock(owner.controller, PrivacyTransportEpoch(owner.controller), status) &&
-            !config_center_->RememberPrivacyLastEnabled(owner.key, false))
-          LOG_ERROR("Could not clear remembered privacy preference after local unlock");
-        privacy_preference_owner_.reset();
-      }
-    }
+    SyncLocalPrivacyUnlockLocked(status);
     if (pending_privacy_preference_) {
       const auto& pending = *pending_privacy_preference_;
       const auto epoch = controller_connection_epochs_.find(pending.controller);

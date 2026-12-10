@@ -407,7 +407,10 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
         // Keep early host info across negotiation callbacks. A new negotiation
         // for an admitted ID must discard the previous session's capabilities.
         auto& info = runtime->local_controller_info_[remote_id];
-        if (info.contains("epoch")) info.clear();
+        if (info.contains("epoch")) {
+          info.clear();
+          runtime->PublishLocalHostControllersLocked();
+        }
       } else if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
         auto& info = runtime->local_controller_info_[remote_id];
         if (!info.contains("epoch")) {
@@ -415,9 +418,11 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
           info["connected_at"] = connected_at;
           // 自动机会属于建立真实 RTC 时正在附着的前端，而非延迟处理的通知。
           info["privacy_attachment"] = runtime->local_host_ ? runtime->local_host_->Attachment() : 0;
+          runtime->PublishLocalHostControllersLocked();
         }
       } else if (disconnected) {
-        runtime->local_controller_info_.erase(remote_id);
+        if (runtime->local_controller_info_.erase(remote_id))
+          runtime->PublishLocalHostControllersLocked();
       }
     }
 #endif
@@ -604,7 +609,8 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
             !runtime->unattended_host_ && (!transport_epoch ||
                 runtime->privacy_sessions_.ObserveMirroredTransport(
                     remote_id, transport_epoch, automatic_attachment,
-                    runtime->local_host_ ? runtime->local_host_->Attachment() : 0))
+                    runtime->local_host_ ? runtime->local_host_->Attachment() : 0)),
+            runtime->config_center_->IsEnablePrivacyScreen()
 #else
             runtime->config_center_->IsEnablePrivacyScreen()
 #endif

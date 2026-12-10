@@ -7,6 +7,7 @@
 #include <condition_variable>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include "privacy_backend.h"
 
@@ -23,9 +24,10 @@ class PrivacyController {
   PrivacyController& operator=(const PrivacyController&) = delete;
   PrivacyStatus Snapshot(bool* automatic_intent = nullptr) const;
   void SetText(const PrivacyScreenText& text);
-  void Enable(bool block_input, bool wait_for_recovery = false);
+  void Enable(bool block_input, bool wait_for_recovery = false,
+              std::optional<uint32_t> expected_unlock = std::nullopt);
   void RejectCommand(const std::string& reason);
-  void EnableOnConnection();
+  void EnableOnConnection(std::optional<uint32_t> expected_unlock = std::nullopt);
   // Preserve automatic session intent while Windows shows another desktop.
   void SuspendForDesktop();
   void ResumeAfterDesktopRecovery();
@@ -42,6 +44,7 @@ class PrivacyController {
   // Includes automatic privacy suspended until the user desktop recovers.
   bool Requested() const;
   bool PreparingDisplayOff() const;
+  bool CaptureReady() const;
   void CaptureChanged(bool running);
   void NoteDisplayOffFrame() { display_off_frame_.store(Now(), std::memory_order_relaxed); }
   uint64_t DisplayOffFrameTime() const { return display_off_frame_.load(std::memory_order_relaxed); }
@@ -68,6 +71,7 @@ class PrivacyController {
   std::atomic<bool> engaged_{false};
   bool quit_ = false;
   bool enable_pending_ = false;
+  bool wait_for_initial_capture_ = false;
   bool disable_pending_ = false;
   bool block_requested_ = false;
   bool automatic_enable_ = false;

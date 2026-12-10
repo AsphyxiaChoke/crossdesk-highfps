@@ -20,15 +20,17 @@ struct LocalHostStatus {
   std::string diagnostic_log_directory, diagnostic_component_directory;
   bool config_dirty = true;
   bool identity_dirty = true;
+  uint64_t controller_sequence = 0;
   bool controllers_dirty = true;
   bool trusted_dirty = true;
 
   void Reset() {
     values.clear();
+    controller_sequence = 0;
     config_dirty = identity_dirty = controllers_dirty = trusted_dirty = true;
   }
 
-  void Merge(const nlohmann::json& update) {
+  void Merge(nlohmann::json update) {
     if (update.contains("diagnostic_log_directory")) {
       diagnostic_log_directory = update.value("diagnostic_log_directory", "");
       diagnostic_component_directory = update.value("diagnostic_component_log_directory", "");
@@ -39,7 +41,17 @@ struct LocalHostStatus {
     };
     config_dirty |= changed("config");
     identity_dirty |= changed("identity") || changed("self_hosted");
-    controllers_dirty |= changed("controllers");
+    // 只有真正携带列表的较新采样才能更新镜像；省略列表的心跳不会刷新旧列表。
+    if (update.contains("controllers")) {
+      const auto sequence = update.value("controller_sequence", uint64_t{0});
+      if (sequence > controller_sequence) {
+        controller_sequence = sequence;
+        controllers_dirty = true;
+      } else {
+        update.erase("controllers");
+      }
+    }
+    update.erase("controller_sequence");
     trusted_dirty |= changed("trusted");
     values.update(update);
   }

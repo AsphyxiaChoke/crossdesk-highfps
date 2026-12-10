@@ -40,6 +40,12 @@ class LocalHostChannel {
   void Reconnect();
   void Reconnect(uint64_t attachment);
   std::vector<ReceivedMessage> Receive();
+  bool HasPendingInput();
+  // 裁决回调只提交本地状态，不探测桌面，也不再访问管道。
+  template <typename Commit>
+  bool WithDrainedInput(uint64_t expected_attachment, Commit commit) {
+    return attachment_.CommitIfDrained(expected_attachment, mutex_, incoming_, commit);
+  }
 
  private:
   void Run();

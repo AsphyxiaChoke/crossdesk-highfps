@@ -639,7 +639,8 @@ void GuiRuntime::CloseConnectionPeer() {
     mirrored_controllers_.clear();
     detached_mirror_history_.clear();
     local_controller_info_.clear();
-    local_host_status_.controllers_dirty = true;
+    if (unattended_host_) PublishLocalHostControllersLocked();
+    else local_host_status_.controllers_dirty = true;
   }
 #endif
   signal_connected_ = false;

@@ -129,6 +129,10 @@ std::vector<LocalHostChannel::ReceivedMessage> LocalHostChannel::Receive() {
   incoming_bytes_ = 0;
   return result;
 }
+bool LocalHostChannel::HasPendingInput() {
+  std::lock_guard lock(mutex_);
+  return !incoming_.empty();
+}
 bool LocalHostChannel::QueueIncoming(nlohmann::json message, size_t size) {
   std::lock_guard lock(mutex_);
   const auto attachment = Attachment();

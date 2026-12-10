@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <mutex>
 
 namespace crossdesk {
 
@@ -14,6 +15,16 @@ class LocalHostAttachment {
 
   static bool Matches(uint64_t expected, uint64_t actual) {
     return expected != 0 && expected == actual;
+  }
+
+  // 在收件和附着共用的锁内提交，防止排空批次后遗漏新消息或断开。
+  template <typename Inbox, typename Commit>
+  bool CommitIfDrained(uint64_t expected, std::mutex& mutex, const Inbox& incoming,
+                       Commit commit) const {
+    std::lock_guard lock(mutex);
+    if (!Matches(expected, Current()) || !incoming.empty()) return false;
+    commit();
+    return true;
   }
 
  private:

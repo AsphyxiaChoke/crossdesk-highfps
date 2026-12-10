@@ -29,12 +29,14 @@ class PrivacySessionPolicy {
     return remote_id.find("web") != std::string::npos;
   }
 
-  void Connected(const std::string& remote_id, bool automatic_privacy) {
+  void Connected(const std::string& remote_id, bool automatic_privacy,
+                 bool initial_global_auto_privacy = true) {
     const auto [entry, inserted] = controllers_.try_emplace(remote_id, false);
     if (inserted && controllers_.size() == 1 && automatic_privacy &&
         !IsWebController(remote_id)) {
       automatic_controller_ = remote_id;
       reported_desktop_wait_ = false;
+      initial_global_auto_privacy_ = initial_global_auto_privacy;
     }
     if (controllers_.size() > 1) automatic_controller_.clear();
     const auto early = early_support_.find(remote_id);
@@ -71,6 +73,35 @@ class PrivacySessionPolicy {
 
   const std::string& WaitingForAutomatic() const { return automatic_controller_; }
 
+  bool AllowsInitialPreference(const std::optional<bool>& remembered, bool current_global) const {
+    return RememberedOrDefault(remembered, initial_global_auto_privacy_ && current_global);
+  }
+
+  bool AutomaticReady(const std::string& id, bool allowed, bool identity_ready) const {
+    return !id.empty() && id == automatic_controller_ && allowed && identity_ready &&
+           IsOnlyController(id) && Supports(id);
+  }
+
+  enum class DeferredEnableAction { wait, cancel, expire, enable };
+
+  static DeferredEnableAction DeferredEnable(bool allowed, bool desktop_ready, bool capture_ready,
+                                             uint64_t now, uint64_t& deadline) {
+    if (!allowed) return DeferredEnableAction::cancel;
+    if (deadline && now >= deadline) return DeferredEnableAction::expire;
+    if (desktop_ready && capture_ready) return DeferredEnableAction::enable;
+    if (desktop_ready && !deadline) deadline = now + 10000;
+    return DeferredEnableAction::wait;
+  }
+
+  static bool AwaitingDisplayAck(uint64_t applied, uint64_t pending, uint64_t now,
+                                 uint64_t deadline) {
+    return applied < pending && now < deadline;
+  }
+
+  static bool HoldFirstFrame(bool display_off, bool user_desktop, bool pending) {
+    return display_off && user_desktop && pending;
+  }
+
   // 硬门槛失败即取消；能力、身份晚到或桌面暂不可用时保留机会。
   template <typename DesktopAvailable>
   AutomaticAction TakeAutomatic(const std::string& remote_id, bool allowed,
@@ -81,7 +112,7 @@ class PrivacySessionPolicy {
       automatic_controller_.clear();
       return AutomaticAction::none;
     }
-    if (!identity_ready || !Supports(remote_id)) return AutomaticAction::none;
+    if (!AutomaticReady(remote_id, allowed, identity_ready)) return AutomaticAction::none;
     if (!desktop_available()) {
       if (reported_desktop_wait_) return AutomaticAction::none;
       reported_desktop_wait_ = true;
@@ -101,7 +132,8 @@ class PrivacySessionPolicy {
            IsOnlyController(remote_id) && Supports(remote_id);
   }
 
-  // 镜像可被旧快照移除并重建，只有更高的实际传输代次可再次获得机会。
+  // 同代在线镜像只更新元数据，保留未决机会。真正断开后，即使同代镜像
+  // 因重附着而恢复在线状态，已结束的机会也不能恢复。
   bool ObserveMirroredTransport(const std::string& id, uint64_t epoch,
                                 uint64_t automatic_attachment, uint64_t current_attachment) {
     auto& transport = mirrored_transports_[id];
@@ -160,6 +192,7 @@ class PrivacySessionPolicy {
   std::unordered_map<std::string, MirroredTransport> mirrored_transports_;
   std::string automatic_controller_;
   bool reported_desktop_wait_ = false;
+  bool initial_global_auto_privacy_ = false;
 };
 
 }  // namespace crossdesk
