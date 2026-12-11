@@ -28,6 +28,7 @@ final class NativeSession implements AutoCloseable {
         void status(String message);
         void connected();
         void ended(String reason);
+        default boolean reconnecting(NativeSession old, NativeSession replacement) { return false; }
         void data(JSONObject message);
         default void cursorChanged(int shape, RemoteCursorBitmap bitmap) { }
         void videoSize(int width, int height);
@@ -60,6 +61,12 @@ final class NativeSession implements AutoCloseable {
     private final boolean direct;
     private final String remote;
     private String password, identity = "";
+    // 本次自动 ID 会话的内存凭据；仅交给一次新的 ID 登录，关闭后清除。
+    private String retryPassword = "", joinedIdentity = "";
+    private final boolean relayRetry;
+    private final RelayFallbackPolicy relayFallback;
+    private boolean retryPending;
+    private RelayFallbackPolicy.Path loggedRetryPath = RelayFallbackPolicy.Path.UNKNOWN;
     String expectedKey = "", verifiedKey = "";
     boolean savedCredential;
     private final int port;
@@ -212,15 +219,28 @@ final class NativeSession implements AutoCloseable {
     }
     NativeSession(Context context, String host, int port, String remote, String password, Listener listener,
                   SharedPreferences privacyProfile) {
+        this(context, host, port, remote, password, listener, privacyProfile, null);
+    }
+    private NativeSession(Context context, String host, int port, String remote, String password, Listener listener,
+                          SharedPreferences privacyProfile, NativeSession previous) {
         this.privacyProfile = privacyProfile;
         this.context = context.getApplicationContext(); this.listener = listener;
         this.host = host; this.port = port; this.remote = remote; this.password = password;
-        proxyRemoteSession = this.context.getSharedPreferences("settings", Context.MODE_PRIVATE)
-                .getBoolean(SESSION_PROXY_PREFERENCE, false);
-        signalingProxy = this.context.getSharedPreferences("settings", Context.MODE_PRIVATE).getString(PROXY_PREFERENCE, "");
+        var settings = this.context.getSharedPreferences("settings", Context.MODE_PRIVATE);
+        proxyRemoteSession = previous == null ? settings.getBoolean(SESSION_PROXY_PREFERENCE, false) : previous.proxyRemoteSession;
+        signalingProxy = previous == null ? settings.getString(PROXY_PREFERENCE, "") : previous.signalingProxy;
         timeout = () -> fail(remote.isEmpty() ? L10n.tr("服务器连接超时，请检查服务器地址和网络")
                 : L10n.tr("连接超时，请检查设备 ID、服务器及远端在线状态"));
         direct = remote.contains(":");
+        relayRetry = previous != null;
+        if (previous != null) viewOnly = previous.viewOnly;
+        boolean idSession = !direct && !remote.isEmpty();
+        var turnMode = RelayFallbackPolicy.TurnMode.DISABLED;
+        if (idSession) {
+            turnMode = relayRetry || (proxyRemoteSession && !signalingProxy.isEmpty())
+                    ? RelayFallbackPolicy.TurnMode.RELAY_ONLY : RelayFallbackPolicy.TurnMode.AUTO;
+        }
+        relayFallback = new RelayFallbackPolicy(idSession, turnMode);
         scope = host.toLowerCase(java.util.Locale.ROOT) + ":" + port;
         secrets = new SecretStore(this.context);
         resolutionStore = new RemoteResolutionStore(this.context);
@@ -249,6 +269,8 @@ final class NativeSession implements AutoCloseable {
         if (!direct && !remote.isEmpty() && !deviceId.isEmpty()) execute(() -> join(deviceId));
     }
     boolean isClosed() { return closed; }
+    boolean isRelayRetry() { return relayRetry; }
+    static String relayRetryMessage() { return L10n.tr("直连中断，正自动切换中继重连…"); }
     // Called only on RTC, shared by every foreground/background session and UI export.
     // This key belongs to the installation, not to a signaling server or login ID.
     private static String trustKey(Context context) throws Exception {
@@ -315,12 +337,64 @@ final class NativeSession implements AutoCloseable {
     private void join(String deviceId) {
         if (handle == 0 || joining) return;
         joining = true;
-        if (!nConnect(handle, deviceId, remote, password, expectedKey, savedCredential)) fail(L10n.tr("无法发起远程连接"));
+        if (!nConnect(handle, deviceId, remote, password, expectedKey, savedCredential, relayRetry)) {
+            fail(L10n.tr("无法发起远程连接"));
+        } else if (relayFallback.eligible()) {
+            retryPassword = password;
+            joinedIdentity = deviceId;
+        }
         password = "";
+    }
+    private void reconnectWithRelay(int status, String reason) {
+        retryPending = true;
+        connected = false;
+        long elapsed = relayFallback.selectedDuration(android.os.SystemClock.elapsedRealtime());
+        String deviceId = joinedIdentity;
+        String secret = retryPassword;
+        retryPassword = joinedIdentity = "";
+        ui(() -> {
+            Listener current = listener;
+            if (lockPending()) {
+                current.ended(reason);
+                close();
+                return;
+            }
+            NativeSession replacement = new NativeSession(context, host, port, remote, secret,
+                    current, privacyProfile, this);
+            // 新对象不继承密钥校验结果、隐私屏确认和已按下的键。旧 peer 的析构先排入 RTC 队列。
+            close();
+            if (!current.reconnecting(this, replacement)) {
+                replacement.close();
+                current.ended(reason);
+                return;
+            }
+            android.util.Log.i("CrossDesk", "ID relay retry after path=direct state="
+                    + (status == RelayFallbackPolicy.FAILED ? "failed" : "disconnected")
+                    + " selected_ms=" + elapsed);
+            replacement.start();
+            replacement.connectAs(deviceId);
+        });
+    }
+    private void observePath(JSONObject event) {
+        var path = RelayFallbackPolicy.Path.UNKNOWN;
+        switch (event.optInt("mode", -1)) {
+            case 0 -> path = RelayFallbackPolicy.Path.DIRECT;
+            case 1 -> path = RelayFallbackPolicy.Path.RELAY;
+        }
+        relayFallback.observePath(path, event.optBoolean("srtp"), android.os.SystemClock.elapsedRealtime());
+        if (relayRetry && path != RelayFallbackPolicy.Path.UNKNOWN && path != loggedRetryPath) {
+            loggedRetryPath = path;
+            String protocol = event.optString("relayProtocol");
+            if (!protocol.equals("UDP") && !protocol.equals("TCP") && !protocol.equals("TLS"))
+                protocol = "n/a";
+            android.util.Log.i("CrossDesk", "ID relay retry selected path="
+                    + (path == RelayFallbackPolicy.Path.RELAY ? "relay" : "direct") + " local_turn=" + protocol);
+        }
     }
     // Called on arbitrary native callback threads; borrowed payloads were copied by JNI.
     @SuppressWarnings("unused") private void onNativeEvent(int type, byte[] bytes) {
         execute(() -> {
+            if (retryPending) return;
             String value = new String(bytes, StandardCharsets.UTF_8);
             try {
                 if (type == 3) {
@@ -360,6 +434,7 @@ final class NativeSession implements AutoCloseable {
                 } else if (type == 2) {
                     int status = event.getInt("status");
                     String detail = event.optString("detail");
+                    boolean fallback = status >= RelayFallbackPolicy.DISCONNECTED && relayFallback.onTerminal(status);
                     if (direct && detail.startsWith("HostKeyChanged:")) {
                         privacyTransportActive = false;
                         ui(() -> { listener.hostKeyChanged(expectedKey,detail.substring(15)); close(); });
@@ -386,7 +461,11 @@ final class NativeSession implements AutoCloseable {
                             for (int i = 0; i < lines.length; i++) lines[i] = L10n.tr(lines[i]);
                             fail(String.join("\n", lines));
                         }
-                        else fail(status >= 0 && status < reasons.length ? reasons[status] : L10n.tr("连接已结束"));
+                        else {
+                            String reason = status >= 0 && status < reasons.length ? reasons[status] : L10n.tr("连接已结束");
+                            if (fallback && !joinedIdentity.isEmpty()) reconnectWithRelay(status, reason);
+                            else fail(reason);
+                        }
                     }
                 } else if (type == 12) {
                     ui(() -> {
@@ -404,6 +483,7 @@ final class NativeSession implements AutoCloseable {
                     }
                     JSONObject info=event.optJSONObject("host_info");
                     if(info!=null){
+                        relayFallback.hostAdmitted();
                         // The first audio request can arrive before the host admits this controller.
                         AudioPlayer player = audio;
                         if (player != null) nControl(handle, 2, player.isEnabled() ? 1 : 0);
@@ -459,7 +539,10 @@ final class NativeSession implements AutoCloseable {
                         }
                         listener.videoSize(width, height);
                     });
-                } else if (type == 7) networkStatistics.receive(new RemoteNetworkStatistics.Report(event),RemoteNetworkStatistics.now());
+                } else if (type == 7) {
+                    observePath(event);
+                    networkStatistics.receive(new RemoteNetworkStatistics.Report(event),RemoteNetworkStatistics.now());
+                }
                 else if (type == 9 && signalReady && presenceRequested) {
                     long generation=event.optLong("generation");
                     if(generation==signalGeneration)ui(()->{if(generation==signalGeneration)listener.presence(event);});
@@ -670,7 +753,7 @@ final class NativeSession implements AutoCloseable {
             main.removeCallbacks(timeout);
             if (firstFrameRetry != null) firstFrameRetry.cancel(false);
             if (audio != null) { audio.close(); audio = null; }
-            password = "";
+            password = retryPassword = joinedIdentity = "";
             if (handle != 0) { nDestroy(handle); handle = 0; }
             documents.close();
             surface = null;
@@ -683,7 +766,8 @@ final class NativeSession implements AutoCloseable {
     static native String normalizeProxy(String input, boolean full);
     static native String directEndpoint(String input);
     static native boolean isDomainEndpoint(String input);
-    private static native boolean nConnect(long handle, String identity, String remote, String password, String expectedKey, boolean saved);
+    private static native boolean nConnect(long handle, String identity, String remote, String password,
+                                           String expectedKey, boolean saved, boolean relayOnly);
     private static native void nReady(long handle,byte[] displayResolutions);
     private static native void nTouch(long handle, int display, float[] points, boolean pen);
     private static native void nPointer(long handle, float x, float y, int flag, int wheel);

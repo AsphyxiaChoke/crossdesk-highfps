@@ -1,6 +1,7 @@
 package cn.crossdesk.mobile;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.File;
@@ -9,7 +10,7 @@ import java.util.UUID;
 /** Main-thread session state; never retains a stopped Activity or its Views. */
 final class BackgroundSession implements NativeSession.Listener {
     final Context context;
-    final NativeSession session;
+    NativeSession session;
     // Own the identity connection only while the Activity is stopped.
     NativeSession signaling;
     final String token = UUID.randomUUID().toString();
@@ -21,12 +22,15 @@ final class BackgroundSession implements NativeSession.Listener {
     RemoteVideoSettings videoSettings;
     RemoteDisplayResolutions displayResolutions=new RemoteDisplayResolutions();
     int signalState, selectedDisplay, width, height;
-    boolean muted, remoteServiceAvailable, background, ended;
+    boolean muted, remoteServiceAvailable, background, ended, retrying;
+    private final SharedPreferences defaults;
     File receivedFile;
 
-    BackgroundSession(Context context, NativeSession session, String host, int port, String remote) {
+    BackgroundSession(Context context, NativeSession session, String host, int port, String remote,
+                      SharedPreferences defaults) {
         this.context = context.getApplicationContext();
         this.session = session; this.host = host; this.port = port; this.remote = remote;
+        this.defaults = defaults;
     }
     void attach(NativeSession.Listener listener) { view = listener; }
     void detach(NativeSession.Listener listener) { if (view == listener) view = null; }
@@ -54,7 +58,28 @@ final class BackgroundSession implements NativeSession.Listener {
         signaling = null; signalState = -1; identity = "";
     }
     @Override public void passwordRejected() { finish(L10n.tr("远端访问密码已失效，请重新连接")); }
-    @Override public void connected() { /* Already connected before the service takes ownership. */ }
+    @Override public boolean reconnecting(NativeSession old, NativeSession replacement) {
+        if (ended || session != old || (view != null && !view.reconnecting(old, replacement))) return false;
+        session = replacement;
+        retrying = true;
+        platform = clipboard = fileStatus = "";
+        width = height = selectedDisplay = 0;
+        displays = new JSONArray();
+        receivedFile = null;
+        remoteServiceAvailable = false;
+        var metrics = context.getResources().getDisplayMetrics();
+        videoSettings = new RemoteVideoSettings(defaults, Math.max(metrics.widthPixels, metrics.heightPixels));
+        displayResolutions = new RemoteDisplayResolutions();
+        RemoteSessionService.refresh(this);
+        return true;
+    }
+    @Override public void connected() {
+        if (!retrying) return;
+        retrying = false;
+        if (background || muted) session.control(2, 0);
+        if (view != null) view.connected();
+        RemoteSessionService.refresh(this);
+    }
     @Override public void status(String message) { if (view != null) view.status(message); }
     @Override public void signaling(int state, String id) {
         signalState = state; identity = id;

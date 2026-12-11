@@ -157,6 +157,7 @@
     <string name="text_faebd20c2801fd0f" formatted="false">"선택한 파일을 읽는 중..."</string>
     <string name="text_694186911ae3e4da" formatted="false">"연결 중"</string>
     <string name="text_c3ccc7f7d37533e3" formatted="false">"시그널링 서버에 연결 중..."</string>
+    <string name="text_091933a315a4547e" formatted="false">"직접 연결이 끊겼습니다. 중계 서버를 통해 다시 연결하는 중…"</string>
     <string name="text_4024d3c0f467a4f6" formatted="false">"서버에 연결하는 중..."</string>
     <string name="text_46fe1ef52ec3a10f" formatted="false">"서버에 재접속하는 중..."</string>
     <string name="text_4e4fce649fc00238" formatted="false">"이 장치에 사용할 수 있는 파일 선택기가 없습니다."</string>

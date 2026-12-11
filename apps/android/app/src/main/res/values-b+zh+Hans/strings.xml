@@ -157,6 +157,7 @@
     <string name="text_faebd20c2801fd0f" formatted="false">"正在读取所选文件…"</string>
     <string name="text_694186911ae3e4da" formatted="false">"正在连接"</string>
     <string name="text_c3ccc7f7d37533e3" formatted="false">"正在连接信令服务器…"</string>
+    <string name="text_091933a315a4547e" formatted="false">"直连中断，正自动切换中继重连…"</string>
     <string name="text_4024d3c0f467a4f6" formatted="false">"正在连接服务器…"</string>
     <string name="text_46fe1ef52ec3a10f" formatted="false">"正在重连服务器…"</string>
     <string name="text_4e4fce649fc00238" formatted="false">"此设备没有可用的文件选择器"</string>

@@ -163,6 +163,7 @@ final class LocalizationKeys {
         IDS.put("正在读取所选文件…", R.string.text_faebd20c2801fd0f);
         IDS.put("正在连接", R.string.text_694186911ae3e4da);
         IDS.put("正在连接信令服务器…", R.string.text_c3ccc7f7d37533e3);
+        IDS.put("直连中断，正自动切换中继重连…", R.string.text_091933a315a4547e);
         IDS.put("正在连接服务器…", R.string.text_4024d3c0f467a4f6);
         IDS.put("正在重连服务器…", R.string.text_46fe1ef52ec3a10f);
         IDS.put("此设备没有可用的文件选择器", R.string.text_4e4fce649fc00238);

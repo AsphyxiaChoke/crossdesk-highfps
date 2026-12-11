@@ -169,3 +169,44 @@
 - `apps/android/隐私政策.md`：同步中英文设备偏好和撤回授权说明。
 - `docs/安卓自用版构建与交付.md`：区分发布推送与手工登记；补充签名、隐私屏及 OTA 真机验收。
 - `localization/catalog.json`：新增设备隐私屏显式设置的 Android 翻译。
+
+## 2026-12-11 - Task: Android b12 自动 ID 直连失败后单次中继回退
+
+### What was done
+
+- 自动 ID 会话只有在已确认直连、主机准入和 DTLS 安全数据通道后，遇到传输失败或断开终态才以新会话走一次仅中继重连。旧会话先退出，回退连接重新进行 ID 登录及 ICE 签发；认证拒绝、主动断开、曾走过中继及不允许回退的模式保持原行为。
+- 前台、画中画和后台保活展示重连提示；关闭或取消会终止当前连接周期。日志记录选路类型、失败状态、持续时长和新中继的本地 TURN 协议，不打印设备标识或凭据。个人版构建号按既有 Gradle 属性升至 12。
+
+### Testing
+
+- Android SDK 36.1 + JDK 17 + AAPT2，分别生成两版实际资源 ID，编译 53 个应用源码及 3 个 JVM 测试源码文件；官方版和个人版各 26 项 JUnit 全部通过（含 8 项回退决策和原隐私屏测试）；两版各 11 个仪器测试源码文件编译通过，未在设备运行。校验了两版包名及 `versionCode=12`。
+- NDK `28.2.13676358` 针对 ARM64/API 26 对 `rtc_bridge.cpp` 运行语法检查并编译对象文件，核对 `nConnect` 的 Java/JNI 签名。安卓资源 26 个 XML、两份工作流 YAML、个人版 10 个 Bash 步骤及 12 语言生成检查通过；`git diff --check` 通过。
+- 保持 MiniRTC 指针 `132bc270244a96f9a51319abf1291887a0290aa6` 与子模块干净。未执行完整 APK 链接签名和 Android/Windows 实机复测；Linux 构建脚本测试依赖 `fcntl`，Windows 未运行该项。
+
+### Notes
+
+- 回滚基线 `4dc5b9621c89c4057d30bc54bde827b45014fe11`；回退本轮执行 `git revert <本轮提交 SHA>`，保留历史。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/RelayFallbackPolicy.java`：判定已认证直连失败及是否可消费一次切换机会。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/NativeSession.java`：按路径、安全通道和主机准入做单次回退；在旧连接销毁后创建新连接。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/MainActivity.java`：清除旧输入及远桌界面状态，展示重连提示和取消入口。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/BackgroundSession.java`：服务持有期间替换当前会话和本次收到的主机状态。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/RemoteSessionService.java`：重连期间更新现有保活通知，保留断开操作。
+- `apps/android/native/rtc_bridge.cpp`：将新会话限定为 `ForceUdpTcp`，上报实际路径的脱敏 TURN 协议。
+- `apps/android/test/unit/java/cn/crossdesk/mobile/RelayFallbackPolicyTest.java`：覆盖一次回退、重复失败、未认证、取消、中继、IP 直连和手动重开的边界。
+- `apps/android/gradle.properties`：构建号从 11 递增到 12。
+- `localization/catalog.json`：新增 12 语言的 Android 回退提示。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/LocalizationKeys.java`：登记回退提示的 Android 资源键。
+- `apps/android/app/src/main/res/values/strings.xml`：生成英语回退提示。
+- `apps/android/app/src/main/res/values-b+zh+Hans/strings.xml`：生成简体中文回退提示。
+- `apps/android/app/src/main/res/values-b+zh+Hant/strings.xml`：生成繁体中文回退提示。
+- `apps/android/app/src/main/res/values-de/strings.xml`：生成德语回退提示。
+- `apps/android/app/src/main/res/values-es/strings.xml`：生成西班牙语回退提示。
+- `apps/android/app/src/main/res/values-fr/strings.xml`：生成法语回退提示。
+- `apps/android/app/src/main/res/values-iw/strings.xml`：生成希伯来语回退提示。
+- `apps/android/app/src/main/res/values-ja/strings.xml`：生成日语回退提示。
+- `apps/android/app/src/main/res/values-ko/strings.xml`：生成韩语回退提示。
+- `apps/android/app/src/main/res/values-pt/strings.xml`：生成巴西葡萄牙语回退提示。
+- `apps/android/app/src/main/res/values-ru/strings.xml`：生成俄语回退提示。
+- `apps/android/app/src/main/res/values-tr/strings.xml`：生成土耳其语回退提示。
+- `docs/安卓自动中继回退.md`：说明回退条件、提示、诊断和真机验收方法。
+- `progress.md`：追加本轮实施和验证记录。

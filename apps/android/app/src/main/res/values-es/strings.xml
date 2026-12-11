@@ -157,6 +157,7 @@
     <string name="text_faebd20c2801fd0f" formatted="false">"Leyendo el archivo seleccionado..."</string>
     <string name="text_694186911ae3e4da" formatted="false">"Conexión"</string>
     <string name="text_c3ccc7f7d37533e3" formatted="false">"Conectándose al servidor de señalización..."</string>
+    <string name="text_091933a315a4547e" formatted="false">"Se perdió la conexión directa. Reconectando mediante un servidor de retransmisión…"</string>
     <string name="text_4024d3c0f467a4f6" formatted="false">"Conectándose al servidor..."</string>
     <string name="text_46fe1ef52ec3a10f" formatted="false">"Reconectándose al servidor..."</string>
     <string name="text_4e4fce649fc00238" formatted="false">"No hay selector de archivos disponible para este dispositivo"</string>

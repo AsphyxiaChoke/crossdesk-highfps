@@ -17,6 +17,7 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <string_view>
 #include <stdexcept>
 #include <vector>
 #include "controller_protocol.h"
@@ -257,7 +258,11 @@ void Network(const char* id, size_t size, MiniRtcTraversalMode mode,
   if (!ctx->controller && mode == MiniRtcTraversalUnknown && id && size) {
     ctx->owner->Event(3, id, size);
   } else if (ctx->controller && stats) {
-    ctx->owner->Event(7, android_controller::NetworkReport(*stats, mode));
+    auto report = android_controller::NetworkReport(*stats, mode);
+    const std::string_view protocol = stats->relay_protocol;
+    if (protocol == "UDP" || protocol == "TCP" || protocol == "TLS")
+      report["relayProtocol"] = protocol;
+    ctx->owner->Event(7, report);
   }
 }
 void Data(const char* data, size_t size, const char* sender, size_t sender_size,
@@ -531,12 +536,15 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(isDomainEndpoint)(JNIEnv* env, 
   return mobile_controller::DirectConnection::IsDomain(String(env, input));
 }
 extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nConnect)(
-    JNIEnv* env, jclass, jlong handle, jstring identity, jstring remote, jstring password, jstring expectedKey, jboolean saved) {
+    JNIEnv* env, jclass, jlong handle, jstring identity, jstring remote, jstring password,
+    jstring expectedKey, jboolean saved, jboolean relay_only) {
   auto* s = From(handle);
   if (!s || s->controller) return false;
   s->controller_login = "C-" + String(env, identity);
   s->remote = String(env, remote);
+  const bool lan = s->remote.find(':') != std::string::npos;
   auto params = Parameters(s, true);
+  if (relay_only && !lan) params.turn_mode = MiniRtcTurnForceUdpTcp;
   s->controller = mobile_controller::CreateIdPeer(params, s->proxy, s->proxy_remote_session);
   if (!s->controller) return false;
   MiniRtcSetDiagnosticDirectory(s->controller, (std::filesystem::path(s->log_path).parent_path() / "diagnostics").c_str());
@@ -545,7 +553,7 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nConnect)(
   MiniRtcAddDataStream(s->controller, kDataStream, false);
   for (const char* name : {kMouseStream, kKeyboardStream, kControlStream,
                           kCursorImageStream, kClipboardStream, kFileStream, kFileFeedbackStream}) MiniRtcAddDataStream(s->controller, name, true);
-  if (s->remote.find(':') != std::string::npos) {
+  if (lan) {
     return s->direct.Start(s->controller, s->remote, String(env, password),
         String(env, expectedKey), saved, [s](MiniRtcConnectionStatus status, const std::string& detail) {
           s->Event(2, {{"status", status}, {"detail", detail}});

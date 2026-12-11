@@ -157,6 +157,7 @@
     <string name="text_faebd20c2801fd0f" formatted="false">"正在讀取所選檔案…"</string>
     <string name="text_694186911ae3e4da" formatted="false">"正在連線"</string>
     <string name="text_c3ccc7f7d37533e3" formatted="false">"正在連線信令伺服器…"</string>
+    <string name="text_091933a315a4547e" formatted="false">"直連中斷，正自動切換至中繼重新連線…"</string>
     <string name="text_4024d3c0f467a4f6" formatted="false">"正在連線伺服器…"</string>
     <string name="text_46fe1ef52ec3a10f" formatted="false">"正在重連伺服器…"</string>
     <string name="text_4e4fce649fc00238" formatted="false">"此裝置沒有可用的檔案選擇器"</string>
