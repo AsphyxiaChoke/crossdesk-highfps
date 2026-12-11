@@ -121,7 +121,7 @@
 #include "ui/announcement_text.h"
 #include "ui/model_update.h"
 #ifdef _WIN32
-#include "features/updater/personal_update_controller.h"
+#include "features/updater/personal_update_ui.h"
 #endif
 #include "ui/release_notes_text.h"
 #include "ui/ui_localization.h"
@@ -2194,8 +2194,15 @@ void GuiApplication::InitializeUi() {
   UpdateLocalization();
   SyncMainWindow();
 #ifdef _WIN32
-  if (const auto version = personal_update::LocalVersion(CROSSDESK_VERSION, CROSSDESK_BUILD_ID)) {
+  {
+    const auto version = personal_update::LocalVersion(CROSSDESK_VERSION, CROSSDESK_BUILD_ID);
     personal_updater_ = std::make_unique<personal_update::Controller>(version);
+    ui_->main->set_update_check_supported(true);
+    if (version) ui_->main->set_current_build_id(CROSSDESK_BUILD_ID);
+    ui_->main->on_check_for_updates([this] {
+      personal_updater_->Check(false);
+      PollPersonalUpdate();
+    });
     ui_->main->on_open_download([this] {
       using personal_update::State;
       if (personal_updater_->state() == State::ReadyToInstall) InstallPersonalUpdate();
@@ -2250,6 +2257,21 @@ void GuiApplication::PollPersonalUpdate() {
     return;
   }
   auto& main = ui_->main;
+  if (completed && old == State::Checking) {
+    const auto& details = personal_updater_->check_details();
+    const auto result = personal_updater_->error();
+    const char* compare = "not-run";
+    if (result.error == personal_update::Error::None) {
+      if (details.remote_build_id.empty()) compare = "no-channel";
+      else compare = state == State::Available ? "newer" : "not-newer";
+    }
+    const auto build_id = main->get_current_build_id();
+    LOG_INFO("OTA check: channel={} local_build={} remote_build={} http={} os_error={} error={} parse={} compare={}",
+             personal_update::kCurrentChannel == personal_update::Channel::Installer ? "installer" : "portable",
+             build_id.empty() ? "-" : build_id.data(),
+             details.remote_build_id.empty() ? "-" : details.remote_build_id.c_str(),
+             result.http_status, result.native_error, static_cast<int>(result.error), details.parse, compare);
+  }
   if (completed && (old == State::Downloading || old == State::Verifying) &&
       state == State::ReadyToInstall && main->get_update_open()) {
     InstallPersonalUpdate();
@@ -2259,33 +2281,31 @@ void GuiApplication::PollPersonalUpdate() {
   main->set_update_install_busy(state == State::Downloading || state == State::Verifying ||
                                 state == State::Launching || ota_host_deadline_ != 0);
   main->set_update_install_available(state == State::ReadyToInstall && !ota_host_deadline_);
-  main->set_update_check_status(state == State::Checking ? ui::UpdateCheckStatus::Checking :
-      state == State::UpToDate ? ui::UpdateCheckStatus::UpToDate :
-      artifact ? ui::UpdateCheckStatus::Available : ui::UpdateCheckStatus::Idle);
-  const bool chinese = localization::GetSupportedLanguages()[
-      localization::detail::ClampLanguageIndex(localization_language_index_)].code == "zh-CN";
-  auto text = [chinese](const char* zh, const char* en) { return UiText(chinese ? zh : en); };
-  main->set_update_primary_label(state == State::PortableReady ? text("打开下载目录", "Show download") :
-      state == State::Failed ? text("重试", "Retry") : slint::SharedString{});
+  if (completed || state == State::Checking)
+    personal_update::SyncUpdateOffer(*main, *personal_updater_);
+  const auto language = localization::detail::ClampLanguageIndex(localization_language_index_);
+  slint::SharedString primary_label;
+  if (state == State::PortableReady) {
+    primary_label = UiText(localization::show_update_download[language]);
+  } else if (state == State::Failed && artifact) {
+    primary_label = UiText(localization::retry_update[language]);
+  } else if (state == State::Available && personal_update::kCurrentChannel == personal_update::Channel::Installer) {
+    primary_label = UiText(localization::update_now[language]);
+  }
+  main->set_update_primary_label(primary_label);
   if (state == State::Downloading && artifact) {
-    main->set_update_install_status(UiText(std::string(chinese ? "正在下载： " : "Downloading: ") +
+    main->set_update_install_status(UiText(std::string(localization::update_downloading[language]) + " " +
         std::to_string(personal_updater_->received() * 100 / artifact->size) + "%"));
   } else if (state == State::Verifying) {
-    main->set_update_install_status(text("正在校验 SHA-256…", "Verifying SHA-256…"));
+    main->set_update_install_status(UiText(localization::update_verifying[language]));
   } else if (state == State::Launching) {
-    main->set_update_install_status(text("等待管理员授权…", "Waiting for administrator approval…"));
-  } else if (personal_updater_->error().error != personal_update::Error::None) {
-    main->set_update_install_status(text("更新未完成，请重试。", "Update did not complete. Try again."));
+    main->set_update_install_status(UiText(localization::update_waiting_admin[language]));
+  } else if (artifact && personal_updater_->error().error != personal_update::Error::None) {
+    main->set_update_install_status(UiText(localization::update_try_again[language]));
   } else if (state == State::ReadyToInstall) {
-    main->set_update_install_status(text("下载已校验。请结束远控和传输后安装。",
-        "Download verified. End remote sessions and transfers before installing."));
+    main->set_update_install_status(UiText(localization::update_verified_waiting[language]));
   } else {
     main->set_update_install_status({});
-  }
-  if (artifact && !main->get_update_available()) {
-    main->set_latest_version(UiText(artifact->version + " · " + artifact->build_id));
-    main->set_personal_update_notes(UiText(artifact->notes));
-    main->set_update_available(true);
   }
 }
 #endif
@@ -4645,7 +4665,6 @@ void GuiApplication::SyncMainWindow() {
     main->set_signal_tls_error(signal_status_ ==
                                     MiniRtcSignalStatus::MiniRtcSignalTlsCertError);
     main->set_current_version(CROSSDESK_VERSION);
-    main->set_latest_version(UiText(latest_version_));
     main->set_release_name(UiText(release_name_));
     main->set_release_date(UiText(release_date_));
     main->set_settings_session_active(HasActiveSession());

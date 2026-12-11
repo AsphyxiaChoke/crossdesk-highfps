@@ -220,6 +220,7 @@ export global UiStrings {
     in-out property <string> update-available: "A new version is available";
     in-out property <string> new-version: "New version";
     in-out property <string> check-for-updates: "Check for updates";
+    in-out property <string> retry-update-check: "Retry";
     in-out property <string> checking-for-updates: "Checking for updates…";
     in-out property <string> up-to-date: "You’re up to date";
     in-out property <string> update-check-failed: "Check failed. Please try again later.";
@@ -847,6 +848,8 @@ export component MainWindow inherits Window {
     callback read-all-announcements;
     callback load-more-announcements;
     in property <bool> update-available: false;
+    in property <bool> update-check-supported: false;
+    in property <string> current-build-id;
     in property <bool> update-install-available: false;
     in property <bool> update-install-busy: false;
     in property <bool> update-install-failed: false;
@@ -864,6 +867,8 @@ export component MainWindow inherits Window {
         : root.update-install-failed && !root.update-install-busy ? UiStrings.retry-update : UiStrings.install-update;
     in property <UpdateCheckStatus> update-check-status: idle;
     in property <string> update-server-host;
+    private property <bool> update-check-failed: root.update-check-status == UpdateCheckStatus.failed
+        || root.update-check-status == UpdateCheckStatus.certificate-error;
     private property <string> update-status-text:
         root.update-check-status == UpdateCheckStatus.checking ? UiStrings.checking-for-updates :
         root.update-check-status == UpdateCheckStatus.up-to-date ? UiStrings.up-to-date :
@@ -1461,8 +1466,13 @@ export component MainWindow inherits Window {
             normal-background: white;
             icon: FontAwesomeIcons.bars;
             tooltip: GalleryStrings.texts[68];
+            accessible-label: root.update-available ? self.tooltip + " · " + UiStrings.new-version : self.tooltip;
             z: 8;
             clicked => { root.gallery-action("release", ""); root.menu-open = !root.menu-open; }
+            if root.update-available: Rectangle {
+                x: parent.width - 8px; y: 3px;
+                width: 6px; height: 6px; border-radius: 3px; background: #c92b36;
+            }
         }
 
         Rectangle {
@@ -2255,14 +2265,17 @@ export component MainWindow inherits Window {
                     font-size: 11px;
                     vertical-alignment: center;
                 }
-                if status-bar.show-version && root.update-available: WorkbenchButton {
+                if root.update-available: WorkbenchButton {
                     width: 18px; height: 18px; border-radius: 9px;
-                    text: "●"; text-size: 12px; text-color: #c92b36;
                     normal-background: transparent; normal-outline-color: transparent;
                     accessible-label: UiStrings.new-version;
                     clicked => { root.update-open = true; }
+                    Rectangle {
+                        x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+                        width: 8px; height: 8px; border-radius: 4px; background: #c92b36;
+                    }
                 }
-                if status-bar.show-version: Text {
+                if status-bar.show-version || root.update-available: Text {
                     text: root.current-version;
                     horizontal-stretch: 0;
                     font-size: 11px; color: WorkbenchStyle.muted-text; vertical-alignment: center;
@@ -2489,7 +2502,7 @@ export component MainWindow inherits Window {
                 border-radius: UiRadius.control;
                 animate background { duration: 120ms; }
                 accessible-role: button;
-                accessible-label: UiStrings.about;
+                accessible-label: root.update-available ? UiStrings.about + " · " + UiStrings.new-version : UiStrings.about;
                 accessible-action-default => { about-touch.clicked(); }
                 menu-about-label := Text {
                     x: 8px;
@@ -2498,6 +2511,10 @@ export component MainWindow inherits Window {
                     color: WorkbenchStyle.text; font-size: 12px;
                     vertical-alignment: center;
                     accessible-role: none;
+                }
+                if root.update-available: Rectangle {
+                    x: parent.width - 12px; y: (parent.height - self.height) / 2;
+                    width: 6px; height: 6px; border-radius: 3px; background: #c92b36;
                 }
                 about-touch := TouchArea {
                     mouse-cursor: pointer;
@@ -3835,7 +3852,8 @@ export component MainWindow inherits Window {
                                 color: WorkbenchStyle.text; vertical-alignment: center;
                             }
                             Text {
-                                text: UiStrings.version + " " + root.current-version;
+                                text: UiStrings.version + " " + root.current-version
+                                    + (root.current-build-id == "" ? "" : " · " + root.current-build-id);
                                 color: WorkbenchStyle.muted-text; font-size: 12px; wrap: word-wrap;
                                 horizontal-stretch: 1; vertical-alignment: center;
                             }
@@ -3923,14 +3941,21 @@ export component MainWindow inherits Window {
                 width: parent.width - 48px; height: self.preferred-height;
                 spacing: 16px;
                 SurfaceSeparator { height: 1px; outline-color: UiSurface.separator; }
-                if root.update-status-text != "": Text {
-                    text: root.update-status-text;
-                    color: (root.update-check-status == UpdateCheckStatus.failed || root.update-check-status == UpdateCheckStatus.certificate-error) ? #b3261e
+                if root.update-status-text != "" || root.update-install-status != "": Text {
+                    text: root.update-install-status != "" ? root.update-install-status : root.update-status-text;
+                    color: root.update-check-failed ? #b3261e
                         : root.update-check-status == UpdateCheckStatus.up-to-date ? WorkbenchStyle.success : WorkbenchStyle.muted-text;
                     font-size: 12px; wrap: word-wrap;
                 }
                 HorizontalLayout {
                     alignment: end; spacing: 8px;
+                    if root.update-check-supported: SettingsButton {
+                        width: max(96px, self.label-width);
+                        text: root.update-check-failed ? UiStrings.retry-update-check : UiStrings.check-for-updates;
+                        enabled: root.update-check-status != UpdateCheckStatus.checking
+                            && !root.update-install-busy && !root.update-install-available;
+                        clicked => { root.check-for-updates(); }
+                    }
                     if root.update-available: WorkbenchButton {
                         width: max(80px, about-update-button-metrics.preferred-width + 24px);
                         height: 32px;

@@ -136,6 +136,18 @@ bool CheckWireLayout(const std::filesystem::path& repo_root) {
   return ok;
 }
 
+bool CheckOtaOfferOwnership(const std::filesystem::path& repo_root) {
+  const auto gui = ReadFile(repo_root / "apps/desktop/src/gui/application/gui_application.cpp");
+  const auto sync = gui.find("void GuiApplication::SyncMainWindow()");
+  const auto next = gui.find("\n}", sync);
+  if (sync != std::string::npos && next != std::string::npos &&
+      std::string_view(gui).substr(sync, next - sync).find("set_latest_version") == std::string_view::npos) {
+    return true;
+  }
+  std::cerr << "General window refresh must leave the OTA version intact\n";
+  return false;
+}
+
 }  // namespace
 
 int main() {
@@ -160,5 +172,6 @@ int main() {
   ok &= CheckWireBoundary(repo_root);
   ok &= CheckPlatformIncludesArePrivate(repo_root);
   ok &= CheckWireLayout(repo_root);
+  ok &= CheckOtaOfferOwnership(repo_root);
   return ok ? 0 : 1;
 }

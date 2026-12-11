@@ -7,6 +7,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <winhttp.h>
 
 #include <chrono>
 #include <fstream>
@@ -202,14 +203,15 @@ void TestVerification() {
 std::atomic<int> checks{0};
 std::atomic<bool> wait_for_cancel{false};
 std::atomic<bool> check_error{false};
+std::atomic<bool> invalid_manifest{false};
 
 ota::Result FakeCheck(std::string& body, const std::atomic<bool>& cancelled) {
   ++checks;
   while (wait_for_cancel.load() && !cancelled.load()) std::this_thread::sleep_for(1ms);
   if (cancelled.load()) return {ota::Error::Cancelled};
-  if (check_error.load()) return {ota::Error::Network};
-  body = Manifest().dump();
-  return {};
+  if (check_error.load()) return {ota::Error::Network, ERROR_WINHTTP_TIMEOUT};
+  body = invalid_manifest.load() ? "invalid" : Manifest().dump();
+  return {ota::Error::None, 0, 200};
 }
 
 bool Finish(ota::Controller& controller, std::chrono::seconds timeout = 3s) {
@@ -227,16 +229,29 @@ void TestController() {
   check_error.store(true);
   controller.Check(true);
   controller.Check(true);
-  Expect(Finish(controller) && controller.state() == ota::State::Idle && checks == 1,
-         "启动静默失败且只发起一次");
+  Expect(Finish(controller) && controller.state() == ota::State::Failed && checks == 1 &&
+             controller.error().native_error == ERROR_WINHTTP_TIMEOUT &&
+             std::string_view(controller.check_details().parse) == "not-run",
+         "启动检查失败可见，保留脱敏诊断且只发起一次");
   controller.Check(true);
-  Expect(checks == 1 && controller.state() == ota::State::Idle, "启动检查结束后不轮询");
+  Expect(checks == 1 && controller.state() == ota::State::Failed, "启动检查结束后不轮询");
   controller.Check(false);
   Expect(Finish(controller) && controller.state() == ota::State::Failed && checks == 2,
          "手动检查显示错误");
   check_error.store(false);
+  invalid_manifest.store(true);
   controller.Check(false);
-  Expect(Finish(controller) && controller.state() == ota::State::UpToDate && checks == 3,
+  Expect(Finish(controller) && controller.state() == ota::State::Failed && checks == 3 &&
+             controller.error().http_status == 200 &&
+             std::string_view(controller.check_details().parse) == "invalid" &&
+             controller.check_details().remote_build_id.empty(),
+         "清单解析失败区分于网络失败，只保留状态与解析结果");
+  invalid_manifest.store(false);
+  controller.Check(false);
+  Expect(Finish(controller) && controller.state() == ota::State::UpToDate && checks == 4 &&
+             controller.error().http_status == 200 &&
+             std::string_view(controller.check_details().parse) == "ok" &&
+             controller.check_details().remote_build_id == "20261204.42",
          "同一构建号重试后显示已是最新，无重复升级");
   ota::Controller newer(ota::LocalVersion("1.7.9", ""), FakeCheck);
   newer.Check(false);

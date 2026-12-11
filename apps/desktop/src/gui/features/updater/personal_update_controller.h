@@ -11,6 +11,11 @@ enum class State {
   ReadyToInstall, PortableReady, Launching, Failed, ExitForInstall
 };
 
+struct CheckDetails {
+  const char* parse = "not-run";
+  std::string remote_build_id;
+};
+
 class Controller {
  public:
   using CheckManifest = Result (*)(std::string&, const std::atomic<bool>&);
@@ -33,12 +38,14 @@ class Controller {
   State state() const { return state_; }
   const std::optional<Artifact>& artifact() const { return artifact_; }
   Result error() const { return error_; }
+  const CheckDetails& check_details() const { return check_details_; }
   uint64_t received() const { return progress_.received.load(); }
 
  private:
   enum class Operation { Check, Download, Install };
   struct Completion {
     Result result;
+    CheckDetails check_details;
     std::optional<Artifact> artifact;
     std::filesystem::path file;
   };
@@ -49,7 +56,7 @@ class Controller {
   Operation operation_ = Operation::Check;
   Result error_;
   bool startup_checked_ = false;
-  bool silent_ = false;
+  CheckDetails check_details_;
   std::optional<Artifact> artifact_;
   std::filesystem::path file_;
   Progress progress_;

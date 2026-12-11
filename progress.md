@@ -369,3 +369,36 @@ MSVC 构建并运行 `repository_structure_test`，通过。双物理屏切换�
 - `docs/Windows锁屏自动隐私屏验收.md`：说明实际行为及现场验收步骤。
 - `progress.md`：追加本轮记录。
 - 回滚：执行 `git revert <本轮提交 SHA>`；提交前基线为 `5f7f1e0c3b4abb64ce5f9ec6973eb3b5ee9808a7`。
+
+## 2026-12-11 - Task: 恢复 Windows 自用版 OTA 手动检查与红点
+
+### What was done
+
+- 关于页显示当前构建号，保留手动检查入口；检查中阻止连点，无法完成检查时显示失败及重试。首页底栏、主菜单和菜单内关于项独立提示新版，点击后再展示详情。
+- 新版号和说明统一由个人 OTA 状态更新；每次检查完成仅记录一条脱敏诊断。检查、下载、校验和等待安装相关文案覆盖桌面端 12 种语言。
+
+### Testing
+
+- 在 `D:\CrossDesk-stage2-verify\fix-win-ota-ui` 独立配置并完成 Windows x64 Release `crossdesk` 的完整构建；`scripts/test_windows.ps1` 28 项通过，0 失败。
+- 实际分发 Slint 鼠标事件并读取软件渲染帧，验证 `.30` 常驻检查、检查中阻止连点、失败提示及重试恢复；以 `.28`、`.29` 分别读取 `.30` 清单，核对新版号不空，模拟信令离线及证书错误时三处红点可见，用户点击底栏红点才打开弹窗。
+- OTA 控制器验证启动失败只请求一次、系统超时和清单解析失败可区分、同版本仍保留远端构建号用于诊断；结构测试保护通用界面刷新不覆盖 OTA 新版号。`python -B scripts/version.py check client`、`python -B localization/generate.py --check`（1228 条、12 种语言）、`git diff --check` 通过。
+
+### Notes
+
+- `apps/desktop/src/gui/application/application_state.h`：移除旧的新版号缓存字段。
+- `apps/desktop/src/gui/application/gui_application.cpp`：接入手动检查、单条诊断及多语言下载状态，通用刷新不再写新版号。
+- `apps/desktop/src/gui/features/updater/personal_update_controller.cpp`：保留检查错误及校验后的远端构建号。
+- `apps/desktop/src/gui/features/updater/personal_update_controller.h`：定义检查结果的脱敏诊断字段。
+- `apps/desktop/src/gui/features/updater/personal_update_ui.h`：集中发布 OTA 检查结果、版本号和更新说明。
+- `apps/desktop/src/gui/ui/main_window.slint`：恢复关于页按钮及当前构建号，显示三处新版角标。
+- `apps/desktop/src/gui/ui/ui_localization.h`：为重试按钮绑定桌面语言资源。
+- `apps/desktop/src/gui/assets/localization/localization_data.h`：生成桌面端更新状态资源。
+- `localization/catalog.json`：补全 12 种语言的 OTA 状态和操作标签。
+- `apps/desktop/tests/personal_updater_test.cpp`：验证检查失败、重试和诊断元数据。
+- `apps/desktop/tests/repository_structure_test.cpp`：保护新版号的唯一写入路径。
+- `apps/desktop/tests/slint_ui_smoke_test.cpp`：验证真实按钮点击、状态渲染及红点可见性。
+- `apps/desktop/xmake/targets.lua`：将 Windows OTA 控制器接入现有 Slint 回归目标。
+- `docs/UPDATER.md`：更新 Windows 检查失败和构建号说明。
+- `docs/USER_GUIDE.md`：同步入口及红点位置。
+- `progress.md`：追加本轮改动和验证记录。
+- 回滚：在本次提交处执行 `git revert HEAD`；提交前基线为 `67344c4c2524b1ea2c67d016a98894920a7775d6`，MiniRTC 指针保持 `132bc270244a96f9a51319abf1291887a0290aa6`。

@@ -259,6 +259,7 @@ inline int ApplyMainWindowStrings(
       Text(localization::new_version_available[language]));
   strings.set_new_version(Text(localization::new_version[language]));
   strings.set_check_for_updates(Text(localization::check_for_updates[language]));
+  strings.set_retry_update_check(Text(localization::retry_update_check[language]));
   strings.set_checking_for_updates(
       Text(localization::checking_for_updates[language]));
   strings.set_up_to_date(Text(localization::up_to_date[language]));

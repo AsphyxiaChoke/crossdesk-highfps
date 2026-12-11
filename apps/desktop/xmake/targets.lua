@@ -351,6 +351,14 @@ function setup_targets()
         set_default(false)
         if is_os("windows") then
             add_cxxflags("/bigobj")
+            add_includedirs("apps/desktop/src")
+            add_packages("nlohmann_json", "openssl3")
+            add_files("apps/desktop/src/gui/features/updater/*.cpp",
+                "apps/desktop/src/platform/windows/gui/personal_update_platform.cpp")
+            if is_config("CROSSDESK_PORTABLE", true) then
+                add_defines("CROSSDESK_PORTABLE=1")
+            end
+            add_syslinks("winhttp", "crypt32", "bcrypt", "shell32", "ole32", "advapi32")
         end
         add_packages("slint")
         add_deps("crossdesk_ui")

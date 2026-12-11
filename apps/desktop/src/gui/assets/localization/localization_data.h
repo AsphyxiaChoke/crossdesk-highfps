@@ -973,6 +973,14 @@ inline constexpr NamedTranslation kNamedTranslations[] = {
   {"new_version", "新版本"},
   {"new_version_available", "新版本可用"},
   {"check_for_updates", "检查更新"},
+  {"retry_update_check", "重试"},
+  {"update_now", "立即更新"},
+  {"show_update_download", "打开下载目录"},
+  {"update_downloading", "正在下载："},
+  {"update_verifying", "正在校验 SHA-256…"},
+  {"update_waiting_admin", "等待管理员授权…"},
+  {"update_try_again", "更新未完成，请重试。"},
+  {"update_verified_waiting", "下载已校验。请结束远控和传输后安装。"},
   {"checking_for_updates", "正在检查更新…"},
   {"up_to_date", "已是最新版本"},
   {"update_check_failed", "检查失败，请稍后重试"},
@@ -1625,6 +1633,14 @@ inline constexpr const char* kSlintLiterals[] = {
   X(new_version) \
   X(new_version_available) \
   X(check_for_updates) \
+  X(retry_update_check) \
+  X(update_now) \
+  X(show_update_download) \
+  X(update_downloading) \
+  X(update_verifying) \
+  X(update_waiting_admin) \
+  X(update_try_again) \
+  X(update_verified_waiting) \
   X(checking_for_updates) \
   X(up_to_date) \
   X(update_check_failed) \

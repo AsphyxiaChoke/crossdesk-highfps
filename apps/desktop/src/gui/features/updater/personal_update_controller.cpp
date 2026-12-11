@@ -12,7 +12,6 @@ Controller::~Controller() { Stop(); }
 void Controller::Check(bool silent) {
   if (work_.valid() || (silent && startup_checked_)) return;
   if (silent) startup_checked_ = true;
-  silent_ = silent;
   artifact_.reset();
   file_.clear();
   error_ = {};
@@ -32,8 +31,14 @@ void Controller::Check(bool silent) {
     if (done.result.error == Error::None) {
       if (!ParseManifest(body, kCurrentChannel, done.artifact)) {
         done.result.error = Error::Manifest;
-      } else if (done.artifact && done.artifact->key <= *local_) {
-        done.artifact.reset();
+        done.check_details.parse = "invalid";
+      } else {
+        done.check_details.parse = "ok";
+        if (done.artifact) {
+          // 保存校验过的构建号，即使该版本不需要升级也能记录比较结果。
+          done.check_details.remote_build_id = done.artifact->build_id;
+          if (done.artifact->key <= *local_) done.artifact.reset();
+        }
       }
     }
     return done;
@@ -105,11 +110,12 @@ bool Controller::Poll() {
   }
   error_ = done.result;
   if (operation_ == Operation::Check) {
+    check_details_ = std::move(done.check_details);
     if (error_.error == Error::None) {
       artifact_ = std::move(done.artifact);
       state_ = artifact_ ? State::Available : State::UpToDate;
     } else {
-      state_ = silent_ ? State::Idle : State::Failed;
+      state_ = State::Failed;
     }
   } else if (operation_ == Operation::Download) {
     if (error_.error == Error::None) {
