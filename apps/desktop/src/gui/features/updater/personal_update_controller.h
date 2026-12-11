@@ -20,7 +20,9 @@ class Controller {
  public:
   using CheckManifest = Result (*)(std::string&, const std::atomic<bool>&);
 
-  Controller(std::optional<VersionKey> local, CheckManifest check = HttpGetText);
+  Controller(std::optional<VersionKey> local, CheckManifest check = HttpGetText,
+             decltype(&DownloadVerifiedFile) download = DownloadVerifiedFile,
+             decltype(&RevealFileInExplorer) reveal = RevealFileInExplorer);
   ~Controller();
 
   void Check(bool silent);
@@ -36,6 +38,9 @@ class Controller {
   void Stop();
 
   State state() const { return state_; }
+  bool has_verified_download() const {
+    return state_ == State::ReadyToInstall || state_ == State::PortableReady;
+  }
   const std::optional<Artifact>& artifact() const { return artifact_; }
   Result error() const { return error_; }
   const CheckDetails& check_details() const { return check_details_; }
@@ -52,6 +57,8 @@ class Controller {
 
   std::optional<VersionKey> local_;
   CheckManifest check_;
+  decltype(&DownloadVerifiedFile) download_;
+  decltype(&RevealFileInExplorer) reveal_;
   State state_ = State::Idle;
   Operation operation_ = Operation::Check;
   Result error_;

@@ -13,6 +13,7 @@ export component SettingsButton inherits FlatSurface {
     in property <bool> align-left: false;
     in property <bool> enabled: true;
     in property <bool> destructive: false;
+    in property <bool> keyboard-focusable: false;
     out property <length> label-width: button-label.preferred-width + 2 * root.content-padding + (root.has-icon ? 24px : 0px);
     private property <bool> has-icon: root.icon.width > 0;
     private property <length> content-padding: root.has-icon ? 8px : 12px;
@@ -51,6 +52,22 @@ export component SettingsButton inherits FlatSurface {
             color: !root.enabled ? #98a2b3 : root.primary ? white
                 : root.destructive ? #c43c43 : root.quiet ? #65758b : #3c4d63;
             horizontal-alignment: root.align-left ? left : center; vertical-alignment: center; overflow: elide;
+        }
+    }
+    if button-focus.has-focus && button-focus.enabled: Rectangle {
+        x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px;
+        border-radius: max(0px, root.border-radius - 3px);
+        border-width: 1px;
+        border-color: root.primary ? white : WorkbenchStyle.accent;
+    }
+    button-focus := FocusScope {
+        enabled: root.keyboard-focusable && root.enabled;
+        key-pressed(event) => {
+            if self.enabled && (event.text == Key.Return || event.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
         }
     }
     touch := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }

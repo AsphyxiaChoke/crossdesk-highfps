@@ -851,6 +851,7 @@ export component MainWindow inherits Window {
     in property <bool> update-check-supported: false;
     in property <string> current-build-id;
     in property <bool> update-install-available: false;
+    in property <bool> update-download-verified: false;
     in property <bool> update-install-busy: false;
     in property <bool> update-install-failed: false;
     changed update-install-available => {
@@ -1240,7 +1241,9 @@ export component MainWindow inherits Window {
         running: root.dialog-focus-pending;
         triggered => {
             root.dialog-focus-pending = false;
-            if root.settings-open || root.autostart-guide-open
+            if root.about-open && !root.update-dialog-visible {
+                about-focus.focus();
+            } else if root.settings-open || root.autostart-guide-open
                 || root.wayland-notice-open || root.messages-open || root.about-open || root.feedback-open
                 || (root.release-welcome-open && root.main-unobstructed) {
                 focus-sink.focus();
@@ -1371,13 +1374,6 @@ export component MainWindow inherits Window {
                     }
                     return accept;
                 }
-                if root.about-open && !root.update-dialog-visible {
-                    if event.text == Key.Escape {
-                        if root.about-page != AboutPage.overview { root.about-back(); }
-                        else { root.about-open = false; }
-                    }
-                    return accept;
-                }
                 if root.release-welcome-open && root.main-unobstructed {
                     if event.text == Key.Escape { root.dismiss-release-welcome(); }
                     return accept;
@@ -1468,7 +1464,11 @@ export component MainWindow inherits Window {
             tooltip: GalleryStrings.texts[68];
             accessible-label: root.update-available ? self.tooltip + " · " + UiStrings.new-version : self.tooltip;
             z: 8;
-            clicked => { root.gallery-action("release", ""); root.menu-open = !root.menu-open; }
+            clicked => {
+                root.gallery-action("release", "");
+                root.menu-open = !root.menu-open;
+                if root.menu-open { menu-focus.focus(); }
+            }
             if root.update-available: Rectangle {
                 x: parent.width - 8px; y: 3px;
                 width: 6px; height: 6px; border-radius: 3px; background: #c92b36;
@@ -2440,6 +2440,19 @@ export component MainWindow inherits Window {
         init => { self.focus(); }
     }
 
+    menu-focus := FocusScope {
+        x: 0px; y: 0px; width: 0px; height: 0px;
+        enabled: root.menu-open && !root.gallery-mode;
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.menu-open = false;
+                menu-button.focus();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
     // Expand downward from the application toolbar.
     if !root.gallery-mode && root.menu-open: FlatSurface {
         x: menu-button.x + menu-button.width - self.width;
@@ -2498,7 +2511,8 @@ export component MainWindow inherits Window {
                 background: about-touch.pressed ? WorkbenchStyle.pressed-surface
                           : about-touch.has-hover ? WorkbenchStyle.hover-surface
                                                   : transparent;
-                border-width: 0px;
+                border-width: about-menu-focus.has-focus ? 1px : 0px;
+                border-color: WorkbenchStyle.accent;
                 border-radius: UiRadius.control;
                 animate background { duration: 120ms; }
                 accessible-role: button;
@@ -2515,6 +2529,20 @@ export component MainWindow inherits Window {
                 if root.update-available: Rectangle {
                     x: parent.width - 12px; y: (parent.height - self.height) / 2;
                     width: 6px; height: 6px; border-radius: 3px; background: #c92b36;
+                }
+                about-menu-focus := FocusScope {
+                    key-pressed(event) => {
+                        if event.text == Key.Return || event.text == " " {
+                            about-touch.clicked();
+                            return accept;
+                        }
+                        if event.text == Key.Escape {
+                            root.menu-open = false;
+                            menu-button.focus();
+                            return accept;
+                        }
+                        return reject;
+                    }
                 }
                 about-touch := TouchArea {
                     mouse-cursor: pointer;
@@ -3782,14 +3810,24 @@ export component MainWindow inherits Window {
         }
     }
 
-    if root.about-open: Rectangle {
+    about-focus := FocusScope {
+        visible: root.about-open;
+        enabled: root.about-open && !root.update-dialog-visible;
         // Use the same bounds throughout the About navigation stack.
         private property <length> dialog-width: min(480px, self.width - 40px);
         private property <length> dialog-height: min(520px, self.height - 32px);
-        background: #15223850;
         z: 46;
-        TouchArea { clicked => { focus-sink.focus(); } }
-        if root.about-page != AboutPage.overview: AboutPanel {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                if root.about-page != AboutPage.overview { root.about-back(); }
+                else { root.about-open = false; }
+                return accept;
+            }
+            return reject;
+        }
+        Rectangle { background: #15223850; }
+        TouchArea { clicked => { about-focus.focus(); } }
+        if root.about-open && root.about-page != AboutPage.overview: AboutPanel {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             width: parent.dialog-width;
@@ -3805,7 +3843,7 @@ export component MainWindow inherits Window {
             back => { root.about-back(); }
             open-link(url) => { root.open-about-link(url); }
         }
-        if root.about-page == AboutPage.overview: SettingsDialog {
+        if root.about-open && root.about-page == AboutPage.overview: SettingsDialog {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             width: parent.dialog-width;
@@ -3952,8 +3990,9 @@ export component MainWindow inherits Window {
                     if root.update-check-supported: SettingsButton {
                         width: max(96px, self.label-width);
                         text: root.update-check-failed ? UiStrings.retry-update-check : UiStrings.check-for-updates;
+                        keyboard-focusable: about-focus.enabled;
                         enabled: root.update-check-status != UpdateCheckStatus.checking
-                            && !root.update-install-busy && !root.update-install-available;
+                            && !root.update-install-busy && !root.update-download-verified;
                         clicked => { root.check-for-updates(); }
                     }
                     if root.update-available: WorkbenchButton {
@@ -3966,7 +4005,12 @@ export component MainWindow inherits Window {
                         clicked => { root.open-download(); root.about-open = false; root.update-open = true; }
                         about-update-button-metrics := Text { visible: false; text: root.update-action-text; font-size: 12px; }
                     }
-                    SettingsButton { width: 80px; primary: true; text: UiStrings.ok; clicked => { root.about-open = false; } }
+                    SettingsButton {
+                        width: max(80px, self.label-width);
+                        keyboard-focusable: about-focus.enabled;
+                        primary: true; text: UiStrings.ok;
+                        clicked => { root.about-open = false; }
+                    }
                 }
             }
         }

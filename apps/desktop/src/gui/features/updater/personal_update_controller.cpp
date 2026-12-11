@@ -4,13 +4,14 @@
 
 namespace crossdesk::personal_update {
 
-Controller::Controller(std::optional<VersionKey> local, CheckManifest check)
-    : local_(local), check_(check) {}
+Controller::Controller(std::optional<VersionKey> local, CheckManifest check,
+                       decltype(&DownloadVerifiedFile) download, decltype(&RevealFileInExplorer) reveal)
+    : local_(local), check_(check), download_(download), reveal_(reveal) {}
 
 Controller::~Controller() { Stop(); }
 
 void Controller::Check(bool silent) {
-  if (work_.valid() || (silent && startup_checked_)) return;
+  if (work_.valid() || has_verified_download() || (silent && startup_checked_)) return;
   if (silent) startup_checked_ = true;
   artifact_.reset();
   file_.clear();
@@ -57,7 +58,7 @@ void Controller::Download() {
   operation_ = Operation::Download;
   work_ = std::async(std::launch::async, [this, artifact = *artifact_] {
     Completion done;
-    done.result = DownloadVerifiedFile(artifact, progress_, done.file);
+    done.result = download_(artifact, progress_, done.file);
     return done;
   });
 }
@@ -94,8 +95,7 @@ void Controller::Install() {
 }
 
 void Controller::Reveal() {
-  if ((state_ == State::ReadyToInstall || state_ == State::PortableReady) &&
-      !RevealFileInExplorer(file_)) error_.error = Error::Storage;
+  if (has_verified_download() && !reveal_(file_)) error_.error = Error::Storage;
 }
 
 bool Controller::Poll() {

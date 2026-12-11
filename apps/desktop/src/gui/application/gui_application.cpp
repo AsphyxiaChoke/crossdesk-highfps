@@ -2281,6 +2281,7 @@ void GuiApplication::PollPersonalUpdate() {
   main->set_update_install_busy(state == State::Downloading || state == State::Verifying ||
                                 state == State::Launching || ota_host_deadline_ != 0);
   main->set_update_install_available(state == State::ReadyToInstall && !ota_host_deadline_);
+  main->set_update_download_verified(personal_updater_->has_verified_download());
   if (completed || state == State::Checking)
     personal_update::SyncUpdateOffer(*main, *personal_updater_);
   const auto language = localization::detail::ClampLanguageIndex(localization_language_index_);

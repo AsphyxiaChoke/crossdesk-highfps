@@ -402,3 +402,32 @@ MSVC 构建并运行 `repository_structure_test`，通过。双物理屏切换�
 - `docs/USER_GUIDE.md`：同步入口及红点位置。
 - `progress.md`：追加本轮改动和验证记录。
 - 回滚：在本次提交处执行 `git revert HEAD`；提交前基线为 `67344c4c2524b1ea2c67d016a98894920a7775d6`，MiniRTC 指针保持 `132bc270244a96f9a51319abf1291887a0290aa6`。
+
+## 2026-12-11 - Task: 收口 Windows OTA 第 1 轮终审
+
+### What was done
+
+- 关于菜单与页脚更新操作支持 Tab 聚焦、可见焦点和 Enter／空格激活，检查期间禁用。关于页确认按钮随译文宽度调整。
+- 补齐桌面运行时的 8 条 OTA 文案。安装与便携两种渠道在下载校验完成后保留已下载文件及后续操作，关于页同步禁用复查。
+- 用户指南区分底栏红点直接打开更新说明与菜单红点经关于页查看更新的路径。
+
+### Testing
+
+- 隔离构建目录 `D:/CrossDesk-stage2-verify/fix-win-ota-ui`：Windows x64 Release `crossdesk` 构建通过；安装版 `scripts/test_windows.ps1` 28 项通过，0 失败；便携版 `personal_updater_test`、`slint_ui_smoke_test` 通过。
+- 用真实 Slint 键盘事件检查菜单和关于页的焦点与激活：空闲时 Enter 检查一次，失败时空格重试一次，检查中按键不重复触发。运行时语言表验证简中和英文的 8 条准确文案及 12 语种非空；640×472 渲染确认俄语和德语确认按钮无截断。
+- 两个渠道分别用实际 SHA-256 校验进入就绪态；复查不发送新请求、保留更新包和文件，打开目录动作仍收到原路径。`python -B scripts/version.py check client`、`python -B localization/generate.py --check`、`git diff --check` 通过。
+
+### Notes
+
+- `apps/desktop/src/gui/application/gui_application.cpp`：向关于页同步已校验下载状态。
+- `apps/desktop/src/gui/features/updater/personal_update_controller.cpp`：保护已校验下载，保留打开目录入口。
+- `apps/desktop/src/gui/features/updater/personal_update_controller.h`：声明共享的就绪判定及下载、定位函数注入点。
+- `apps/desktop/src/gui/ui/main_window.slint`：实现关于菜单与页脚的焦点导航、复查禁用和确认按钮自适应。
+- `apps/desktop/src/gui/ui/settings_controls.slint`：让需要键盘操作的设置按钮支持焦点和键盘激活。
+- `localization/catalog.json`：将 8 条 OTA 文案补入桌面资源清单。
+- `apps/desktop/src/gui/assets/localization/localization_data.h`：重新生成桌面运行时翻译资源。
+- `apps/desktop/tests/personal_updater_test.cpp`：回归两种渠道复查时保留已校验文件。
+- `apps/desktop/tests/slint_ui_smoke_test.cpp`：验证键盘交互、运行时翻译及最小窗口确认按钮宽度。
+- `docs/USER_GUIDE.md`：区分两条红点操作路径。
+- `progress.md`：追加本轮修补和自验记录。
+- 回滚：在本修补提交处执行 `git revert HEAD`；直接父提交为 `bfae510058e8f7703fa24dff2193fea6e6fbc6d1`，MiniRTC 指针保持 `132bc270244a96f9a51319abf1291887a0290aa6`。

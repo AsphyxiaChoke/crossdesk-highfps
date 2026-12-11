@@ -224,6 +224,61 @@ bool Finish(ota::Controller& controller, std::chrono::seconds timeout = 3s) {
   return false;
 }
 
+fs::path verified_path;
+fs::path revealed_path;
+
+ota::Result VerifyFixture(const ota::Artifact& artifact, ota::Progress& progress, fs::path& file) {
+  verified_path = fs::temp_directory_path() /
+      ("crossdesk-ota-ready-" + std::to_string(GetCurrentProcessId()) + "-" + artifact.file_name);
+  std::ofstream(verified_path, std::ios::binary) << "abc";
+  progress.received.store(3);
+  progress.verifying.store(true);
+  if (ota::VerifyDownloadedFile(verified_path, artifact, progress.cancelled) != ota::Verification::Valid)
+    return {ota::Error::Integrity};
+  file = verified_path;
+  return {};
+}
+
+bool CaptureReveal(const fs::path& file) {
+  revealed_path = file;
+  return !file.empty() && fs::exists(file);
+}
+
+void TestVerifiedDownloadSurvivesCheck() {
+  ota::Controller controller(ota::LocalVersion("1.7.8", "20261204.41"), FakeCheck,
+                             VerifyFixture, CaptureReveal);
+  controller.Check(false);
+  if (!Finish(controller) || controller.state() != ota::State::Available || !controller.artifact()) {
+    Expect(false, "检查清单后应发现可下载的新版本");
+    return;
+  }
+  const auto expected = *controller.artifact();
+  controller.Download();
+  const auto ready = ota::kCurrentChannel == ota::Channel::Portable ? ota::State::PortableReady :
+                                                                     ota::State::ReadyToInstall;
+  const bool finished = Finish(controller);
+  Expect(finished && controller.state() == ready && controller.has_verified_download(),
+         "当前通道下载校验后应进入就绪状态");
+  if (finished && controller.state() == ready) {
+    controller.Reveal();
+    const auto previous_path = revealed_path;
+    Expect(!previous_path.empty() && previous_path == verified_path, "打开目录应收到已校验文件路径");
+    const int previous_checks = checks.load();
+    controller.Check(false);
+    Expect(!controller.Poll() && checks.load() == previous_checks && controller.state() == ready,
+           "已校验文件就绪时拒绝复查并保留状态");
+    const auto& artifact = controller.artifact();
+    Expect(artifact && artifact->key == expected.key && artifact->file_name == expected.file_name &&
+               artifact->sha256 == expected.sha256, "复查后保留已校验的更新包信息");
+    revealed_path.clear();
+    controller.Reveal();
+    Expect(!previous_path.empty() && revealed_path == previous_path && controller.error().error == ota::Error::None,
+           "复查后仍可打开同一已校验文件所在目录");
+  }
+  std::error_code error;
+  if (!verified_path.empty()) fs::remove(verified_path, error);
+}
+
 void TestController() {
   ota::Controller controller(ota::LocalVersion("1.7.8", "20261204.42"), FakeCheck);
   check_error.store(true);
@@ -321,6 +376,7 @@ int main(int argc, char** argv) {
   TestVersions();
   TestVerification();
   TestController();
+  TestVerifiedDownloadSurvivesCheck();
   TestInstallationAdmission();
   if (!failures) std::cout << "personal_updater_test passed\n";
   return failures ? 1 : 0;
