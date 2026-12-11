@@ -63,6 +63,8 @@ final class NativeSession implements AutoCloseable {
     private String password, identity = "";
     // 本次自动 ID 会话的内存凭据；仅交给一次新的 ID 登录，关闭后清除。
     private String retryPassword = "", joinedIdentity = "";
+    // 主线程记录身份信令依赖；提交本机 ID 后，控制 peer 使用自己的信令连接。
+    private SessionSignaling signalingRole;
     private final boolean relayRetry;
     private final RelayFallbackPolicy relayFallback;
     private boolean retryPending;
@@ -233,13 +235,12 @@ final class NativeSession implements AutoCloseable {
                 : L10n.tr("连接超时，请检查设备 ID、服务器及远端在线状态"));
         direct = remote.contains(":");
         relayRetry = previous != null;
+        signalingRole = SessionSignaling.initial(remote.isEmpty(), direct, relayRetry);
         if (previous != null) viewOnly = previous.viewOnly;
         boolean idSession = !direct && !remote.isEmpty();
-        var turnMode = RelayFallbackPolicy.TurnMode.DISABLED;
-        if (idSession) {
-            turnMode = relayRetry || (proxyRemoteSession && !signalingProxy.isEmpty())
-                    ? RelayFallbackPolicy.TurnMode.RELAY_ONLY : RelayFallbackPolicy.TurnMode.AUTO;
-        }
+        // 固定版 MiniRTC 的普通回调不公开已签发的 ICE 配置；协议适配器会接管认证。
+        // 这里只能按本地配置判断。服务端仅签发 STUN 时，MiniRTC 会在单次强制中继尝试中拒绝。
+        var turnMode = RelayFallbackPolicy.localTurnMode(idSession, relayRetry, proxyRemoteSession, signalingProxy);
         relayFallback = new RelayFallbackPolicy(idSession, turnMode);
         scope = host.toLowerCase(java.util.Locale.ROOT) + ":" + port;
         secrets = new SecretStore(this.context);
@@ -265,12 +266,18 @@ final class NativeSession implements AutoCloseable {
             } catch (Exception error) { fail(L10n.tr("安全存储或证书初始化失败，请重试或清除应用数据")); }
         });
     }
-    void connectAs(String deviceId) {
-        if (!direct && !remote.isEmpty() && !deviceId.isEmpty()) execute(() -> join(deviceId));
+    boolean waitingForIdentity() {
+        return !closed && signalingRole.waitsForIdentity();
+    }
+    void supplyIdentity(String deviceId) {
+        if (closed) return;
+        SessionSignaling next = signalingRole.withIdentity(deviceId);
+        if (next == signalingRole) return;
+        signalingRole = next;
+        execute(() -> join(deviceId));
     }
     boolean isClosed() { return closed; }
     boolean isRelayRetry() { return relayRetry; }
-    static String relayRetryMessage() { return L10n.tr("直连中断，正自动切换中继重连…"); }
     // Called only on RTC, shared by every foreground/background session and UI export.
     // This key belongs to the installation, not to a signaling server or login ID.
     private static String trustKey(Context context) throws Exception {
@@ -329,8 +336,7 @@ final class NativeSession implements AutoCloseable {
     private void ui(Runnable task) { main.post(() -> { if (!closed) task.run(); }); }
     private void fail(String reason) {
         ui(() -> {
-            if (remote.isEmpty()) listener.signalingEnded(reason);
-            else listener.ended(reason);
+            signalingRole.reportFailure(listener, reason);
             close();
         });
     }
@@ -372,7 +378,7 @@ final class NativeSession implements AutoCloseable {
                     + (status == RelayFallbackPolicy.FAILED ? "failed" : "disconnected")
                     + " selected_ms=" + elapsed);
             replacement.start();
-            replacement.connectAs(deviceId);
+            replacement.execute(() -> replacement.join(deviceId));
         });
     }
     private void observePath(JSONObject event) {

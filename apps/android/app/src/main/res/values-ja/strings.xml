@@ -158,6 +158,7 @@
     <string name="text_694186911ae3e4da" formatted="false">"接続する"</string>
     <string name="text_c3ccc7f7d37533e3" formatted="false">"シグナリングサーバーに接続しています..."</string>
     <string name="text_091933a315a4547e" formatted="false">"直接接続が切断されました。中継サーバー経由で再接続しています…"</string>
+    <string name="text_32ac9ea949a7389d" formatted="false">"中継に切替中…"</string>
     <string name="text_4024d3c0f467a4f6" formatted="false">"サーバーに接続中..."</string>
     <string name="text_46fe1ef52ec3a10f" formatted="false">"サーバーに再接続中..."</string>
     <string name="text_4e4fce649fc00238" formatted="false">"このデバイスでは使用できるファイル ピッカーがありません"</string>

@@ -64,6 +64,15 @@ public class RelayFallbackPolicyTest {
         assertFalse(established(true, TurnMode.DISABLED, Path.DIRECT).onTerminal(DISCONNECTED));
     }
 
+    @Test public void onlyAConfiguredFullProxyOrRelayRetryDisablesAutoForIdSessions() {
+        assertEquals(TurnMode.RELAY_ONLY, localTurnMode(true, false, true, "proxy:8080"));
+        assertEquals(TurnMode.RELAY_ONLY, localTurnMode(true, true, false, ""));
+        assertEquals(TurnMode.AUTO, localTurnMode(true, false, true, ""));
+        assertEquals(TurnMode.AUTO, localTurnMode(true, false, false, "proxy:8080"));
+        assertEquals(TurnMode.AUTO, localTurnMode(true, false, false, ""));
+        assertEquals(TurnMode.DISABLED, localTurnMode(false, false, false, ""));
+    }
+
     @Test public void aNewManualConnectionHasItsOwnAllowance() {
         assertTrue(established(true, TurnMode.AUTO, Path.DIRECT).onTerminal(FAILED));
         assertTrue(established(true, TurnMode.AUTO, Path.DIRECT).onTerminal(FAILED));

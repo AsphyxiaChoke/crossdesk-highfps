@@ -12,6 +12,14 @@ final class RelayFallbackPolicy {
     private long pathSince;
     private boolean dtlsReady, hostAdmitted, usedRelay, ended;
 
+    static TurnMode localTurnMode(boolean idSession, boolean relayRetry, boolean proxyRemoteSession,
+                                 String signalingProxy) {
+        if (!idSession) return TurnMode.DISABLED;
+        // 有地址的全量代理由 MiniRTC 强制使用 TURN/TCP；仅代理信令不改变 ICE 模式。
+        if (relayRetry || (proxyRemoteSession && !signalingProxy.isEmpty())) return TurnMode.RELAY_ONLY;
+        return TurnMode.AUTO;
+    }
+
     RelayFallbackPolicy(boolean idSession, TurnMode turnMode) {
         autoId = idSession && turnMode == TurnMode.AUTO;
     }

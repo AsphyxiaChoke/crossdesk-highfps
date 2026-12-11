@@ -158,6 +158,7 @@
     <string name="text_694186911ae3e4da" formatted="false">"Connecting"</string>
     <string name="text_c3ccc7f7d37533e3" formatted="false">"Connecting to signaling server..."</string>
     <string name="text_091933a315a4547e" formatted="false">"Direct connection lost. Reconnecting through a relay…"</string>
+    <string name="text_32ac9ea949a7389d" formatted="false">"Switching to relay…"</string>
     <string name="text_4024d3c0f467a4f6" formatted="false">"Connecting to server..."</string>
     <string name="text_46fe1ef52ec3a10f" formatted="false">"Reconnecting to server..."</string>
     <string name="text_4e4fce649fc00238" formatted="false">"No file picker available for this device"</string>

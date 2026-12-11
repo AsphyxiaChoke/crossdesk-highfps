@@ -210,3 +210,48 @@
 - `apps/android/app/src/main/res/values-tr/strings.xml`：生成土耳其语回退提示。
 - `docs/安卓自动中继回退.md`：说明回退条件、提示、诊断和真机验收方法。
 - `progress.md`：追加本轮实施和验证记录。
+
+## 2026-12-11 - Task: Android b12 第 1 轮终审修补（A-01、A-02、B-01）
+
+### What was done
+
+- A-01：本机身份信令失败只中止仍在等待本机 ID 的初连。已提交本机 ID 的控制连接和回退连接由各自的信令报告失败，身份 peer 回调不会打断它们。
+- A-02：明确 Android 本地配置与 MiniRTC TURN 模式的对应关系。`132bc270` 的普通公开回调不提供成功签发的 ICE 端点；原始信令适配器会接管登录和重连凭据。保留原认证流程，仅 STUN 或无可用 TURN 时由 MiniRTC 拒绝单次 `ForceUdpTcp` 申请并结束。
+- B-01：后台保活通知收起时显示 12 语言短摘要，展开查看完整重连提示；常规保活提示和返回、断开操作保持原样。
+
+### Testing
+
+- 分别链接官方与个人配置的 AAPT2 资源，验证包名及 b12 版本（`cn.crossdesk.mobile` / `1.7.9`、`io.github.asphyxiachoke.crossdesk.personal` / `1.7.9-1`）；两版实际资源均含 12 套短文与全文，短文 7–28 字符（德 17、西 19、葡 28、中 7、英 19）。
+- Android SDK 36.1 / JDK 17，各配置均以 `android.jar` 在 JSON 依赖前编译 54 个应用源码和 5 个 JVM 测试源码；分别运行全部 32 项 JUnit，0 失败，含隐私屏、信令隔离、模式映射与通知回归。抽取实际 Activity/NativeSession 回调的 JVM 用例在原提交复现了身份故障误终止回退，在修补后通过，并确认等待身份时正常结束、回退控制信令失败仍正常结束。
+- NDK `28.2.13676358` 对 `rtc_bridge.cpp` 完成 ARM64/API 26 语法检查和对象编译；两版 `javap` 分别匹配 33 个 JNI 方法及 4 个回调签名。`localization/generate.py --check`、26 个 XML、2 份工作流 YAML、18 个 Bash 与 2 个 Python 脚本片段语法检查、`git diff --check` 均通过。
+- 两版各 12 个 Android 仪器测试源码编译通过；设备上的通知展示、实际网络回退和正式 APK 构建签名尚未验收。
+
+### Notes
+
+- 回滚：在当前分支可执行 `git revert HEAD`（以本轮提交为 HEAD 时）；本轮唯一父提交为 `432f3bc5075215cfc9b965c6057964a34273c1bb`。MiniRTC gitlink 维持 `132bc270244a96f9a51319abf1291887a0290aa6`；版本号及签名配置未改。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/MainActivity.java`：按当前会话的身份依赖处理身份回调。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/NativeSession.java`：记录身份依赖与移交，保持回退控制 peer 的失败独立，并注明 TURN 签发可见范围。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/SessionSignaling.java`：区分身份 peer、等待本机身份和独立控制 peer，分派相应失败回调。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/RelayFallbackPolicy.java`：归集本地代理和会话类型对应的 TURN 模式。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/RemoteSessionService.java`：保活通知设置短摘要及展开全文。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/L10n.java`：共享前台与后台的完整重连文案。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/LocalizationKeys.java`：生成新增 Android 短摘要的资源映射。
+- `localization/catalog.json`：登记仅 Android 使用的 12 语言短摘要。
+- `apps/android/app/src/main/res/values/strings.xml`：生成英语短摘要。
+- `apps/android/app/src/main/res/values-b+zh+Hans/strings.xml`：生成简体中文短摘要。
+- `apps/android/app/src/main/res/values-b+zh+Hant/strings.xml`：生成繁体中文短摘要。
+- `apps/android/app/src/main/res/values-de/strings.xml`：生成德语短摘要。
+- `apps/android/app/src/main/res/values-es/strings.xml`：生成西班牙语短摘要。
+- `apps/android/app/src/main/res/values-fr/strings.xml`：生成法语短摘要。
+- `apps/android/app/src/main/res/values-iw/strings.xml`：生成希伯来语短摘要。
+- `apps/android/app/src/main/res/values-ja/strings.xml`：生成日语短摘要。
+- `apps/android/app/src/main/res/values-ko/strings.xml`：生成韩语短摘要。
+- `apps/android/app/src/main/res/values-pt/strings.xml`：生成巴西葡萄牙语短摘要。
+- `apps/android/app/src/main/res/values-ru/strings.xml`：生成俄语短摘要。
+- `apps/android/app/src/main/res/values-tr/strings.xml`：生成土耳其语短摘要。
+- `apps/android/test/unit/java/cn/crossdesk/mobile/RelayFallbackPolicyTest.java`：校验代理与回退模式的本地映射。
+- `apps/android/test/unit/java/cn/crossdesk/mobile/SessionSignalingTest.java`：校验身份故障与控制故障的处理范围。
+- `apps/android/test/unit/java/cn/crossdesk/mobile/RemoteSessionNotificationTest.java`：校验重连通知的文案选择及普通状态不变。
+- `apps/android/test/android/java/cn/crossdesk/mobile/RelayNotificationTest.java`：校验实际 Android 通知携带短摘要与展开全文。
+- `docs/安卓自动中继回退.md`：说明身份信令范围、平台通知和只能在单次尝试中确认的 TURN 可用性。
+- `progress.md`：追加修补、验证和回滚记录。

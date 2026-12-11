@@ -7546,6 +7546,20 @@
       "tr": "Doğrudan bağlantı kesildi. Aktarma sunucusu üzerinden yeniden bağlanılıyor…",
       "he": "החיבור הישיר נותק. מתחבר מחדש דרך שרת ממסר…"
     },
+    "正在切换中继…": {
+      "zh-Hans": "正在切换中继…",
+      "en": "Switching to relay…",
+      "zh-Hant": "正切換至中繼…",
+      "ja": "中継に切替中…",
+      "ko": "중계로 전환 중…",
+      "de": "Wechsel zu Relay…",
+      "fr": "Passage au relais…",
+      "es": "Relé: reconectando…",
+      "pt-BR": "Retransmissão: reconectando…",
+      "ru": "Переход на ретранслятор…",
+      "tr": "Aktarmaya geçiliyor…",
+      "he": "עובר לשרת ממסר…"
+    },
     "正在退出 CrossDesk……": {
       "zh-Hans": "正在退出 CrossDesk……",
       "en": "Exiting CrossDesk...",
@@ -18786,6 +18800,7 @@
       "正在连接",
       "正在连接信令服务器…",
       "直连中断，正自动切换中继重连…",
+      "正在切换中继…",
       "正在连接服务器…",
       "正在重连服务器…",
       "此设备没有可用的文件选择器",

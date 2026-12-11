@@ -23,6 +23,19 @@ public final class RemoteSessionService extends Service {
     private BackgroundSession owned;
     private PowerManager.WakeLock wakeLock;
 
+    record NoticeText(String summary, String expanded) {
+        void applyTo(Notification.Builder builder) {
+            builder.setContentText(summary);
+            if (expanded != null) builder.setStyle(new Notification.BigTextStyle().bigText(expanded));
+        }
+    }
+
+    static NoticeText noticeText(boolean retrying, boolean background) {
+        if (retrying) return new NoticeText(L10n.tr("正在切换中继…"), L10n.relayRetryMessage());
+        return new NoticeText(background ? L10n.tr("后台保持连接，点按返回远程桌面")
+                : L10n.tr("已启用后台保活，切换应用可继续保持连接"), null);
+    }
+
     static BackgroundSession current() { return current; }
     static boolean retain(Context context, BackgroundSession value) {
         if (value.ended || value.session.isClosed()) return false;
@@ -79,14 +92,14 @@ public final class RemoteSessionService extends Service {
         Intent stopIntent = new Intent(this, RemoteSessionService.class).setAction(STOP)
                 .setData(android.net.Uri.parse("crossdesk-session:" + owned.token)).putExtra("session", owned.token);
         PendingIntent stop = PendingIntent.getService(this, 1, stopIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        return new Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_remote_session)
+        Notification.Builder builder = new Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_remote_session)
                 .setContentTitle(getString(R.string.app_name))
-                .setContentText(owned.retrying ? NativeSession.relayRetryMessage()
-                        : owned.background ? L10n.tr("后台保持连接，点按返回远程桌面") : L10n.tr("已启用后台保活，切换应用可继续保持连接"))
                 .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false)
                 .setCategory(Notification.CATEGORY_SERVICE).setVisibility(Notification.VISIBILITY_PRIVATE)
                 .addAction(new Notification.Action.Builder(null, L10n.tr("返回"), open).build())
-                .addAction(new Notification.Action.Builder(null, L10n.tr("断开"), stop).build()).build();
+                .addAction(new Notification.Action.Builder(null, L10n.tr("断开"), stop).build());
+        noticeText(owned.retrying, owned.background).applyTo(builder);
+        return builder.build();
     }
     @android.annotation.SuppressLint("WakelockTimeout") // Released on foreground return, disconnect, task removal and service destruction.
     private void update() {

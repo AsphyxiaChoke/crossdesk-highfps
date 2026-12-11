@@ -158,6 +158,7 @@
     <string name="text_694186911ae3e4da" formatted="false">"מתחבר"</string>
     <string name="text_c3ccc7f7d37533e3" formatted="false">"מתחבר לשרת האיתות..."</string>
     <string name="text_091933a315a4547e" formatted="false">"החיבור הישיר נותק. מתחבר מחדש דרך שרת ממסר…"</string>
+    <string name="text_32ac9ea949a7389d" formatted="false">"עובר לשרת ממסר…"</string>
     <string name="text_4024d3c0f467a4f6" formatted="false">"מתחבר לשרת..."</string>
     <string name="text_46fe1ef52ec3a10f" formatted="false">"מתחבר מחדש לשרת..."</string>
     <string name="text_4e4fce649fc00238" formatted="false">"אין במכשיר הזה בורר קבצים זמין"</string>

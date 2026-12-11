@@ -158,6 +158,7 @@
     <string name="text_694186911ae3e4da" formatted="false">"Verbinden"</string>
     <string name="text_c3ccc7f7d37533e3" formatted="false">"Verbindung zum Signalisierungsserver wird hergestellt..."</string>
     <string name="text_091933a315a4547e" formatted="false">"Direktverbindung unterbrochen. Erneuter Verbindungsaufbau über einen Relay-Server…"</string>
+    <string name="text_32ac9ea949a7389d" formatted="false">"Wechsel zu Relay…"</string>
     <string name="text_4024d3c0f467a4f6" formatted="false">"Verbindung zum Server herstellen..."</string>
     <string name="text_46fe1ef52ec3a10f" formatted="false">"Verbindung zum Server wird wiederhergestellt..."</string>
     <string name="text_4e4fce649fc00238" formatted="false">"Für dieses Gerät ist keine Dateiauswahl verfügbar"</string>

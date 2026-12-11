@@ -158,6 +158,7 @@
     <string name="text_694186911ae3e4da" formatted="false">"Подключение"</string>
     <string name="text_c3ccc7f7d37533e3" formatted="false">"Подключение к серверу сигнализации..."</string>
     <string name="text_091933a315a4547e" formatted="false">"Прямое соединение прервано. Повторное подключение через ретранслятор…"</string>
+    <string name="text_32ac9ea949a7389d" formatted="false">"Переход на ретранслятор…"</string>
     <string name="text_4024d3c0f467a4f6" formatted="false">"Подключение к серверу..."</string>
     <string name="text_46fe1ef52ec3a10f" formatted="false">"Повторное подключение к серверу..."</string>
     <string name="text_4e4fce649fc00238" formatted="false">"Для этого устройства средство выбора файлов недоступно."</string>
