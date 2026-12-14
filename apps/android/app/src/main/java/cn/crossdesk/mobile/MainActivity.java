@@ -130,6 +130,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private int port,selectedDisplay;
     private JSONArray displays=new JSONArray();
     private boolean muted,ready,rememberPassword;
+    private boolean recordedConnection;
     private boolean remoteServiceAvailable;
     private NativeSession documentSession;
     private java.io.File documentToSave;
@@ -786,6 +787,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private String expectedHostKey = "";
     private void begin(String id,String secret,boolean saved,boolean viewOnly){
         if (session != null) return;
+        recordedConnection=false;
         videoWidth=videoHeight=0;enteredPictureInPicture=false;
         pictureInPicture.disconnect();updatePictureInPicture();
         remoteServiceAvailable=false;
@@ -807,8 +809,12 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if(signalState==1)session.connectAs(localIdentity);
     }
     private void showProgress(){
+        String message = connectedRemote.contains(":") ? L10n.tr("正在建立安全连接…") : L10n.tr("正在连接信令服务器…");
+        showProgress(message);
+    }
+    private void showProgress(String message){
         Dialog dialog=new Dialog(this);progressDialog=dialog;LinearLayout card=column();ui.card(card,24);card.setGravity(Gravity.CENTER_HORIZONTAL);LinearLayout body=column();body.setGravity(Gravity.CENTER);body.setPadding(dp(26),dp(24),dp(26),dp(20));
-        ProgressBar spinner=new ProgressBar(this);spinner.setIndeterminateTintList(ColorStateList.valueOf(ui.blue));body.addView(spinner,ui.size(34,34));ui.gap(body,14);TextView title=text(L10n.tr("正在连接"),20,true);title.setGravity(Gravity.CENTER);body.addView(title);ui.gap(body,6);status=text(L10n.tr(connectedRemote.contains(":") ? "正在建立安全连接…" : "正在连接信令服务器…"),14,false);status.setGravity(Gravity.CENTER);status.setTextColor(ui.secondary);status.setMinHeight(dp(36));body.addView(status);card.addView(body,ui.size(-1,-2));ui.divider(card);card.addView(ui.action(L10n.tr("取消连接"),ui.red,()->end("")),ui.size(-1,46));
+        ProgressBar spinner=new ProgressBar(this);spinner.setIndeterminateTintList(ColorStateList.valueOf(ui.blue));body.addView(spinner,ui.size(34,34));ui.gap(body,14);TextView title=text(L10n.tr("正在连接"),20,true);title.setGravity(Gravity.CENTER);body.addView(title);ui.gap(body,6);status=text(message,14,false);status.setGravity(Gravity.CENTER);status.setTextColor(ui.secondary);status.setMinHeight(dp(36));body.addView(status);card.addView(body,ui.size(-1,-2));ui.divider(card);card.addView(ui.action(L10n.tr("取消连接"),ui.red,()->end("")),ui.size(-1,46));
         dialog.setContentView(card);dialog.setCanceledOnTouchOutside(false);dialog.setOnCancelListener(d->end(""));Window w=dialog.getWindow();if(w!=null){w.setBackgroundDrawableResource(android.R.color.transparent);w.setDimAmount(.08f);}dialog.show();if(w!=null)w.setLayout(dp(292),-2);
     }
     private void applySessionOrientation() {
@@ -925,22 +931,13 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         disconnectDialog.setCancelable(!pending);
     }
     private void end(String reason){
-        if (disconnectDialog != null) disconnectDialog.dismiss();
-        releaseKeys();
-        dismissWindowsUnlock();
-        dismissPrivacyUnlockDialog();
-        if(backgroundSession!=null){BackgroundSession retained=backgroundSession;backgroundSession=null;retained.detach(this);retained.finish(reason);}
         boolean closeWindow=isInPictureInPictureMode();
-        pictureInPicture.disconnect();updatePictureInPicture();
-        if(controls!=null)controls.cancelMouseInput();if(video!=null)video.releaseMouse();
-        mainHandler.removeCallbacks(documentTimeout);documentSession=null;documentToSave=null;remoteServiceAvailable=false;
         sessionDefaults = preferences;
-        resetVideoSettings();
-        previewCapture=null;previewCopying=false;
-        if(progressDialog!=null){progressDialog.dismiss();progressDialog=null;}
+        clearSessionScreen();
+        if(backgroundSession!=null){BackgroundSession retained=backgroundSession;backgroundSession=null;retained.detach(this);retained.finish(reason);}
         if(session!=null){session.close();session=null;}
         if(!foreground)stopSignaling();
-        pendingPassword="";remoteClipboard="";hostPlatform="";displays=new JSONArray();ready=false;video=null;controls=null;getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        pendingPassword="";
         if(closeWindow){finish();return;}
         if(themeChanged()&&!isFinishing()){
             pendingConnectionMessage=reason;
@@ -948,6 +945,39 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             return;
         }
         home(reason);
+    }
+    private void clearSessionScreen() {
+        if (disconnectDialog != null) disconnectDialog.dismiss();
+        releaseKeys();
+        dismissWindowsUnlock();
+        dismissPrivacyUnlockDialog();
+        if (controls != null) { controls.closeFileBrowser(); controls.closeKeyboard(); controls.cancelMouseInput(); }
+        if (video != null) video.releaseMouse();
+        mainHandler.removeCallbacks(documentTimeout);documentSession=null;documentToSave=null;remoteServiceAvailable=false;
+        resetVideoSettings();
+        previewCapture=null;previewCopying=false;
+        if(progressDialog!=null){progressDialog.dismiss();progressDialog=null;}
+        status=null;remoteClipboard="";hostPlatform="";displays=new JSONArray();
+        ready=false;video=null;controls=null;selectedDisplay=videoWidth=videoHeight=0;
+        pictureInPicture.disconnect();updatePictureInPicture();
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+    private void relayRetryScreen() {
+        String message = NativeSession.relayRetryMessage();
+        installRoot("relay-retry", true);
+        root.setGravity(Gravity.CENTER);
+        TextView label = text(message,16,false);
+        label.setTextColor(Color.WHITE);label.setGravity(Gravity.CENTER);
+        root.addView(label,ui.size(-1,-2));
+        if (!isInPictureInPictureMode()) showProgress(message);
+    }
+    @Override public boolean reconnecting(NativeSession old, NativeSession replacement) {
+        if (session != old || isFinishing() || !hasNetworkConsent()) return false;
+        clearSessionScreen();
+        session = replacement;
+        session.setUnlockForeground(foreground && resumed && !pictureInPictureUi);
+        relayRetryScreen();
+        return true;
     }
     private SharedPreferences defaultsForDevice(String id) {
         SharedPreferences profile = history.deviceProfile(serverKey(), id);
@@ -1636,12 +1666,17 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         mainHandler.removeCallbacks(presenceTick);if(recentPresence.isConnected())mainHandler.postDelayed(presenceTick,1000);
     }
     @Override public void presence(JSONObject message){recentPresence.receive(message,android.os.SystemClock.elapsedRealtime());}
-    @Override public void status(String value){if(session!=null&&status!=null)status.setText(value);}
+    @Override public void status(String value){if(session!=null&&!session.isRelayRetry()&&status!=null)status.setText(value);}
     @Override public void connected(){
         // Transport readiness can be reported again after ICE changes its selected path.
         // The first success consumes pendingPassword; a duplicate must not save it again.
         if(session==null||ready)return;ready=true;if(progressDialog!=null){progressDialog.dismiss();progressDialog=null;}
-        try{history.save(serverKey(),connectedRemote,connectedRemote,hostPlatform,rememberPassword,pendingPassword,session.verifiedKey);}catch(Exception error){toast(L10n.tr("密码保存失败，本次连接仍可使用"));}pendingPassword="";sessionScreen();
+        if (!recordedConnection) {
+            recordedConnection = true;
+            try{history.save(serverKey(),connectedRemote,connectedRemote,hostPlatform,rememberPassword,pendingPassword,session.verifiedKey);}catch(Exception error){toast(L10n.tr("密码保存失败，本次连接仍可使用"));}
+        }
+        pendingPassword="";sessionScreen();
+        if (muted) session.control(2, 0);
         windowsUnlockChanged();
         if (session.isViewOnly()) controls.showViewOnlyNotice();
         if(!canUsePictureInPicture())prepareBackgroundSession(true);
@@ -2005,9 +2040,10 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         retained.width=videoWidth;retained.height=videoHeight;
     }
     private boolean prepareBackgroundSession(boolean inform){
-        if(!ready||session==null||session.isClosed()||isFinishing()||!hasNetworkConsent())return false;
+        if(session==null||session.isClosed()||isFinishing()||!hasNetworkConsent())return false;
         if(backgroundSession!=null&&!backgroundSession.ended)return RemoteSessionService.current()==backgroundSession;
-        BackgroundSession retained=new BackgroundSession(this,session,host,port,connectedRemote);
+        if(!ready)return false;
+        BackgroundSession retained=new BackgroundSession(this,session,host,port,connectedRemote,sessionDefaults);
         backgroundSession=retained;captureBackgroundSession();retained.attach(this);session.setListener(retained);
         if(!RemoteSessionService.retain(this,retained)){
             session.setListener(this);retained.detach(this);backgroundSession=null;
@@ -2029,8 +2065,9 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         BackgroundSession retained=backgroundSession!=null?backgroundSession:RemoteSessionService.current();
         if(retained==null)return false;
         if(retained.ended||retained.session.isClosed()||!hasNetworkConsent()||!host.equals(retained.host)||port!=retained.port){
+            boolean owned = backgroundSession == retained || session == retained.session;
             retained.detach(this);retained.finish(L10n.tr("后台连接已结束，请重新连接"));backgroundSession=null;
-            if(session==retained.session)end(retained.endReason);return false;
+            if(owned)end(retained.endReason);return false;
         }
         boolean rebuild=session!=retained.session||video==null||!page.equals("session");
         backgroundSession=retained;session=retained.session;
@@ -2040,9 +2077,16 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         }
         connectedRemote=retained.remote;
         sessionDefaults = defaultsForDevice(connectedRemote);
+        recordedConnection = true;
+        if (retained.retrying) {
+            if (!page.equals("relay-retry")) { clearSessionScreen(); relayRetryScreen(); }
+            muted=retained.muted;retained.attach(this);retained.setBackground(false);signaling(signalState,localIdentity);
+            return true;
+        }
         hostPlatform=retained.platform;displays=retained.displays;muted=retained.muted;selectedDisplay=retained.selectedDisplay;
         remoteServiceAvailable=retained.remoteServiceAvailable;remoteClipboard=retained.clipboard;
         videoSettings=retained.videoSettings;displayResolutions=retained.displayResolutions;ready=true;retained.attach(this);
+        if(progressDialog!=null){progressDialog.dismiss();progressDialog=null;}
         if(rebuild)sessionScreen();
         if(videoSettings.supported && videoSettings.requestId == 0) updateVideoSettings(videoSettings.selection, 0);
         if(retained.width>0&&retained.height>0)videoSize(retained.width,retained.height);
@@ -2096,6 +2140,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         else if(resumed)verifySignaling();
         setPictureInPictureUi(active);
         if(!active&&video!=null)video.post(this::updatePictureInPicture);
+        if(!active&&resumed&&!isFinishing()&&!ready&&session!=null&&session.isRelayRetry()&&progressDialog==null)
+            showProgress(NativeSession.relayRetryMessage());
     }
     @android.annotation.TargetApi(31)
     @Override public void onPictureInPictureUiStateChanged(android.app.PictureInPictureUiState state){
@@ -2112,7 +2158,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if(connectionDialog!=null)connectionDialog.dismiss();
         // Closing native PiP is an explicit end, not a request for invisible
         // fallback. An unavailable/failed PiP can hand its live session off.
-        if(!isFinishing()&&!enteredPictureInPicture&&ready&&(backgroundSession!=null||documentSession==null)&&prepareBackgroundSession(false)){
+        boolean retainedRetry = backgroundSession != null && backgroundSession.retrying;
+        if(!isFinishing()&&!enteredPictureInPicture&&(ready||retainedRetry)&&(backgroundSession!=null||documentSession==null)&&prepareBackgroundSession(false)){
             if (controls != null) controls.closeFileBrowser();
             captureBackgroundSession();backgroundSession.detach(this);backgroundSession.setBackground(true);
             backgroundSession.signaling=signaling;
