@@ -292,6 +292,14 @@ void KeyboardController::ReleaseInferredWindowShift() {
 
 int KeyboardController::SendKeyCommand(int key_code, bool is_down,
                                        uint32_t scan_code, bool extended) {
+#ifdef _WIN32
+  // 捕获期间 Esc 属于本地；退出捕获后的抬键仍须由同一侧消费。
+  if (key_code == 0x1B && (game_capture_ || local_escape_down_)) {
+    local_escape_down_ = is_down;
+    if (is_down) MarkEscapePressed();
+    return 0;
+  }
+#endif
   KeyboardInput input{key_code, is_down, scan_code, extended};
   if (!paste_queue_.empty()) {
     QueueAfterPaste(CapturedKeyboardQueue::Event{input, {}});

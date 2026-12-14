@@ -112,7 +112,7 @@ public:
   }
   int StopKeyboardCapturer();
   void SetKeyboardWakeup(std::function<void()> wake) { keyboard_wakeup_ = std::move(wake); }
-  void DrainCapturedKeyboardInput();
+  bool DrainCapturedKeyboardInput(bool only_for_escape = false);
   void RequestFullscreenToggle() { ++fullscreen_toggles_; }
   bool TakeFullscreenToggle() { return fullscreen_toggles_.exchange(0) % 2 != 0; }
 

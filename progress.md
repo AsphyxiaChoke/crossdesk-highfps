@@ -61,3 +61,36 @@ MSVC 编译并运行 remote_stream_preferences_test 通过，覆盖服务器/端
 - `docs/Windows自用版同步与验收.md`：更新分设备会话偏好相关的使用说明与验收条件。
 - `progress.md`：追加本轮实施与验证记录。
 - 回滚点：`08d9bb3b1e4db750b5a8765473ab223e1119c53c`。可用 `git switch -c rollback-c2 08d9bb3b1e4db750b5a8765473ab223e1119c53c` 在独立分支恢复本轮之前的状态。
+
+## 2026-12-14 - Task: C3 Windows 游戏鼠标与本地 Esc
+
+### What was done
+
+每个捕获中的会话单独请求 1 ms 系统计时精度，以 4 ms 定时器发送相对移动；结束捕获时释放计时请求、累计位移与已按键。点击与滚轮先冲刷移动，Esc 优先本地退出。普通指针合并、右键恢复、侧键和有界键钩等待沿用上游行为。
+
+### Testing
+
+Slint 1.19.1 合并计时器销毁、重绘和鼠标交接补丁后重新构建成功；windows_game_mouse_batch_test 和 windows_keyboard_capturer_test（83 场景）通过。核对补丁 SHA 和 git diff --cached --check。4 ms 是调度目标，负载分位数与真实远端响应待实机采样。
+
+### Notes
+
+- `apps/desktop/src/gui/application/gui_application.cpp`：更新Windows 游戏鼠标与本地 Esc相关的界面状态与交互。
+- `apps/desktop/src/gui/application/gui_application.h`：更新Windows 游戏鼠标与本地 Esc相关的界面状态与交互。
+- `apps/desktop/src/gui/features/devices/session_device_manager.cpp`：接入Windows 游戏鼠标与本地 Esc的session_device_manager逻辑。
+- `apps/desktop/src/gui/features/devices/session_device_manager.h`：接入Windows 游戏鼠标与本地 Esc的session_device_manager逻辑。
+- `apps/desktop/src/gui/features/input/captured_keyboard_queue.h`：接入Windows 游戏鼠标与本地 Esc的captured_keyboard_queue逻辑。
+- `apps/desktop/src/gui/features/input/game_mouse_motion_batch.h`：接入Windows 游戏鼠标与本地 Esc的game_mouse_motion_batch逻辑。
+- `apps/desktop/src/gui/features/input/keyboard_controller.cpp`：接入Windows 游戏鼠标与本地 Esc的keyboard_controller逻辑。
+- `apps/desktop/src/gui/features/input/keyboard_controller.h`：接入Windows 游戏鼠标与本地 Esc的keyboard_controller逻辑。
+- `apps/desktop/src/platform/common/input/windows_fullscreen_shortcut.h`：接入Windows 游戏鼠标与本地 Esc的windows_fullscreen_shortcut逻辑。
+- `apps/desktop/src/platform/windows/gui/scoped_high_res_timer_period.h`：接入Windows 游戏鼠标与本地 Esc的scoped_high_res_timer_period逻辑。
+- `apps/desktop/src/platform/windows/input/keyboard/keyboard_capturer.cpp`：接入Windows 游戏鼠标与本地 Esc的keyboard_capturer逻辑。
+- `apps/desktop/tests/windows_game_mouse_batch_test.cpp`：补充或适配Windows 游戏鼠标与本地 Esc回归检查。
+- `apps/desktop/tests/windows_keyboard_capturer_test.cpp`：补充或适配Windows 游戏鼠标与本地 Esc回归检查。
+- `apps/desktop/xmake/targets.lua`：更新Windows 游戏鼠标与本地 Esc相关的构建与测试目标。
+- `deps/thirdparty/slint/patches/1.19.1-relative-mouse-handoff.patch`：调整释放捕获时的相对位移清理。
+- `deps/thirdparty/slint/xmake.lua`：更新Windows 游戏鼠标与本地 Esc相关的构建依赖。
+- `docs/Windows自用版同步与验收.md`：更新Windows 游戏鼠标与本地 Esc相关的使用说明与验收条件。
+- `scripts/test_windows.ps1`：补充或适配Windows 游戏鼠标与本地 Esc回归检查。
+- `progress.md`：追加本轮实施与验证记录。
+- 回滚点：`ee8d637b7e759a71d3cf9d1841025b61966ab563`。可用 `git switch -c rollback-c3 ee8d637b7e759a71d3cf9d1841025b61966ab563` 在独立分支恢复本轮之前的状态。

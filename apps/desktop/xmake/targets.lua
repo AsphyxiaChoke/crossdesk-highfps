@@ -342,6 +342,17 @@ function setup_targets()
                 "apps/desktop/src/platform/linux/gui/cuda_graphics.cpp")
     end
 
+    if is_os("windows") then
+        target("windows_game_mouse_batch_test")
+            set_kind("binary")
+            set_languages("c++20")
+            set_default(false)
+            add_includedirs("apps/desktop/src", "apps/desktop/src/platform/common/input",
+                "libs/controller/include", "libs/wire/include")
+            add_files("apps/desktop/tests/windows_game_mouse_batch_test.cpp")
+            add_syslinks("winmm")
+    end
+
     target("slint_stream_render_test")
         set_kind("binary")
         set_languages("c++20")

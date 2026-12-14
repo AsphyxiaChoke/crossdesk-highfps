@@ -137,6 +137,7 @@ struct PlatformKeyboardCapturer::Capture {
   bool alternate_hook_ = false;
   WindowsRawKeyboardGuard raw_keyboard_guard_;
   WindowsFullscreenShortcut fullscreen_shortcut_;
+  WindowsFullscreenShortcut next_display_shortcut_{VK_RIGHT};
   std::atomic<HHOOK> retired_hook_{nullptr};
   std::array<bool, 256> local_keys_down_{};
   std::array<CapturedKeyPress<DWORD>, 256> captured_keys_{};
@@ -144,6 +145,7 @@ struct PlatformKeyboardCapturer::Capture {
   HKL dead_key_layout_ = nullptr;
   bool caps_lock_ = false;
   CapturedKeyPress<DWORD> fullscreen_press_{};
+  CapturedKeyPress<DWORD> next_display_press_{};
   std::atomic<DWORD> capture_thread_id_{0};
   std::promise<bool> started_;
 };
@@ -272,12 +274,14 @@ void PlatformKeyboardCapturer::Capture::SnapshotLocalKeys() {
   // held local modifier here would swallow its release and leave Windows stuck.
   local_keys_down_.fill(false);
   fullscreen_press_ = {};
+  next_display_press_ = {};
   for (int code = VK_BACK; code < 0xFF; ++code)
     local_keys_down_[code] = (GetAsyncKeyState(code) & 0x8000) != 0;
   // GetAsyncKeyState reports both Enter keys as VK_RETURN. Allow an
   // inherited release from either until the hook observes its side.
   local_keys_down_[kKeypadEnterSlot] = local_keys_down_[VK_RETURN];
   fullscreen_shortcut_.Reset(local_keys_down_[VK_LCONTROL] && local_keys_down_[VK_RMENU]);
+  next_display_shortcut_.Reset(local_keys_down_[VK_LCONTROL] && local_keys_down_[VK_RMENU]);
   if (GetForegroundWindow() == capture_window_ && CaptureAllowed()) ForwardLocalModifiers();
 }
 
@@ -594,12 +598,16 @@ void PlatformKeyboardCapturer::Capture::ObserveWindowKeyRelease(const MSG& messa
 
 void PlatformKeyboardCapturer::Capture::RecoverWindowKeyRelease(size_t slot, DWORD time) {
   if (slot >= captured_keys_.size()) return;
-  const auto& press = slot == 'F' && fullscreen_shortcut_.InProgress()
-                    ? fullscreen_press_ : captured_keys_[slot];
-  if (!press.ConfirmsRelease(time)) return;
+  const auto* press = &captured_keys_[slot];
+  if (slot == 'F' && fullscreen_shortcut_.InProgress()) press = &fullscreen_press_;
+  if (next_display_shortcut_.InProgress() &&
+      (slot == CaptureSlot(VK_RIGHT, true) || slot == CaptureSlot(VK_RIGHT, false))) {
+    press = &next_display_press_;
+  }
+  if (!press->ConfirmsRelease(time)) return;
   // The normal hook path consumes the press. On focus loss it releases the
   // whole chord, so this key must still be present when that path runs.
-  const auto key = press.key;
+  const auto key = press->key;
 
   KBDLLHOOKSTRUCT release{};
   release.vkCode = key.key_code;
@@ -639,6 +647,10 @@ bool PlatformKeyboardCapturer::Capture::HandleKeyboardInput(
       fullscreen_press_.last_down = keyboard.time;
     if (!fullscreen_shortcut_.InProgress() || (key_code == 'F' && !is_down))
       fullscreen_shortcut_.Reset(local_keys_down_[VK_LCONTROL] && local_keys_down_[VK_RMENU]);
+    if (is_down && key_code == VK_RIGHT && next_display_shortcut_.InProgress())
+      next_display_press_.last_down = keyboard.time;
+    if (!next_display_shortcut_.InProgress() || (key_code == VK_RIGHT && !is_down))
+      next_display_shortcut_.Reset(local_keys_down_[VK_LCONTROL] && local_keys_down_[VK_RMENU]);
     ReleaseCapturedKeys();
     return false;
   }
@@ -652,6 +664,15 @@ bool PlatformKeyboardCapturer::Capture::HandleKeyboardInput(
   const auto held = [this](int vk) { return captured_keys_[vk].key.key_code != 0; };
   const bool captured = held(slot);
   const bool repeat = is_down && (captured || local_keys_down_[slot]);
+  if (next_display_shortcut_.Handle(key_code, is_down, repeat, keyboard.time, held,
+          [&] {
+            return NextStreamDisplayEnabled(foreground_window) &&
+                PostMessageW(foreground_window, kNextStreamDisplayMessage, 0, 0);
+          })) {
+    next_display_press_ = {is_down ? KeyboardKey{key_code, keyboard.scanCode, extended}
+                                   : KeyboardKey{}, keyboard.time};
+    return true;
+  }
   if (fullscreen_shortcut_.Handle(key_code, is_down, repeat, keyboard.time, held,
                                   [this] {
                                     Event event;

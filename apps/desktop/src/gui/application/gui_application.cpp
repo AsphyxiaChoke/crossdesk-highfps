@@ -51,8 +51,8 @@
 #include "features/gallery/gallery_window_state.h"
 #include "features/gallery/gallery_workspace.h"
 #include "features/gallery/preview_resolution.h"
+#include "features/input/game_mouse_motion_batch.h"
 #include "features/input/pointer_motion.h"
-#include "relative_mouse_motion.h"
 #include "features/input/stream_keyboard_focus.h"
 #include "drop_directory.h"
 #include "filesystem_utf8.h"
@@ -74,6 +74,7 @@
 
 #include "platform/path_backend.h"
 #include "platform/windows/gui/folder_dialog.h"
+#include "platform/windows/gui/scoped_high_res_timer_period.h"
 #include "platform/windows/gui/slint_backend.h"
 #include "platform/windows/gui/session_end_observer.h"
 #include "platform/windows/gui/stream_file_drop.h"
@@ -1358,7 +1359,11 @@ struct GuiApplication::StreamView {
   };
   std::shared_ptr<FileDrag> file_drag;
 #endif
-  RelativeMouseMotion game_motion;
+  GameMouseMotionBatch game_motion;
+#if defined(_WIN32)
+  std::optional<ScopedHighResTimerPeriod> game_timer_period;
+  slint::Timer game_mouse_timer;
+#endif
   enum class SensitivityCapture { Ready, Active, Unavailable, Handoff, HandoffInside, WarpedEdge };
   SensitivityCapture sensitivity_capture = SensitivityCapture::Ready;
   std::optional<VideoEdge> sensitivity_exit_edge;
@@ -1492,8 +1497,13 @@ struct GuiApplication::StreamView {
   }
 
   ~StreamView() {
+#if defined(_WIN32)
+    game_mouse_timer.stop();
+    game_timer_period.reset();
+#endif
+    game_motion.Stop();
 #ifndef __OHOS__
-    if (sensitivity_capture == SensitivityCapture::Active)
+    if (window->get_game_mouse_active() || sensitivity_capture == SensitivityCapture::Active)
       window->window().set_relative_mouse_capture(false);
 #endif
     for (auto& [_, display] : display_windows) display.Hide();
@@ -2991,13 +3001,23 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
       view.restore_game_mode = false;
       SaveStreamPreference(view, "game_mouse", false);
       EndGameMouse(view);
+      view.window->set_game_mode_enabled(false);
       return;
     }
-    if (!view.session->relative_mouse_supported_ || !AcceptStreamInput(view)) return;
+    if (!view.session->relative_mouse_supported_) return;
+#if defined(_WIN32)
+    if (!view.window->get_game_mouse_available() || view.window->get_modal_visible()) return;
+    if (controlled_remote_id_ == view.session->remote_id_ && ui_->input_display < 0) {
+      ReleasePressedMouseButtons();
+      ResetPointerMotion();
+    }
+#else
+    if (!AcceptStreamInput(view)) return;
     ReleasePressedMouseButtons();
+    ResetPointerMotion();
+#endif
     view.window->invoke_reset_pressed_input();
     keyboard_.TakeEscapePress();
-    ResetPointerMotion();
     SaveStreamPreference(view, "game_mouse", true);
     view.window->set_game_mode_enabled(true);
   });
@@ -3013,8 +3033,32 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
           "无法捕获游戏鼠标", localization_language_index_)));
       return;
     }
-    view.game_motion = {};
+    keyboard_.TakeEscapePress();
+    view.game_motion.Start();
     view.window->set_game_mouse_active(true);
+#if defined(_WIN32)
+    keyboard_.SetGameCapture(true);
+    view.game_timer_period.emplace();
+    if (!view.game_timer_period->active())
+      LOG_WARN("Windows could not request a 1 ms game mouse timer period");
+    view.game_mouse_timer.start(slint::TimerMode::Repeated, std::chrono::milliseconds(4),
+                               [this, &view] {
+      // 定时发送只检查现有输入归属，不能替失焦窗口重新获取控制权。
+      const auto& session = view.session;
+      const auto hwnd = view.window->window().win32_hwnd();
+      if (privacy_.Snapshot().input_blocked || !view.window->get_game_mouse_active() || !view.Visible() || !hwnd ||
+          GetForegroundWindow() != hwnd || !focus_on_stream_window_ ||
+          ui_->input_display >= 0 || ui_->releasing_input ||
+          controlled_remote_id_ != session->remote_id_ || session->closing_ || !session->peer_ ||
+          !session->relative_mouse_supported_ || !session->control_mouse_ || session->view_only_ ||
+          session->connection_status_ != MiniRtcConnectionConnected ||
+          view.window->get_local_input_active() || view.window->get_fullscreen_transitioning()) {
+        EndGameMouse(view);
+        return;
+      }
+      FlushGameMouseMotion(view);
+    });
+#endif
   });
 #endif
   stream->on_pointer_left_video([&view] {
@@ -3503,6 +3547,7 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     }
     const auto mouse_button = static_cast<int>(button);
     const bool relative = view.window->get_game_mouse_active();
+    if (relative && StopGameMouseForEscape(view)) return;
     const bool accepted = AcceptStreamInput(view);
 #ifndef __OHOS__
     const auto drag_position = view.sensitivity_capture == StreamView::SensitivityCapture::Active
@@ -3520,7 +3565,7 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     }
     if (send) {
       SendPointerInput(mouse_button, static_cast<int>(kind), x, y,
-                       view.window->get_pointer_shift(), relative);
+                       view.window->get_pointer_shift(), relative ? &view : nullptr);
 #ifndef __OHOS__
       if (kind == slint::PointerEventKind::Down && button == slint::PointerEventButton::Left &&
           !relative && !view.window->get_game_mode_enabled() && ui_->pressed_mouse_buttons.size() == 1 &&
@@ -3543,6 +3588,7 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
   });
   stream->on_scroll_input([this, &view](float dx, float dy, float x, float y) {
     const bool relative = view.window->get_game_mouse_active();
+    if (relative && StopGameMouseForEscape(view)) return;
     if (!AcceptStreamInput(view)) return;
     const bool send = relative ? FlushGameMouseMotion(view)
         : view.sensitivity_capture == StreamView::SensitivityCapture::Active
@@ -3550,7 +3596,7 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
             : !view.WaitingForSensitivityReentry();
     if (send)
       SendScrollInput(dx, dy, x, y, view.window->get_pointer_shift(),
-                      IsPreciseScrollEvent(view.window->window()), relative);
+                      IsPreciseScrollEvent(view.window->window()), relative ? &view : nullptr);
   });
   stream->on_key_input([this, &view](slint::SharedString text, bool pressed,
                               bool control, bool alt, bool shift, bool meta) {
@@ -5973,16 +6019,30 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
       status == MiniRtcConnectionConnected;
   stream->set_game_mouse_available(game_mouse_available);
   // 恢复模式选项；光标只有在用户点击视频后才捕获。
-  if (view.restore_game_mode && game_mouse_available && AcceptStreamInput(view)) {
+  if (view.restore_game_mode && game_mouse_available
+#if !defined(_WIN32)
+      && AcceptStreamInput(view)
+#endif
+  ) {
     view.restore_game_mode = false;
     stream->set_game_mode_enabled(true);
   }
-  if (stream->get_game_mode_enabled()) {
-    if (game_mouse_available && focus_on_stream_window_ && ui_->input_display < 0 &&
-        controlled_remote_id_ == props->remote_id_ && !stream->get_local_input_active())
-      FlushGameMouseMotion(view);
-    else
+  if (
+#if defined(_WIN32)
+      stream->get_game_mouse_active()
+#else
+      stream->get_game_mode_enabled()
+#endif
+  ) {
+    if (!game_mouse_available || !focus_on_stream_window_ || ui_->input_display >= 0 ||
+        controlled_remote_id_ != props->remote_id_ || stream->get_local_input_active()) {
       EndGameMouse(view);
+    }
+#if !defined(_WIN32)
+    else {
+      FlushGameMouseMotion(view);
+    }
+#endif
   }
   if (view.sensitivity_capture == StreamView::SensitivityCapture::Active) {
     if (visible && focus_on_stream_window_ && ui_->input_display < 0 && controlled_remote_id_ == props->remote_id_ &&
@@ -8174,20 +8234,49 @@ std::optional<VideoPoint> GuiApplication::MapRemotePointer(
   return point;
 }
 
-void GuiApplication::SyncPointerShift(bool shift) {
-  if (!start_keyboard_capturer_) return;
-  if (keyboard_capturer_is_started_ && !keyboard_capturer_uses_window_events_) {
-    // A native Shift edge may already be queued for the next UI tick.
-    devices_.DrainCapturedKeyboardInput();
-  } else {
+bool GuiApplication::SyncPointerShift(bool shift, StreamView* game_capture) {
+  const auto sync = [this, shift] {
+    if (!start_keyboard_capturer_) return false;
+    if (keyboard_capturer_is_started_ && !keyboard_capturer_uses_window_events_) {
+      // 隐私阻断时 Esc 不会发往远端，仍须保留队列报告的本地退出信号。
+      return devices_.DrainCapturedKeyboardInput();
+    }
     keyboard_.SyncPointerShift(shift);
+    return false;
+  };
+#if defined(_WIN32)
+  if (game_capture) {
+    // 位移已刷出；最后一次键盘同步若发现 Esc，必须先退出，再决定是否发送鼠标边沿。
+    return game_capture->game_motion.SyncKeyboardBeforeEdge(
+        sync, [this, game_capture](bool escape_from_sync) {
+          return StopGameMouseForEscape(*game_capture, escape_from_sync);
+        });
   }
+#else
+  (void)game_capture;
+#endif
+  sync();
+  return true;
 }
 
 void GuiApplication::EndGameMouse(StreamView& view) {
-  if (!view.window->get_game_mode_enabled()) return;
+#if defined(_WIN32)
+  view.game_mouse_timer.stop();
+  view.game_timer_period.reset();
+#endif
+  view.game_motion.Stop();
+  if (!view.window->get_game_mouse_active()
+#if !defined(_WIN32)
+      && !view.window->get_game_mode_enabled()
+#endif
+  ) return;
+#if !defined(_WIN32)
   view.window->set_game_mode_enabled(false);
+#endif
   if (view.window->get_game_mouse_active()) {
+#if defined(_WIN32)
+    keyboard_.SetGameCapture(false);
+#endif
     if (controlled_remote_id_ == view.session->remote_id_)
       ReleasePressedMouseButtons(true);
     view.window->set_game_mouse_active(false);
@@ -8198,24 +8287,44 @@ void GuiApplication::EndGameMouse(StreamView& view) {
   view.window->invoke_reset_pressed_input();
 }
 
+bool GuiApplication::StopGameMouseForEscape(StreamView& view, bool escape_from_sync) {
+#if defined(_WIN32)
+  // 原生钩子可能先于 16 ms Tick 收到 Esc；只在有 Esc 时提前按原顺序发送键盘队列。
+  const auto hwnd = view.window->window().win32_hwnd();
+  if (!hwnd || GetForegroundWindow() != hwnd || !focus_on_stream_window_ ||
+      ui_->input_display >= 0 || ui_->releasing_input ||
+      controlled_remote_id_ != view.session->remote_id_) return false;
+  const bool queued_escape = devices_.DrainCapturedKeyboardInput(true);
+  const bool escape = keyboard_.TakeEscapePress();
+  if (!queued_escape && !escape && !escape_from_sync) return false;
+#else
+  (void)escape_from_sync;
+  if (!keyboard_.TakeEscapePress()) return false;
+#endif
+  EndGameMouse(view);
+  return true;
+}
+
 bool GuiApplication::FlushGameMouseMotion(StreamView& view) {
 #ifndef __OHOS__
-  double dx = 0, dy = 0;
-  if (keyboard_.TakeEscapePress()) {
-    EndGameMouse(view);
-    return false;
-  }
+  if (StopGameMouseForEscape(view)) return false;
+#if defined(_WIN32)
+  if (privacy_.Snapshot().input_blocked || view.session->view_only_ || !view.session->control_mouse_) return false;
+  if (!view.window->get_game_mouse_active()) return false;
+#else
   if (!view.window->get_game_mouse_active()) return true;
-  if (view.window->window().take_relative_mouse_motion(dx, dy)) {
-    if (dx || dy) {
-      const float gain = config_center_->GetMouseSensitivityPercent() / 100.0f;
-      RemoteAction action{};
-      action.type = ControlType::mouse;
-      action.m = view.game_motion.Move(dx * gain, dy * gain);
-      if (action.m.dx || action.m.dy) SendRemoteInput(action);
-    }
-    return true;
-  }
+#endif
+  const float gain = config_center_->GetMouseSensitivityPercent() / 100.0f;
+  if (view.game_motion.Flush(gain,
+          [&view](double& x, double& y) {
+            return view.window->window().take_relative_mouse_motion(x, y);
+          },
+          [this](const Mouse& motion) {
+            RemoteAction action{};
+            action.type = ControlType::mouse;
+            action.m = motion;
+            SendRemoteInput(action);
+          })) return true;
 #endif
   EndGameMouse(view);
   return false;
@@ -8234,7 +8343,8 @@ void GuiApplication::FlushPointerMove() {
 }
 
 void GuiApplication::SendPointerInput(int button, int kind, float x, float y,
-                                      bool shift, bool relative) {
+                                      bool shift, StreamView* game_capture) {
+  const bool relative = game_capture != nullptr;
   auto props = FindRemoteSession(controlled_remote_id_);
   if (!props || !props->peer_ || !props->control_mouse_) {
     return;
@@ -8272,10 +8382,15 @@ void GuiApplication::SendPointerInput(int button, int kind, float x, float y,
 
   if (kind != 3) FlushPointerMove();
   if (kind == 1) {
-    SyncPointerShift(shift);
+    if (!SyncPointerShift(shift, game_capture)) return;
     ui_->pressed_mouse_buttons.insert(button);
   }
-  if (kind == 2) ui_->pressed_mouse_buttons.erase(button);
+  if (kind == 2) {
+#if defined(_WIN32)
+    if (game_capture && StopGameMouseForEscape(*game_capture)) return;
+#endif
+    ui_->pressed_mouse_buttons.erase(button);
+  }
   ui_->pointer_display = action.mouse_display;
   ui_->pointer_x = point->x;
   ui_->pointer_y = point->y;
@@ -8295,7 +8410,8 @@ void GuiApplication::SendPointerInput(int button, int kind, float x, float y,
 }
 
 void GuiApplication::SendScrollInput(float delta_x, float delta_y, float x,
-                                     float y, bool shift, bool precise, bool relative) {
+                                     float y, bool shift, bool precise, StreamView* game_capture) {
+  const bool relative = game_capture != nullptr;
   FlushPointerMove();
   auto props = FindRemoteSession(controlled_remote_id_);
   if (!props || !props->peer_ || !props->control_mouse_) {
@@ -8318,7 +8434,7 @@ void GuiApplication::SendScrollInput(float delta_x, float delta_y, float x,
   ui_->pointer_display = action.mouse_display;
   ui_->pointer_x = point->x;
   ui_->pointer_y = point->y;
-  SyncPointerShift(shift);
+  if (!SyncPointerShift(shift, game_capture)) return;
   SendRemoteInput(action, delta, precise);
 }
 

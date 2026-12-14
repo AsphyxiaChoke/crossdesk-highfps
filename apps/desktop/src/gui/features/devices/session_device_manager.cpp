@@ -1227,18 +1227,23 @@ void SessionDeviceManager::UpdateInteractions(bool window_shortcut_in_progress) 
   owner_.keyboard_.CheckRemoteTimeouts();
 }
 
-void SessionDeviceManager::DrainCapturedKeyboardInput() {
+bool SessionDeviceManager::DrainCapturedKeyboardInput(bool only_for_escape) {
 #ifdef _WIN32
   if (auto* capture = dynamic_cast<PlatformKeyboardCapturer*>(keyboard_capturer_);
       capture && capture->IsHookActive())
     capture->DrainPendingInput();
 #endif
-  const auto inputs = captured_keyboard_inputs_.Drain();
-  if (owner_.privacy_.Snapshot().input_blocked) return;
+  const auto inputs = captured_keyboard_inputs_.Drain(only_for_escape);
+  if (inputs.events.empty() && !inputs.resync) return false;
+  if (owner_.privacy_.Snapshot().input_blocked) {
+    if (inputs.escape_pressed) owner_.keyboard_.MarkEscapePressed();
+    return inputs.escape_pressed;
+  }
   if (inputs.resync) {
     LOG_WARN("Captured keyboard queue overflow; reconciling pressed keys");
     owner_.keyboard_.RecoverCapturedState(inputs.pressed);
-    return;
+    if (inputs.escape_pressed) owner_.keyboard_.MarkEscapePressed();
+    return inputs.escape_pressed;
   }
   for (const auto& event : inputs.events) {
     if (event.text.empty()) {
@@ -1248,6 +1253,7 @@ void SessionDeviceManager::DrainCapturedKeyboardInput() {
       owner_.keyboard_.SendText(event.text);
     }
   }
+  return inputs.escape_pressed;
 }
 
 bool SessionDeviceManager::SupportsTextInput() const {

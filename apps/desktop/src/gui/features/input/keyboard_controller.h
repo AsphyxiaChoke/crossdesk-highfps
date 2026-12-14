@@ -36,6 +36,10 @@ public:
                      bool extended = false);
   // Native capture and window key events are drained on the UI thread.
   bool TakeEscapePress() { return std::exchange(escape_pressed_, false); }
+  void MarkEscapePressed() { escape_pressed_ = true; }
+#ifdef _WIN32
+  void SetGameCapture(bool active) { game_capture_ = active; }
+#endif
   void SendWindowKey(int key_code, bool is_down, bool shift, bool altgr = false,
                      const std::string& text = {}, bool prefer_key = false);
 #if defined(__linux__) && !defined(__OHOS__)
@@ -116,6 +120,10 @@ private:
   PressedKeys pressed_keys_;
   WindowShiftState window_shift_;
   bool escape_pressed_ = false;
+#ifdef _WIN32
+  bool game_capture_ = false;
+  bool local_escape_down_ = false;
+#endif
   std::mutex pressed_keys_mutex_;
   uint32_t state_sequence_ = 0;
   uint32_t last_heartbeat_tick_ = 0;
