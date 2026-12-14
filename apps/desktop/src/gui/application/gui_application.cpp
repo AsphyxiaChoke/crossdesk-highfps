@@ -1384,6 +1384,12 @@ struct GuiApplication::StreamView {
   std::string lookup_nonce;
   std::future<bool> unlock_saved;
   bool was_visible = false;
+  bool auto_fit = true;
+  bool preference_save_failed = false;
+  bool restore_game_mode = false;
+  bool restore_fullscreen = false;
+  std::string restore_display_key;
+  int pending_display_preference = -1;
   slint::ComponentHandle<ui::StreamWindow> window = ui::StreamWindow::create();
 
   bool Visible() const {
@@ -1866,6 +1872,9 @@ bool GuiApplication::InitializeSettings() {
   if (!remote_display_settings_.Load(
           path_manager_->GetCachePath() / "remote_display_resolutions.json"))
     LOG_WARN("Could not load remembered remote display settings");
+  else if (!remote_display_settings_.MigrateLegacy(
+               nlohmann::json::parse(config_center_->LegacyStreamPreferences(), nullptr, false)))
+    LOG_WARN("Could not import legacy remote display settings");
   localization_language_index_ =
       localization::detail::ClampLanguageIndex(language_button_value_);
   localization_language_ =
@@ -2979,6 +2988,8 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
   stream->set_sensitivity_capture_enabled(true);
   stream->on_toggle_game_mode([this, &view] {
     if (view.window->get_game_mode_enabled()) {
+      view.restore_game_mode = false;
+      SaveStreamPreference(view, "game_mouse", false);
       EndGameMouse(view);
       return;
     }
@@ -2987,6 +2998,7 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     view.window->invoke_reset_pressed_input();
     keyboard_.TakeEscapePress();
     ResetPointerMotion();
+    SaveStreamPreference(view, "game_mouse", true);
     view.window->set_game_mode_enabled(true);
   });
   stream->on_capture_game_mouse([this, &view](float x, float y) {
@@ -3176,8 +3188,11 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     SyncDisplayWindows(view);
   });
   stream->on_switch_display([this, &view](int tab) {
-    if (tab >= 0 && size_t(tab) < view.tab_displays.size())
-      SwitchStreamDisplay(view, view.tab_displays[tab]);
+    if (tab < 0 || size_t(tab) >= view.tab_displays.size()) return;
+    view.restore_display_key.clear();
+    const int slot = view.tab_displays[tab];
+    if (!SwitchStreamDisplay(view, slot)) return;
+    view.pending_display_preference = slot;
   });
   stream->on_send_shortcut([this, &view](slint::SharedString shortcut) {
     const auto& props = view.session;
@@ -3257,10 +3272,20 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
   });
   stream->on_toggle_mouse_control([this, &view] {
     const auto& props = view.session;
-    if (!props->connection_established_) {
+    if (!props->connection_established_ || !props->peer_) {
       return;
     }
-    SetSessionViewOnly(props, props->control_mouse_);
+    const bool view_only = props->control_mouse_;
+    auto info = BuildHostInformation(true);
+    info["host_info"]["supports_privacy_screen"] = !view_only;
+    const auto message = info.dump();
+    if (MiniRtcSendReliableDataFrame(props->peer_, message.data(), message.size(),
+                                   props->control_data_label_.c_str()) != 0) {
+      LOG_WARN("Could not synchronize the viewer's privacy capability");
+      return;
+    }
+    SaveStreamPreference(view, "control_mouse", !view_only);
+    SetSessionViewOnly(props, view_only);
     SetStreamKeyboardFocus(view, true);
   });
   stream->on_change_video_settings([&view](int quality, int frame_rate_index,
@@ -3289,6 +3314,14 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
       props->video_settings_failed_ = false;
       props->video_settings_request_tick_ = SDL_GetTicks();
     }
+  });
+  stream->set_auto_fit_enabled(view.auto_fit);
+  stream->on_toggle_auto_fit([this, &view] {
+    if (!view.session->preview_resolution_supported_) return;
+    view.auto_fit = !view.auto_fit;
+    view.window->set_auto_fit_enabled(view.auto_fit);
+    view.session->preview_needs_sync_ = true;
+    SaveStreamPreference(view, "auto_fit", view.auto_fit);
   });
   stream->on_change_remote_resolution([this, &view](int index) {
     const auto& props = view.session;
@@ -3337,6 +3370,7 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
       MuteRemoteAudio(props);
     else
       UnmuteRemoteAudio(props);
+    SaveStreamPreference(view, "audio", props->audio_capture_button_pressed_);
     SyncAudioPlayback();
   });
   stream->on_toggle_microphone([this, &view] { ToggleMicrophone(view.session); });
@@ -3418,9 +3452,10 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
   };
 #endif
 #endif
-  stream->on_toggle_stats([&view] {
+  stream->on_toggle_stats([this, &view] {
     view.session->net_traffic_stats_button_pressed_ =
         !view.session->net_traffic_stats_button_pressed_;
+    SaveStreamPreference(view, "stats", view.session->net_traffic_stats_button_pressed_);
   });
   stream->on_toggle_fullscreen([this, &view] {
 #if defined(__APPLE__)
@@ -3431,6 +3466,8 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     auto& stream = view.window;
     view.ObserveWindowState();
     const bool enter_fullscreen = !stream->get_fullscreen_enabled();
+    view.restore_fullscreen = false;
+    SaveStreamPreference(view, "fullscreen", enter_fullscreen);
 #if !defined(__APPLE__)
     stream->set_fullscreen_enabled(enter_fullscreen);
 #endif
@@ -5329,9 +5366,28 @@ void GuiApplication::SyncStreamWindows() {
   }
 }
 
+void GuiApplication::SaveStreamPreference(StreamView& view, const char* field,
+                                         const nlohmann::json& value) {
+  view.preference_save_failed = !remote_display_settings_.RememberSessionPreference(
+      view.session->device_preference_key_, field, value);
+  if (view.preference_save_failed) LOG_WARN("Could not save remote session preference: {}", field);
+}
+
 void GuiApplication::InitializeStreamWindow(StreamView& view) {
   auto& stream = view.window;
   ui_theme::Apply(stream, config_center_->GetThemePreference());
+  const auto preferences = remote_display_settings_.GetSessionPreferences(view.session->device_preference_key_);
+  if (!preferences.value("control_mouse", true)) {
+    view.session->view_only_ = true;
+    view.session->control_mouse_ = false;
+    view.session->enable_mouse_control_ = false;
+  }
+  if (!preferences.value("audio", true)) MuteRemoteAudio(view.session);
+  view.session->net_traffic_stats_button_pressed_ = preferences.value("stats", false);
+  view.auto_fit = preferences.value("auto_fit", true);
+  view.restore_game_mode = preferences.value("game_mouse", false);
+  view.restore_fullscreen = preferences.value("fullscreen", false);
+  view.restore_display_key = preferences.value("display_key", std::string{});
   if (const auto& direct = view.session->lan_session_) {
     view.endpoint = lan::FormatEndpoint(direct->target.address, direct->target.port);
     // LAN permits simultaneous connections to the same address. Give each
@@ -5830,6 +5886,28 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
 #endif
   const MiniRtcConnectionStatus status = props->connection_status_.load();
   SyncDisplayWindows(view);
+  if (status == MiniRtcConnectionConnected &&
+      (!view.restore_display_key.empty() || view.pending_display_preference >= 0)) {
+    int restore = -1;
+    std::string confirmed;
+    {
+      std::lock_guard lock(props->display_resolution_mutex_);
+      for (const auto& display : props->display_resolution_.displays) {
+        if (display.display_key == view.restore_display_key) restore = display.display_id;
+        if (display.display_id == view.pending_display_preference &&
+            props->received_display_ == view.pending_display_preference)
+          confirmed = display.display_key;
+      }
+    }
+    if (restore >= 0 && (restore == props->selected_display_ || SwitchStreamDisplay(view, restore)))
+      view.restore_display_key.clear();
+    if (!confirmed.empty()) {
+      SaveStreamPreference(view, "display_key", confirmed);
+      view.pending_display_preference = -1;
+    }
+  } else if (status != MiniRtcConnectionConnected) {
+    view.pending_display_preference = -1;
+  }
   SyncStreamDisplayTabs(view, status == MiniRtcConnectionConnected);
   if (view.position_attempts > 0 && NativeWindowReady(stream->window())) {
     if (PositionWindowAtCenter(stream->window(), ui_->main->window(),
@@ -5837,7 +5915,19 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
       --view.position_attempts;
     else
       view.position_attempts = 0;
-    if (view.position_attempts == 0) stream->show();
+    if (view.position_attempts == 0) {
+      stream->show();
+      if (std::exchange(view.restore_fullscreen, false)) {
+#if !defined(__APPLE__)
+        stream->set_fullscreen_enabled(true);
+#endif
+#if defined(_WIN32)
+        view.windows_fullscreen.Set(*stream, true);
+#else
+        stream->window().set_fullscreen(true);
+#endif
+      }
+    }
   }
   const bool visible = view.Visible();
   const bool became_visible = visible && !view.was_visible;
@@ -5882,6 +5972,11 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
       props->control_mouse_ && !props->view_only_ &&
       status == MiniRtcConnectionConnected;
   stream->set_game_mouse_available(game_mouse_available);
+  // 恢复模式选项；光标只有在用户点击视频后才捕获。
+  if (view.restore_game_mode && game_mouse_available && AcceptStreamInput(view)) {
+    view.restore_game_mode = false;
+    stream->set_game_mode_enabled(true);
+  }
   if (stream->get_game_mode_enabled()) {
     if (game_mouse_available && focus_on_stream_window_ && ui_->input_display < 0 &&
         controlled_remote_id_ == props->remote_id_ && !stream->get_local_input_active())
@@ -6035,7 +6130,7 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
         props->video_settings_failed_
             ? localization::video_settings_failed[localization_language_index_]
             : waiting_for_reply ? localization::video_settings_pending[localization_language_index_]
-            : props->video_settings_save_failed_
+            : props->video_settings_save_failed_ || view.preference_save_failed
                 ? localization::Literal("保存失败，请重试", localization_language_index_) : ""));
     view.confirmed_frame_rate = props->confirmed_frame_rate_.Get();
     stream->set_video_quality_index(props->video_settings_.quality);
@@ -6046,6 +6141,7 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   }
   view.ObserveWindowState();
   stream->set_stats_visible(props->net_traffic_stats_button_pressed_);
+  stream->set_auto_fit_available(status == MiniRtcConnectionConnected && props->preview_resolution_supported_);
 
   {
     std::lock_guard lock(props->display_resolution_mutex_);
@@ -8823,7 +8919,7 @@ void GuiApplication::SyncInteractiveVideo() {
         session->audio_allowed_.load());
     if (!session->high_frame_rate_supported_) demand.frame_rate = std::min(demand.frame_rate, 60);
     if (session->preview_resolution_supported_) {
-      const auto viewport = visible ? gallery::PreviewResolution::Viewport(
+      const auto viewport = visible && view->auto_fit ? gallery::PreviewResolution::Viewport(
           view->window->get_video_area_width(), view->window->get_video_area_height(),
           view->window->window().scale_factor()) : gallery::PreviewResolution{};
       const auto resolution = session->preview_resolution_.Update(viewport, now, needs_sync);

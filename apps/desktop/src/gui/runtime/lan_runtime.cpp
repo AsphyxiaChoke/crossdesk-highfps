@@ -1,3 +1,4 @@
+#include "gui/features/settings/remote_device_preference_key.h"
 #include <algorithm>
 
 #include <display_stream_id.h>
@@ -121,7 +122,7 @@ void GuiRuntime::InitializeLan() {
       auto props = FindRemoteSession(session->key);
       if (!props) throw std::runtime_error("LAN session cancelled");
       props->device_preference_key_ =
-          nlohmann::json::array({"lan", session->target.device_id}).dump();
+          LanDevicePreferenceKey(session->target.device_id);
       props->clipboard_sync_enabled_ =
           config_center_->IsDeviceClipboardSyncEnabled(props->device_preference_key_);
       props->peer_events_ = events;

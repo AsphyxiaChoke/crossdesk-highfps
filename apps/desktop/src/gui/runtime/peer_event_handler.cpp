@@ -532,8 +532,14 @@ void PeerEventHandler::ProcessConnectionStatus(MiniRtcConnectionStatus status,
         }
 
         // The first HostInfo can arrive before the host is ready to accept it.
-        const auto msg = runtime->BuildHostInformation(true,
-            runtime->remote_display_settings_.GetResolutions(props->device_preference_key_)).dump();
+        auto info = runtime->BuildHostInformation(true,
+            runtime->remote_display_settings_.GetResolutions(props->device_preference_key_));
+        // 仅文件和已记住的只看会话不请求宿主自动遮屏。
+        if (!props->stream_window_open_ || props->view_only_ ||
+            !runtime->remote_display_settings_.GetSessionPreferences(props->device_preference_key_)
+                 .value("control_mouse", true))
+          info["host_info"]["supports_privacy_screen"] = false;
+        const auto msg = info.dump();
         const int ret = MiniRtcSendReliableDataFrame(
             props->peer_, msg.data(), msg.size(), runtime->control_data_label_.c_str());
         if (ret != 0) {
