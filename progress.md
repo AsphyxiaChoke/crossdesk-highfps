@@ -258,3 +258,24 @@ NSIS 3.11 /PPO 通过；仓外隔离夹具直接提取安装器的条件分支�
 - `docs/Windows自用版同步与验收.md`：追加手动服务与无人值守的区别。
 - `progress.md`：追加手动服务恢复分支的验证记录。
 - 回滚点：`c31633cf58521df0c428092697ec8ee61933a686`（C7 之前）。
+
+## 2026-12-14 - Task: C8 标准版与 CUDA 双渠道流水线
+
+### What was done
+
+工作流从客户端版本取得 1.7.10，生成 v1.7.10-YYYYMMDD 和 YYYYMMDD.N，核对 MiniRTC 检出与 gitlink，按 standard 和 cuda 分开构建安装版与便携版。保留 AMF 固定提交、CUDA 12.6.3 路径清洗、NSIS 3.11 插件 SHA 和离线预演。原桌面发布流程改为手动触发。Windows TURN 测试在主仓库补齐依赖。
+
+### Testing
+
+仓外标准 x64 Release 执行 scripts/test_windows.ps1：28/28 通过，退出码 0。工作流 YAML 与 4 段 PowerShell 解析通过；实跑版本步骤输出 v1.7.10-20261214 和示例 20261214.42，CUDA 路径 ANSI 与纯文本样例通过，版本、本地化和 git diff --check 通过。未推送，远端矩阵尚未运行。
+
+### Notes
+
+- `.github/workflows/build-cli.yml`：调整标准版与 CUDA 双渠道流水线构建触发和发布范围。
+- `.github/workflows/build-mcp.yml`：调整标准版与 CUDA 双渠道流水线构建触发和发布范围。
+- `.github/workflows/build-windows.yml`：调整标准版与 CUDA 双渠道流水线构建触发和发布范围。
+- `.github/workflows/build.yml`：调整标准版与 CUDA 双渠道流水线构建触发和发布范围。
+- `docs/Windows自用版同步与验收.md`：更新标准版与 CUDA 双渠道流水线相关的使用说明与验收条件。
+- `xmake.lua`：更新标准版与 CUDA 双渠道流水线相关的构建依赖。
+- `progress.md`：追加本轮实施与验证记录。
+- 回滚点：`bfb88f957779cd5d39911e6b9dc6ea1cc369dbb0`。可用 `git switch -c rollback-c8 bfb88f957779cd5d39911e6b9dc6ea1cc369dbb0` 在独立分支恢复本轮之前的状态。

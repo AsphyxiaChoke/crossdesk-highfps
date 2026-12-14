@@ -31,3 +31,7 @@ Windows 从 https://8.138.201.116/crossdesk-releases/version.json 检查当前�
 安装版用 /S /CROSSDESK_OTA 和 /OTA_HANDOFF 接力，/D= 置于最后且不加引号。校验注册表、安装路径、旧进程和服务状态，保留多语安装、直接注册服务和手动修复。覆盖前取消时对先前运行的服务恢复并核对状态。用 scripts/publish_ota_release.py --dry-run 对独立渠道校验负载，优先使用系统安装的 7-Zip。
 
 OTA 升级前若服务以手动方式运行，升级后按手动方式重启，核对运行状态、注册路径和构建号；未开启无人值守的设备继续保留原选择。
+
+## C8 标准版与 CUDA 双渠道流水线
+
+工作流从客户端版本取得 1.7.10，生成 v1.7.10-YYYYMMDD 和 YYYYMMDD.N，核对 MiniRTC 检出与 gitlink，按 standard 和 cuda 分开构建安装版与便携版。保留 AMF 固定提交、CUDA 12.6.3 路径清洗、NSIS 3.11 插件 SHA 和离线预演。原桌面发布流程改为手动触发。Windows TURN 测试在主仓库补齐依赖。

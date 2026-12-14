@@ -1,10 +1,10 @@
 name: MCP package
 
 on:
-  push:
-    branches: ["**"]
-    tags-ignore: ["mcp-v*", "cli-v*"]
   pull_request:
+    paths:
+      - 'apps/mcp/**'
+      - 'apps/cli/**'
   workflow_dispatch:
   workflow_call:
 
