@@ -397,3 +397,26 @@
 - `localization/catalog.json`：缩短中继通知、修正德语 SRTP 开启文案，移除三个仅 Android 的孤立引用。
 - `progress.md`：追加本轮修补、隔离验证与回滚记录。
 - `阶段2B-第1轮终审修补报告.md`（指定仓外交付目录）：记录最终干净提交、两路原反例、复验数据与交付边界。
+
+## 2026-12-14 - Task: Android b13 第 2 轮 A-M01 收件时点与自动隐私屏复验
+
+### What was done
+
+- 在 Java 控制回调入口记录到达时刻，主机准入、服务阶段和隐私状态在排入 RTC 前登记。自动开启只认主线程已应用的依据，发送认领与新报告登记互斥，调用 JNI 前释放收件锁。
+- 隐私状态的 5 秒有效期包含排队等待；主机本地解除后本会话不再自动开启。手动操作保持独立。
+
+### Testing
+
+- 隔离目录 `D:\CrossDesk-stage2-verify\sync1710-android-r2-fix`。修补前两版“开启 → 报告”的锁屏和本机解除均误发 5/5，超过 5 秒均误发 1 次。`python -X utf8 -B D:\CrossDesk-stage2-verify\sync1710-android-r2-fix\check.py verify` 通过；干净提交复验使用参数 `final`，证据见 `final/check.log` 和仓外报告。
+- 修补后两版的两种入队顺序、两种失效均为 0/5，超龄开启为 0，补新鲜状态后仅 1 次。手动关闭、锁定各 1 次。每版 1,000 条并发投递有序、1,000 次认领与取消竞争单赢家；阻塞 JNI 期间仍可收件。弹窗 26/26、文件选择 12/12 通过。
+- 两版清单合并、AAPT2、SDK 36.1 javac、生产 D8、各 53 项 JVM 与 12 个设备测试类编译通过。ARM64 JNI 36 项、客户端版本、本地化生成器和对官方基线的差异检查通过。设备测试未上机执行。
+
+### Notes
+
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/NativeSession.java`：在回调入口传递原始时间和报告代次，认领后在锁外调用 JNI。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/PrivacyScreenMemory.java`：按会话串行登记、投递与认领，只有采纳的隐私状态能更新有效期。
+- `apps/android/test/unit/java/cn/crossdesk/mobile/PrivacyScreenMemoryTest.java`：新增 6 项排队失效、代次、新鲜度和无关流量回归。
+- `docs/安卓自动中继回退.md`：说明已收未处理的报告与 5 秒有效期的起点。
+- `progress.md`：追加本轮实施、验证与回滚记录。
+- `阶段2B-第2轮AM01修补报告.md`（指定仓外目录）：记录最终提交和隔离复验结果。
+- 回滚点：`91190db80109eefbf03cafd2f9afa217b69adbe7`。可在干净工作树执行 `git switch --detach 91190db80109eefbf03cafd2f9afa217b69adbe7`，返回执行 `git switch AsphyxiaChoke/sync-v1710-android-impl`。

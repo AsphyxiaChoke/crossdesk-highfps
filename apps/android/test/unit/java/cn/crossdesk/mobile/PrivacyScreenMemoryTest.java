@@ -6,8 +6,11 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.*;
 
@@ -29,9 +32,8 @@ public class PrivacyScreenMemoryTest {
     }
 
     private void status(int state, long revision, boolean supported, long unlockRevision) {
-        boolean unlocked = screen.received && (int)(unlockRevision - screen.localUnlockRevision) > 0;
-        assertTrue(screen.receive(report(state, revision, supported, unlockRevision), NOW, memory.canConfirmPending()));
-        memory.observe(screen, unlocked, NOW);
+        assertTrue(memory.receivePrivacy(report(state, revision, supported, unlockRevision),
+                new PrivacyScreenMemory.Report(revision, System.nanoTime(), NOW), screen, NOW));
     }
 
     private void status(int state, long revision) { status(state, revision, true, 0); }
@@ -45,6 +47,121 @@ public class PrivacyScreenMemoryTest {
         status(1, 1);
         assertTrue(restores(true));
         return memory.queue(screen, NOW);
+    }
+
+    private final PrivacyScreenMemory.Inbox inbox = new PrivacyScreenMemory.Inbox();
+    private final ArrayDeque<Runnable> rtc = new ArrayDeque<>();
+    private int sends;
+
+    private void incoming(JSONObject event, long arrivedNanos, long elapsedMs) {
+        inbox.submit(event.toString().getBytes(StandardCharsets.UTF_8), arrivedNanos, elapsedMs,
+                (message, report) -> rtc.add(() -> {
+                    if (report == null) return;
+                    memory.applyReport(report.generation(), screen);
+                    if (memory.receiveServiceStatus(message, screen)) return;
+                    assertTrue(memory.receivePrivacy(message, report, screen, NOW));
+                }));
+    }
+
+    private void incoming(JSONObject event) { incoming(event, System.nanoTime(), NOW); }
+
+    private void enqueueEnable() {
+        assertTrue(restores(true));
+        var request = memory.queue(screen, NOW);
+        rtc.add(() -> {
+            boolean claimed = inbox.claim(request, NOW);
+            if (claimed) sends++;
+            memory.complete(request, claimed, screen);
+        });
+    }
+
+    private void desktopWithPendingEnable() {
+        memory.hostInformation("windows");
+        memory.interactiveStage("user-desktop");
+        incoming(report(1, 1, true, 0));
+        rtc.remove().run();
+        enqueueEnable();
+    }
+
+    @Test public void lockCallbackReturnsBeforeQueuedEnableAndFreshDesktopRestoresOnce() throws JSONException {
+        desktopWithPendingEnable();
+        JSONObject stage = new JSONObject().put("interactive_stage", "lock-screen");
+        JSONObject service = new JSONObject().put("type", 5).put("service_status", stage);
+        incoming(service);
+        rtc.remove().run();
+        assertEquals(0, sends);
+        assertTrue(screen.desktopAvailable);
+        assertFalse(screen.pending);
+        rtc.remove().run();
+        assertFalse(restores(true));
+        stage.put("interactive_stage", "user-desktop");
+        incoming(service);
+        rtc.remove().run();
+        enqueueEnable();
+        rtc.remove().run();
+        assertEquals(1, sends);
+        assertFalse(restores(true));
+    }
+
+    @Test public void localUnlockCallbackReturnsBeforeQueuedEnableAndManualLockRemainsAvailable() {
+        desktopWithPendingEnable();
+        incoming(report(1, 2, true, 1));
+        rtc.remove().run();
+        assertEquals(0, sends);
+        assertFalse(screen.unlockNotice);
+        rtc.remove().run();
+        assertTrue(screen.unlockNotice);
+        assertFalse(restores(true));
+        assertTrue(screen.begin(NOW, true) > 0);
+    }
+
+    @Test public void appliedReportCannotBorrowNewerInboxGenerationAndManualDisableRemainsAvailable() {
+        memory.hostInformation("windows");
+        memory.interactiveStage("user-desktop");
+        incoming(report(1, 1, true, 0));
+        rtc.remove().run();
+        incoming(report(3, 2, true, 0));
+        var request = memory.queue(screen, NOW);
+        assertFalse(inbox.claim(request, NOW));
+        rtc.remove().run();
+        assertTrue(screen.enabled(NOW));
+        assertTrue(screen.begin(NOW) > request.id);
+        memory.complete(request, false, screen);
+        assertTrue(screen.pending);
+    }
+
+    @Test public void queueWaitCountsAgainstStatusAgeAndStageCannotRefreshIt() throws JSONException {
+        memory.hostInformation("windows");
+        incoming(report(1, 1, true, 0), System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(5001), NOW - 5001);
+        incoming(new JSONObject().put("type", 5).put("service_status",
+                new JSONObject().put("interactive_stage", "user-desktop")));
+        rtc.remove().run();
+        rtc.remove().run();
+        assertEquals(NOW - 5001, screen.receivedAt);
+        assertFalse(restores(true));
+        incoming(report(1, 2, true, 0));
+        rtc.remove().run();
+        enqueueEnable();
+        rtc.remove().run();
+        assertEquals(1, sends);
+    }
+
+    @Test public void monotonicArrivalExpiresAtClaimEvenIfMillisecondClockHasNotAdvanced() {
+        memory.hostInformation("windows");
+        memory.interactiveStage("user-desktop");
+        incoming(report(1, 1, true, 0), System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(5001), NOW);
+        rtc.remove().run();
+        enqueueEnable();
+        rtc.remove().run();
+        assertEquals(0, sends);
+        assertFalse(screen.pending);
+    }
+
+    @Test public void unrelatedControlTrafficDoesNotRevokeQueuedEnable() throws JSONException {
+        desktopWithPendingEnable();
+        for (int type : new int[]{1, 7, 14, 23}) incoming(new JSONObject().put("type", type));
+        while (!rtc.isEmpty()) rtc.remove().run();
+        assertEquals(1, sends);
     }
 
     @Test public void lockBeforeSendRevokesOnlyThisRestoreAndNewDesktopAllowsOneAttempt() {
@@ -223,7 +340,8 @@ public class PrivacyScreenMemoryTest {
         PrivacyScreenMemory unlocked = new PrivacyScreenMemory();
         unlocked.hostInformation("windows");
         unlocked.interactiveStage("user-desktop");
-        unlocked.observe(screen, true, NOW);
+        assertTrue(unlocked.receivePrivacy(report(1, 22, true, 1),
+                new PrivacyScreenMemory.Report(22, System.nanoTime(), NOW), screen, NOW));
         assertFalse(unlocked.shouldRestore(true, true, false, screen, NOW));
     }
 
