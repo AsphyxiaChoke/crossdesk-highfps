@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdint>
 #include <mutex>
+#include <type_traits>
 
 namespace crossdesk {
 
@@ -24,11 +25,11 @@ class LocalHostAttachment {
   }
 
   // 在收件和附着共用的锁内提交，防止排空批次后遗漏新消息或断开。
-  template <typename Inbox, typename Commit>
+  template <typename Inbox, typename Commit, typename Drained = std::true_type>
   bool CommitIfDrained(uint64_t expected, std::mutex& mutex, const Inbox& incoming,
-                       Commit commit) const {
+                       Commit commit, Drained drained = {}) const {
     std::lock_guard lock(mutex);
-    if (!Matches(expected, Current()) || !incoming.empty()) return false;
+    if (!Matches(expected, Current()) || !incoming.empty() || !drained()) return false;
     commit();
     return true;
   }

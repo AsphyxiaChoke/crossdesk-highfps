@@ -298,3 +298,31 @@ NSIS 3.11 /PPO 通过；仓外隔离夹具直接提取安装器的条件分支�
 - `docs/Windows自用版同步与验收.md`：记录本轮使用与验收条件。
 - `progress.md`：追加修补、验证和回滚记录。
 - 回滚点：`57165332668dfaf0c3f94902f98fb0b440004e95`，可执行 `git switch -c rollback-571653326 57165332668dfaf0c3f94902f98fb0b440004e95` 新建回滚分支。
+
+## 2026-12-14 - Task: 补齐锁屏恢复、验签和服务管道的隐私屏时序
+
+### What was done
+
+关闭实体屏时，LAN 等待设备证明、服务镜像等待恢复采集期间均拦截普通桌面首帧，登录和安全桌面仍可显示。仅可信 LAN 以首次传输认证为默认值快照，验签后复核撤销与设备记忆。开启前先等同代宿主按控制序号回执，再检查异步读、管道和收件箱。急停按原控制端清除记忆，重新锁屏后拒绝广播旧普通桌面阶段。
+
+### Testing
+
+仓外 MSVC 编译运行 remote_privacy_preferences_test 和审查运行层 cross 探针通过。L1 验签前后均拦截、L2 12 组合、L3 仅可信关转开仍关闭；D1/D2 登录可见且恢复有屏障；E1 只写 A 一次，S4 旧回包不再广播普通桌面。真实匿名管道先写 134 字节关闭命令，三种开启路径均无新增开启。宿主回执、桌面与显示硬件使用替身。
+
+### Notes
+
+- `apps/desktop/src/gui/runtime/gui_runtime.h`：在传输信任状态保存首次 LAN 默认。
+- `apps/desktop/src/gui/runtime/device_trust_runtime.cpp`：同传输重放沿用初值。
+- `apps/desktop/src/gui/runtime/peer_event_handler.cpp`：将首次快照传给接纳策略。
+- `apps/desktop/src/gui/runtime/local_host_status.h`：跟踪并在断开时撤销排空回执。
+- `apps/desktop/src/gui/runtime/privacy_runtime.cpp`：处理急停、验签等待及三类开启的同代排空门禁。
+- `apps/desktop/src/platform/windows/gui/application/local_host_application.cpp`：排序宿主回执、同步控制序号及恢复等待。
+- `apps/desktop/src/platform/windows/gui/runtime/windows_service_runtime.cpp`：阻止重新锁屏时复用旧桌面阶段。
+- `apps/desktop/src/platform/windows/service/local_host_attachment.h`：在提交锁内核对通道是否排空。
+- `apps/desktop/src/platform/windows/service/local_host_channel.cpp`：只在无残帧的挂起读期间公布句柄。
+- `apps/desktop/src/platform/windows/service/local_host_channel.h`：核对管道余量和异步完成事件。
+- `apps/desktop/src/privacy/privacy_controller.cpp`：挂起等待恢复时保持熄屏准备状态。
+- `apps/desktop/tests/remote_privacy_preferences_test.cpp`：用真实匿名管道验证未读和待入队窗口。
+- `docs/Windows自用版同步与验收.md`：记录本轮使用与验收条件。
+- `progress.md`：追加修补、验证和回滚记录。
+- 回滚点：`afed8615614659872d87ba05ae3b380aebc1fb64`，可执行 `git switch -c rollback-afed86156 afed8615614659872d87ba05ae3b380aebc1fb64` 新建回滚分支。

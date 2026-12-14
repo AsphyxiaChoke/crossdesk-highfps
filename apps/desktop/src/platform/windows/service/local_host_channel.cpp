@@ -419,6 +419,7 @@ void LocalHostChannel::Pump(HANDLE pipe) {
       // A partial frame plus one more read can complete multiple packets.
       // Reserve their entire byte count and keep pumping writes while paused.
       std::lock_guard lock(mutex_);
+      control_read_ = {};
       read_paused_ = incoming_bytes_ + input.size() + buffer.size() > kMaxQueue;
     }
     if (!reading && !read_paused_) {
@@ -426,8 +427,13 @@ void LocalHostChannel::Pump(HANDLE pipe) {
       if (ReadFile(pipe, buffer.data(), static_cast<DWORD>(buffer.size()), &count, &read)) {
         if (!received(count)) break;
         progress = true;
-      } else if (GetLastError() == ERROR_IO_PENDING) reading = true;
-      else break;
+      } else if (GetLastError() == ERROR_IO_PENDING) {
+        reading = true;
+        if (!lane_key_ && input.empty()) {
+          std::lock_guard lock(mutex_);
+          control_read_ = {pipe, read.hEvent};
+        }
+      } else break;
     }
     if (writing && GetOverlappedResult(pipe, &write, &count, FALSE)) {
       writing = false;
@@ -466,6 +472,10 @@ void LocalHostChannel::Pump(HANDLE pipe) {
     if (writing) waits[total++] = write.hEvent;
     const auto wait = WaitForMultipleObjects(total, waits, FALSE, writing ? 5000 : INFINITE);
     if (wait == WAIT_OBJECT_0 || wait == WAIT_FAILED) break;
+  }
+  {
+    std::lock_guard lock(mutex_);
+    control_read_ = {};
   }
   CancelIoEx(pipe, nullptr);
   DWORD unused = 0;

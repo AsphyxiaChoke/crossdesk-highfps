@@ -219,7 +219,6 @@ void GuiRuntime::HandleWindowsServiceIntegration() {
     windows_consent_ui_.store(status.available && status.consent_ui_visible);
   }
   if (user_desktop_recovered) status.interactive_stage = "user-desktop";
-  WindowsServiceInteractiveStatus broadcast_status = status;
   const bool previous_secure_desktop_interaction =
       IsSecureDesktopInteractionRequired(local_interactive_stage_);
   const bool optimistic_secure_desktop_active =
@@ -230,6 +229,10 @@ void GuiRuntime::HandleWindowsServiceIntegration() {
       !user_desktop_recovered && status_ok && status.available && optimistic_secure_desktop_active &&
       status.sas_secure_desktop_grace_active &&
       status.interactive_stage == "user-desktop";
+  // 查询在途时可能重新锁屏；等待服务确认具体界面，保留已有安全阶段。
+  if (!user_desktop_recovered && status.available && status.interactive_stage == "user-desktop")
+    status.interactive_stage = previous_secure_desktop_interaction ? local_interactive_stage_ : "secure-desktop";
+  WindowsServiceInteractiveStatus broadcast_status = status;
   local_service_status_received_ =
       status_ok || previous_secure_desktop_interaction;
   const bool service_was_available =

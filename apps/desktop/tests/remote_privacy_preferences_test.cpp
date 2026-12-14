@@ -9,6 +9,7 @@
 
 #ifdef _WIN32
 #include "privacy/privacy_controller.h"
+#include "platform/windows/service/local_host_channel.h"
 #include <atomic>
 #include <chrono>
 #include <thread>
@@ -116,6 +117,35 @@ bool CheckCaptureRecovery(bool fail) {
   }
   privacy.ResumeAfterDesktopRecovery();
   return attempts == (fail ? 1 : 2) && !privacy.AutomaticRecoveryRequested();
+}
+
+// 收件箱为空时，内核未读字节和已完成但未解包的读取都必须阻止开启。
+bool CheckControlPipe() {
+  using namespace crossdesk;
+  HANDLE reader = nullptr, writer = nullptr;
+  if (!CreatePipe(&reader, &writer, nullptr, 4096)) return false;
+  LocalHostControlRead read{reader, CreateEventW(nullptr, TRUE, FALSE, nullptr)};
+  LocalHostAttachment channel;
+  channel.Attach();
+  std::mutex mutex;
+  std::vector<int> inbox;
+  int enabled = 0;
+  const auto attempt = [&] {
+    return channel.CommitIfDrained(channel.Current(), mutex, inbox, [&] { ++enabled; }, read);
+  };
+  const auto cancel = nlohmann::json::to_cbor({{"controller_sequence", 6}, {"type", 9},
+                                              {"privacy_command", {{"flag", 2}}}});
+  DWORD count = 0;
+  std::vector<uint8_t> bytes(cancel.size());
+  const bool ok = read.completion && WriteFile(writer, cancel.data(), DWORD(cancel.size()), &count, nullptr) &&
+      count == cancel.size() && !attempt() &&
+      ReadFile(reader, bytes.data(), DWORD(bytes.size()), &count, nullptr) && bytes == cancel &&
+      SetEvent(read.completion) && !attempt() && enabled == 0 && ResetEvent(read.completion) &&
+      attempt() && enabled == 1;
+  if (read.completion) CloseHandle(read.completion);
+  CloseHandle(reader);
+  CloseHandle(writer);
+  return ok;
 }
 #endif
 }  // namespace
@@ -459,6 +489,7 @@ int main() {
   }
 #ifdef _WIN32
   if (!CheckCaptureRecovery(false) || !CheckCaptureRecovery(true)) return 62;
+  if (!CheckControlPipe()) return 63;
 #endif
   std::cout << "Remote privacy preferences passed\n";
 }

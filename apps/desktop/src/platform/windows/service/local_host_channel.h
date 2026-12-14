@@ -15,6 +15,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -23,6 +24,19 @@
 #include <vector>
 
 namespace crossdesk {
+
+// 只有空缓冲区正在等待下一次异步读取时才公布句柄，受通道收件锁保护。
+struct LocalHostControlRead {
+  HANDLE pipe = nullptr;
+  HANDLE completion = nullptr;
+
+  bool operator()() const {
+    DWORD available = 0;
+    // 先查管道，再查读完成事件，覆盖数据已转入缓冲区但尚未解包的窗口。
+    return pipe && completion && PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr) &&
+           !available && WaitForSingleObject(completion, 0) == WAIT_TIMEOUT;
+  }
+};
 
 // Authenticated, local-only link between the persistent SYSTEM host and the
 // console user's GUI. Service-owned RTC sessions survive frontend detachment.
@@ -45,7 +59,7 @@ class LocalHostChannel {
   // 只在同代控制收件箱排空时提交本地状态，音频和文件另走数据管道。
   template <typename Commit>
   bool WithDrainedInput(uint64_t expected_attachment, Commit commit) {
-    return attachment_.CommitIfDrained(expected_attachment, mutex_, incoming_, commit);
+    return attachment_.CommitIfDrained(expected_attachment, mutex_, incoming_, commit, std::cref(control_read_));
   }
 
  private:
@@ -76,6 +90,7 @@ class LocalHostChannel {
   HANDLE stop_ = nullptr, wake_ = nullptr;
   std::thread worker_;
   LocalHostAttachment attachment_;
+  LocalHostControlRead control_read_;
   std::mutex mutex_;
   bool read_paused_ = false, send_audio_next_ = false, retired_ = false;
   std::condition_variable space_;

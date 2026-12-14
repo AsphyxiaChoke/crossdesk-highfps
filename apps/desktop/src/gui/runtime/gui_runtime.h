@@ -239,7 +239,8 @@ class GuiRuntime : protected gui_detail::GuiState {
   bool SetGuiAutostart(bool enabled, std::string& error);
 #endif
   bool TrustedControllerAllowed(const std::string& remote_id);
-  bool BeginControllerTrust(const std::string& remote_id, PeerEventHandler* events);
+  bool BeginControllerTrust(const std::string& remote_id, PeerEventHandler* events,
+                            bool& initial_privacy);
   void ForgetControllerTrust(const std::string& remote_id, PeerEventHandler* events);
   static nlohmann::json ParseLargeHostInfo(const char* data, size_t size);
   bool HandleDeviceTrustMessage(const std::string& remote_id, PeerEventHandler* events,
@@ -267,6 +268,7 @@ class GuiRuntime : protected gui_detail::GuiState {
     std::chrono::steady_clock::time_point deadline{}, next_challenge{};
     std::optional<std::chrono::steady_clock::time_point> rejection_close_at;
     bool supports_rejection_notice = false;
+    bool initial_lan_privacy = false;
 #if defined(_WIN32) || (defined(__linux__) && !defined(__OHOS__))
     std::shared_ptr<unlock::HostExchange> unlock;
 #ifdef __linux__

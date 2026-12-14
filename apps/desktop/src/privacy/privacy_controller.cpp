@@ -51,8 +51,12 @@ bool PrivacyController::Requested() const {
   return engaged_.load() || (automatic_enable_ && resume_after_unlock_);
 }
 bool PrivacyController::PreparingDisplayOff() const {
-  if (!engaged_.load()) return false;
   std::lock_guard lock(mutex_);
+#ifdef _WIN32
+  // 安全桌面卸下遮罩后，恢复意图先于普通桌面首个采集确认。
+  if (text_.display_off && automatic_enable_ && resume_after_unlock_) return true;
+#endif
+  if (!engaged_.load()) return false;
   return status_.state == PrivacyState::starting &&
          (enable_pending_ ? text_.display_off : preparing_display_off_);
 }

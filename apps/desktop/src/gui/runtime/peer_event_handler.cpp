@@ -486,9 +486,10 @@ void PeerEventHandler::ProcessConnectionStatus(MiniRtcConnectionStatus status,
     runtime->transfers_.Cancel(handler, remote_id);
 
   if (!handler->IsDirect() && !disconnected && runtime->config_center_->IsIpDirectOnly()) return;
+  bool initial_privacy = false;
   if (!props) {
     if (status == MiniRtcConnectionConnected) {
-      if (!runtime->BeginControllerTrust(remote_id, handler)) return;
+      if (!runtime->BeginControllerTrust(remote_id, handler, initial_privacy)) return;
       if (connected_at <= 0) connected_at = std::time(nullptr);
       runtime->BeginDisplayResolutionStartup(remote_id, handler);
     } else {
@@ -722,10 +723,8 @@ void PeerEventHandler::ProcessConnectionStatus(MiniRtcConnectionStatus status,
                 runtime->privacy_sessions_.ObserveMirroredTransport(
                     remote_id, transport_epoch, automatic_attachment,
                     runtime->local_host_ ? runtime->local_host_->Attachment() : 0)),
-            runtime->config_center_->IsEnablePrivacyScreen()
-#else
-            runtime->config_center_->IsEnablePrivacyScreen()
 #endif
+            initial_privacy
         );
         runtime->ApplyPrivacyAdmission();
       }

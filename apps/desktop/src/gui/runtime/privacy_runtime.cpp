@@ -55,6 +55,8 @@ void GuiRuntime::SetControllerPrivacySupport(const std::string& remote_id,
 
 void GuiRuntime::ApplyPrivacyAdmission() {
 #ifdef _WIN32
+  // 第二控制端可能先于 GUI 下一拍到达，先按原设备和传输代次处理急停。
+  SyncLocalPrivacyUnlockLocked(privacy_.Snapshot());
   if (privacy_preference_owner_ &&
       (!privacy_sessions_.IsOnlyController(privacy_preference_owner_->controller) ||
        !privacy_sessions_.Supports(privacy_preference_owner_->controller)))
@@ -123,6 +125,14 @@ uint64_t GuiRuntime::PrivacyTransportEpoch(const std::string& remote_id) const {
 
 bool GuiRuntime::InitialPrivacyAllowed(const std::string& id, const std::string& key,
                                        bool identity_ready) {
+  if (!identity_ready) {
+    // 复用验签期限，旧客户端不提供证明时不能永久遮挡普通帧。
+    std::lock_guard lock(controller_trust_mutex_);
+    const auto proof = controller_trust_.find(id);
+    if (proof == controller_trust_.end() || proof->second.invalid || proof->second.closing ||
+        (!proof->second.verified && std::chrono::steady_clock::now() >= proof->second.deadline))
+      return false;
+  }
   return !unattended_host_ && PrivacyTransportEpoch(id) && TrustedControllerAllowed(id) &&
          config_center_->IsPrivacyLocalUnlockAllowed() &&
          privacy_.Snapshot().local_unlock_revision == privacy_preference_unlock_revision_ &&
@@ -138,8 +148,8 @@ bool GuiRuntime::PendingInitialPrivacy() {
   if (id.empty() || !privacy_sessions_.Supports(id)) return false;
   const auto key = PrivacyPreferenceKey(id);
   const bool identity_ready = id.rfind("lan/", 0) != 0 || !key.empty();
-  return privacy_sessions_.AutomaticReady(id, InitialPrivacyAllowed(id, key, identity_ready),
-                                         identity_ready);
+  // 身份确认前只延迟普通帧；真正开启仍须等到验签和设备偏好复核通过。
+  return privacy_sessions_.IsOnlyController(id) && InitialPrivacyAllowed(id, key, identity_ready);
 }
 
 void GuiRuntime::SyncLocalPrivacyUnlockLocked(const PrivacyStatus& status) {
@@ -374,11 +384,21 @@ void GuiRuntime::HandlePrivacy() {
   {
     std::unique_lock lock(connection_status_mutex_);
 #ifdef _WIN32
+    bool waiting_for_drain = false;
     const auto commit_after_input = [&](const std::string& id, auto commit) {
       if (!managed_host_frontend_ || (!attachment && id.rfind("lan/", 0) == 0)) {
         commit();
-      } else if (local_host_) {
-        local_host_->WithDrainedInput(attachment, commit);
+      } else if (local_host_ && attachment) {
+        auto& host = local_host_status_;
+        waiting_for_drain = true;
+        if (!host.privacy_drain) {
+          host.privacy_drain = ++host.next_privacy_drain;
+          if (!local_host_->Send({{"op", "privacy_drain"}, {"request", host.privacy_drain}}, attachment))
+            host.privacy_drain = 0;
+        } else if (host.privacy_drained && !host.controllers_dirty &&
+                   local_host_->WithDrainedInput(attachment, commit)) {
+          waiting_for_drain = false;
+        }
       }
     };
     if (deferred_privacy_enable_) {
@@ -416,7 +436,7 @@ void GuiRuntime::HandlePrivacy() {
       const auto key = PrivacyPreferenceKey(waiting);
       const bool identity_ready = waiting.rfind("lan/", 0) != 0 || !key.empty();
       const bool allowed = InitialPrivacyAllowed(waiting, key, identity_ready);
-      commit_after_input(waiting, [&] {
+      const auto decide = [&] {
         switch (privacy_sessions_.TakeAutomatic(waiting, allowed, identity_ready,
                                                [&] { return desktop_ready; })) {
           case PrivacySessionPolicy::AutomaticAction::report_desktop_wait:
@@ -429,7 +449,11 @@ void GuiRuntime::HandlePrivacy() {
           case PrivacySessionPolicy::AutomaticAction::none:
             break;
         }
-      });
+      };
+      if (desktop_ready && privacy_sessions_.AutomaticReady(waiting, allowed, identity_ready))
+        commit_after_input(waiting, decide);
+      else
+        decide();
     }
     if (privacy_preference_owner_) {
       const auto& owner = *privacy_preference_owner_;
@@ -444,8 +468,12 @@ void GuiRuntime::HandlePrivacy() {
       } else if (owner.automatic && privacy_.AutomaticRecoveryRequested() &&
                  privacy_.Snapshot().local_unlock_revision == privacy_preference_unlock_revision_) {
         const bool allowed = AutomaticPrivacyAllowed(id);
-        commit_after_input(id, [&] { privacy_.ApplyAutomaticRecovery(allowed); });
+        if (allowed) commit_after_input(id, [&] { privacy_.ApplyAutomaticRecovery(true); });
       }
+    }
+    if (!waiting_for_drain) {
+      local_host_status_.privacy_drain = 0;
+      local_host_status_.privacy_drained = false;
     }
     bool automatic_intent = false;
     status = privacy_.Snapshot(&automatic_intent);

@@ -21,12 +21,16 @@ struct LocalHostStatus {
   bool config_dirty = true;
   bool identity_dirty = true;
   uint64_t controller_sequence = 0;
+  uint64_t next_privacy_drain = 0, privacy_drain = 0;
+  bool privacy_drained = false;
   bool controllers_dirty = true;
   bool trusted_dirty = true;
 
   void Reset() {
     values.clear();
     controller_sequence = 0;
+    privacy_drain = 0;
+    privacy_drained = false;
     config_dirty = identity_dirty = controllers_dirty = trusted_dirty = true;
   }
 

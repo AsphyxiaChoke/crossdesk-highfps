@@ -500,6 +500,14 @@ void GuiApplication::TickLocalHost() {
           frontend_lan_controller_ = message.at("connected").get<bool>();
           continue;
         }
+        if (op == "privacy_drain") {
+          // 与控制列表和隐私命令同一把锁、同一条有序管道，回执排在先到的命令之后。
+          std::lock_guard lock(local_host_state_mutex_);
+          if (!local_host_->Send({{"op", "privacy_drained"}, {"request", message.at("request")},
+                                 {"through", next_local_controller_sequence_}}, attachment))
+            local_host_->Reconnect(attachment);
+          continue;
+        }
         if (op == "privacy_cursor") {
           frontend_preparing_display_off_ = message.value("preparing_display_off", false);
           frontend_applied_controller_sequence_ = message.value("controller_sequence", uint64_t{0});
@@ -788,6 +796,11 @@ void GuiApplication::TickLocalHost() {
           server_switch_.expected_id = message.value("expected", "");
           FinishServerSwitch(static_cast<SwitchState>(state));
         }
+      } else if (op == "privacy_drained") {
+        if (local_host_status_.privacy_drain && message.at("request") == local_host_status_.privacy_drain) {
+          local_host_status_.privacy_drained = message.at("through") == local_host_status_.controller_sequence;
+          if (!local_host_status_.privacy_drained) local_host_->Reconnect(attachment);
+        }
       } else if (op == "prepare_ota_result") {
         FinishPersonalUpdatePreparation(message.at("request").get<uint64_t>(), message.at("idle").get<bool>());
       } else if (op == "controllers") {
@@ -904,6 +917,8 @@ void GuiApplication::TickLocalHost() {
         const auto stream = message.at("stream").get<std::string>();
         const auto& data = message.at("bytes").get_binary();
         deliver(id, stream, reinterpret_cast<const char*>(data.data()), data.size());
+        if (message.contains("controller_sequence"))
+          local_host_status_.controller_sequence = message.at("controller_sequence").get<uint64_t>();
       } else if (op == "signal" && peer_events_) {
         const auto data = message.at("message").get<std::string>();
         PeerEventHandler::OnSignalMessage(data.data(), data.size(), peer_events_.get());
@@ -986,7 +1001,8 @@ void GuiApplication::TickLocalHost() {
     const bool requested = privacy_.Requested();
     const bool display_off = config_center_->GetPrivacyScreenMode() == PrivacyScreenMode::display_off;
     const bool preparing_display_off = display_off &&
-        (PendingInitialPrivacy() || privacy_.Snapshot().state == PrivacyState::starting);
+        (PendingInitialPrivacy() || privacy_.PreparingDisplayOff() ||
+         privacy_.Snapshot().state == PrivacyState::starting);
     const auto applied_sequence = local_host_status_.controllers_dirty
         ? local_display_barrier_reported_sequence_ : local_host_status_.controller_sequence;
     if (requested || !config_center_->IsEnablePrivacyScreen()) local_cursor_policy_ready_ = true;
