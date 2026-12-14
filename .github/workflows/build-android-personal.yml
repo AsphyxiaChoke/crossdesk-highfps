@@ -9,7 +9,11 @@ on:
       - '.github/workflows/build-android-personal.yml'
       - 'apps/android/**'
       - 'apps/ios/CrossDeskMobile/Resources/ThirdPartyLicenses.json'
+      - 'apps/desktop/src/network/lan/**'
+      - 'apps/desktop/src/common/private_file.*'
       - 'apps/desktop/src/gui/runtime/cursor_image_decode.*'
+      - 'apps/desktop/src/gui/runtime/unlock_exchange.*'
+      - 'apps/desktop/src/thumbnail/stb_image.h'
       - '.gitmodules'
       - 'deps/submodules/minirtc'
       - 'libs/controller/**'
@@ -160,7 +164,10 @@ jobs:
           RECIPE_HASH: >-
             ${{ hashFiles('apps/android/native/**', 'apps/android/scripts/build_native.py',
               'deps/submodules/minirtc/xmake.lua', 'deps/submodules/minirtc/thirdparty/**',
-              'libs/controller/**', 'libs/wire/**', 'apps/desktop/src/gui/runtime/cursor_image_decode.*') }}
+              'libs/controller/**', 'libs/wire/**',
+              'apps/desktop/src/network/lan/**', 'apps/desktop/src/common/private_file.*',
+              'apps/desktop/src/gui/runtime/cursor_image_decode.*', 'apps/desktop/src/gui/runtime/unlock_exchange.*',
+              'apps/desktop/src/thumbnail/stb_image.h') }}
         run: |
           test -n "$RECIPE_HASH"
           minirtc="$(git rev-parse HEAD:deps/submodules/minirtc)"
