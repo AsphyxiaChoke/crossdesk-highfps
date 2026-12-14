@@ -585,11 +585,7 @@ final class NativeSession implements AutoCloseable {
                         if(event.optInt("type",-1)==10){
                             if (privacyConnected) receivePrivacy(event, observedAt);
                             listener.privacyChanged();
-                        } else if(event.optInt("type",-1)==5){
-                            JSONObject service=event.optJSONObject("service_status");
-                            String stage = service == null ? "" : service.optString("interactive_stage", "");
-                            privacyScreen.setInteractiveStage(stage);
-                            privacyMemory.interactiveStage(stage);
+                        } else if (privacyMemory.receiveServiceStatus(event, privacyScreen)) {
                             restorePrivacy(android.os.SystemClock.elapsedRealtime());
                             listener.privacyChanged();
                         }

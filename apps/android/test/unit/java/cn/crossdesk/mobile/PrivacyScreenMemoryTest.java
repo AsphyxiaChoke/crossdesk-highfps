@@ -38,6 +38,36 @@ public class PrivacyScreenMemoryTest {
 
     private boolean restores(Boolean choice) { return memory.shouldRestore(choice, true, false, screen, NOW); }
 
+    @Test public void acceptedUnlockCannotSubstituteForAnInteractiveDesktop() throws JSONException {
+        memory.hostInformation("windows");
+        memory.firstFrame();
+        status(1, 20);
+        JSONObject accepted = new JSONObject().put("state", "accepted").put("target", "test");
+        assertFalse(memory.receiveServiceStatus(accepted, screen));
+        assertFalse(restores(true));
+        JSONObject service = new JSONObject();
+        JSONObject report = new JSONObject().put("type", 5).put("service_status", service);
+        for (String stage : new String[]{"lock-screen", "credential-ui", "secure-desktop", ""}) {
+            service.put("interactive_stage", stage);
+            assertTrue(memory.receiveServiceStatus(report, screen));
+            assertFalse(memory.receiveServiceStatus(accepted, screen));
+            assertFalse(memory.canConfirmPending());
+            assertFalse(restores(true));
+        }
+        service.put("interactive_stage", "user-desktop");
+        assertTrue(memory.receiveServiceStatus(report, screen));
+        assertTrue(restores(true));
+        assertTrue(memory.receiveServiceStatus(new JSONObject().put("type", 5), screen));
+        assertFalse(restores(true));
+        assertFalse(memory.receiveServiceStatus(accepted, screen));
+        assertFalse(restores(true));
+        assertTrue(memory.receiveServiceStatus(report, screen));
+        assertTrue(restores(true));
+        memory.finishRestoration();
+        assertTrue(memory.receiveServiceStatus(report, screen));
+        assertFalse(restores(true));
+    }
+
     @Test public void restoreRequiresSavedOnConnectedControlFreshOffAndInteractiveHost() {
         assertFalse(restores(true));
         memory.hostInformation("windows");

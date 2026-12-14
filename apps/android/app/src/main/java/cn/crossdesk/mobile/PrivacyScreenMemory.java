@@ -1,5 +1,7 @@
 package cn.crossdesk.mobile;
 
+import org.json.JSONObject;
+
 /** 只决定当前会话是否需要自动开启；设备设置是唯一的偏好写入入口。 */
 final class PrivacyScreenMemory {
     private boolean automaticFinished, hostKnown, windowsHost, firstFrame;
@@ -14,6 +16,15 @@ final class PrivacyScreenMemory {
 
     void interactiveStage(String stage) {
         interactiveStage = stage == null ? "" : stage;
+    }
+
+    boolean receiveServiceStatus(JSONObject event, RemotePrivacyScreen screen) {
+        // 解锁回执只说明凭据已被接受，桌面切换以主机服务的阶段报告为准。
+        if (event.optInt("type", -1) != 5) return false;
+        JSONObject service = event.optJSONObject("service_status");
+        interactiveStage(service == null ? "" : service.optString("interactive_stage", ""));
+        screen.setInteractiveStage(interactiveStage);
+        return true;
     }
 
     boolean canConfirmPending() {
