@@ -420,3 +420,4 @@
 - `progress.md`：追加本轮实施、验证与回滚记录。
 - `阶段2B-第2轮AM01修补报告.md`（指定仓外目录）：记录最终提交和隔离复验结果。
 - 回滚点：`91190db80109eefbf03cafd2f9afa217b69adbe7`。可在干净工作树执行 `git switch --detach 91190db80109eefbf03cafd2f9afa217b69adbe7`，返回执行 `git switch AsphyxiaChoke/sync-v1710-android-impl`。
+- 2026-12-14 Android b13 CI 修补：`RemoteSessionNotificationTest.java` 改用固定字宽表，`progress.md` 追加本行；Testing：限制为 `java.base,java.xml,java.logging` 后双版生产与单测编译通过，各 54/54，12 语种通过、旧葡俄英超宽均检出，展开样式字节码通过；回滚点 `2a10fbc0fcf8b8eb1c24895c5941a4c6cda7aff4`。

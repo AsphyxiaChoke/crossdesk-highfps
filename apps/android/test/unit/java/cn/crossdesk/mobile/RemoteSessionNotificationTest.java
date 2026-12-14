@@ -2,8 +2,6 @@ package cn.crossdesk.mobile;
 
 import org.junit.Test;
 
-import java.awt.Font;
-import java.awt.font.FontRenderContext;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -42,8 +40,6 @@ public class RemoteSessionNotificationTest {
         assertEquals(12, locales.length);
         var notice = RemoteSessionService.noticeText(true, true);
         var parser = DocumentBuilderFactory.newInstance().newDocumentBuilder();
-        Font font = new Font(Font.SANS_SERIF, Font.PLAIN, 1000);
-        FontRenderContext context = new FontRenderContext(null, true, true);
         for (File locale : locales) {
             var entries = parser.parse(new File(locale, "strings.xml")).getElementsByTagName("string");
             var strings = new HashMap<String, String>();
@@ -59,17 +55,48 @@ public class RemoteSessionNotificationTest {
             assertFalse(locale.getName(), summary.isBlank());
             assertTrue(locale.getName(), summary.length() < expanded.length());
             // 320dp 设备扣除通知边距、图标和展开按钮，折叠正文剩余 212dp。
-            // 用本机无衬线字形的实际前进宽度；缺少对应字库时按一个全角字计。
-            double width = 0;
-            for (int i = 0; i < summary.length(); i++) {
-                width += font.canDisplay(summary.charAt(i))
-                        ? font.getStringBounds(summary, i, i + 1, context).getWidth() : font.getSize();
-            }
             for (int size : new int[]{22, 26}) {
-                double dp = width * size / font.getSize();
+                double dp = widthDp(summary, size);
                 assertTrue(locale.getName() + " " + summary + ": " + dp + "dp", dp <= 212);
             }
         }
+    }
+
+    @Test public void previousLongSummariesExceedTheCollapsedWidth() {
+        assertTrue(widthDp("Retransmissão: reconectando…", 22) > 212);
+        assertTrue(widthDp("Переход на ретранслятор…", 22) > 212);
+        assertTrue(widthDp("Switching to relay…", 22) <= 212);
+        assertTrue(widthDp("Switching to relay…", 26) > 212);
+    }
+
+    private static double widthDp(String text, int size) {
+        // Roboto 拉丁和西里尔、Arial 希伯来、微软雅黑及 Malgun Gothic 的实测前进宽度。
+        // 同字符取最大值，按 1/1000 em 计并向上取整到 25 的倍数；中日韩及表外字符按全角计。
+        int width = 0;
+        for (int i = 0; i < text.length(); i++) {
+            width += switch (text.charAt(i)) {
+                case ':', 'i', 'l', 'ו' -> 250;
+                case '-' -> 300;
+                case 'r', 't' -> 350;
+                case ' ' -> 375;
+                case '/' -> 425;
+                case 'y', 'ל' -> 475;
+                case 'z', 'т', 'х' -> 500;
+                case 'c', 'k', 's', 'ç', 'ş', 'с', 'ר' -> 525;
+                case 'a', 'e', 'ã', 'é', 'а', 'е', 'я', 'ב', 'ע' -> 550;
+                case 'b', 'd', 'g', 'h', 'n', 'o', 'p', 'u', 'о', 'р', 'ס' -> 575;
+                case 'S', 'T', 'л', 'н' -> 600;
+                case 'R', 'д', 'מ' -> 625;
+                case 'P', 'ת' -> 650;
+                case 'A', 'C' -> 675;
+                case 'ש' -> 700;
+                case 'П' -> 725;
+                case 'w' -> 775;
+                case 'W', 'm' -> 900;
+                default -> 1000;
+            };
+        }
+        return width * size / 1000.0;
     }
 
     private static String resourceKey(String text) throws Exception {
