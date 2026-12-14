@@ -1221,6 +1221,27 @@ int main() {
   server->invoke_controller_selected(0);
   assert(controller_selected);
 
+  auto center = crossdesk::ui::StreamWindow::create();
+  center->set_control_center_enabled(true);
+  center->set_game_mouse_active(true);
+  int capture_ended = 0;
+  center->on_center_opened([&] {
+    if (center->get_game_mouse_active()) {
+      center->set_game_mouse_active(false);
+      ++capture_ended;
+    }
+  });
+  center->invoke_open_control_center(0);
+  slint::platform::update_timers_and_animations();
+  if (!center->get_control_center_open() || !center->get_local_input_active() || capture_ended != 1 ||
+      center->get_game_mouse_active() || !center->invoke_is_local_control_area(900, 400)) return 20;
+  center->invoke_close_control_center();
+  slint::platform::update_timers_and_animations();
+  if (center->get_control_center_open() || center->get_local_input_active()) return 21;
+  center->invoke_open_disconnect_menu();
+  if (center->get_control_center_page() != 8 || !center->get_control_center_open()) return 22;
+  center->invoke_close_control_center();
+
   if (capture_options.enabled) {
     return RunCaptureMode(capture_options, window, stream, server);
   }

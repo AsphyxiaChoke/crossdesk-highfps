@@ -1,4 +1,5 @@
 #include "crossdesk_ui.h"
+#include "runtime/disconnect_lock_policy.h"
 #include "slint_render_test_platform.h"
 #include "ui/model_update.h"
 #include "ui/ui_localization.h"
@@ -125,6 +126,223 @@ bool VerifyStreamPopups(RenderTestPlatform& platform) {
                "Closing local menus must restore remote input");
 }
 
+template <typename Window>
+bool VerifyControlCenter(RenderTestPlatform& platform, Window& window, int width) {
+  using namespace crossdesk::ui;
+  auto& screen = *platform.adapter;
+  window->window().set_size(slint::LogicalSize({float(width), 460}));
+  window->set_control_center_enabled(true);
+  window->set_windows_titlebar(true);
+  window->show();
+  const auto model = [](auto rows) {
+    return ControlCenterPage{std::make_shared<slint::VectorModel<ControlCenterRow>>(std::move(rows))};
+  };
+  std::vector<ControlCenterPage> pages(9);
+  pages[0] = model(std::vector<ControlCenterRow>{
+      {.label = "Displays", .page = 1, .enabled = true},
+      {.label = "End remote session", .page = 8, .enabled = true, .danger = true}});
+  pages[1] = model(std::vector<ControlCenterRow>{
+      {.label = "Select display", .action = 1, .value = 2, .enabled = true}});
+  auto exit_rows = std::make_shared<slint::VectorModel<ControlCenterRow>>(
+      std::vector<ControlCenterRow>{
+          {.label = "Cancel", .action = 2, .enabled = true},
+          {.label = "Disconnect and lock", .action = 3, .enabled = true, .danger = true}});
+  pages[8] = ControlCenterPage{exit_rows};
+  window->set_control_center_pages(
+      std::make_shared<slint::VectorModel<ControlCenterPage>>(std::move(pages)));
+  int down = 0, up = 0, scroll = 0, keys = 0, switched = 0, lock = 0, open_count = 0;
+  int cancelled = 0, disconnected = 0;
+  window->on_center_opened([&] { ++open_count; });
+  window->on_pointer_input([&](auto, auto kind, auto...) {
+    if (kind == slint::PointerEventKind::Down) ++down;
+    if (kind == slint::PointerEventKind::Up) ++up;
+  });
+  window->on_scroll_input([&](auto...) { ++scroll; });
+  window->on_key_input([&](auto...) { ++keys; });
+  window->on_center_command([&](int action, int value) {
+    if (action == 1 && value == 2) ++switched;
+    if (action == 2) ++cancelled;
+    if (action == 3) ++lock;
+    if (action == 90) ++disconnected;
+    window->invoke_close_control_center();
+  });
+  screen.Settle(3);
+  const float right = window->get_windows_right_end();
+  const float width_menu = std::min(244.0f, float(width) - 16);
+  const float main_x = std::clamp(right - width_menu, 8.0f, float(width) - width_menu - 8);
+  const bool side = main_x >= 282;
+  const float child_x = side ? main_x - 40 : 30;
+  const float row_y = window->get_video_area_top() + 6 + 5 + 17;
+  screen.Click(right - 20, 15);
+  if (!Check(window->get_control_center_open() && window->get_local_input_active(),
+             "The titlebar button must open the local menu")) return false;
+  screen.Click(main_x + 30, row_y);
+  if (!Check(window->get_control_center_page() == 1, "Click must enter the display submenu")) return false;
+  screen.Click(child_x, row_y, 4);
+  if (!Check(switched == 1 && !window->get_control_center_open(), "A submenu row must act once")) return false;
+
+  window->invoke_open_control_center(0);
+  screen.Settle(3);
+  screen.Click(main_x + 30, row_y + 34);
+  if (!Check(window->get_control_center_page() == 8 && lock == 0,
+             "Entering the exit page cannot disconnect")) return false;
+  screen.Click(child_x, row_y + 34, 4);
+  if (!Check(lock == 1 && !window->get_control_center_open(), "Lock confirmation must act once")) return false;
+  window->invoke_open_control_center(8);
+  window->set_disconnect_lock_pending(true);
+  screen.Settle(3);
+  screen.Key(slint::platform::key_codes::Escape);
+  if (!Check(window->get_control_center_open() && lock == 1 && keys == 0,
+             "Pending lock must keep Escape local without dismissing or acting again")) return false;
+  window->set_disconnect_lock_pending(false);
+  screen.Settle(3);
+  window->window().dispatch_key_press_event(slint::platform::key_codes::Escape);
+  if (!Check(window->get_control_center_open(), "Escape must consume its down before dismissal")) return false;
+  window->window().dispatch_key_release_event(slint::platform::key_codes::Escape);
+  screen.Settle(3);
+  if (!Check(!window->get_control_center_open() && open_count == 3 && keys == 0,
+             "Escape must dismiss once without forwarding either edge")) return false;
+
+  const auto navigate = [&](int count) {
+    for (int row = 0; row < count; ++row) {
+      window->window().dispatch_key_press_event(slint::platform::key_codes::DownArrow);
+      window->window().dispatch_key_release_event(slint::platform::key_codes::DownArrow);
+    }
+  };
+  const auto update_exit_rows = [&](bool pending) {
+    window->set_disconnect_lock_pending(pending);
+    UpdateModelRows(*exit_rows, {
+        {.label = "Cancel", .action = 2, .enabled = !pending},
+        {.label = pending ? "Waiting for lock" : "Lock unconfirmed"},
+        {.label = "Disconnect", .action = 90, .enabled = !pending, .danger = true},
+        {.label = "Disconnect and lock", .action = 3, .enabled = !pending, .danger = true}});
+  };
+  for (const auto& key : {slint::SharedString(slint::platform::key_codes::Return), slint::SharedString(" ")}) {
+    for (const bool timeout : {false, true}) {
+      crossdesk::DisconnectLockRequest request;
+      const auto start = crossdesk::DisconnectLockRequest::Clock::time_point{};
+      request.Begin(42, start);
+      update_exit_rows(true);
+      window->invoke_open_control_center(8);
+      screen.Settle(3);
+      navigate(2);
+      window->window().dispatch_key_press_event(key);
+      if (!Check(window->get_control_center_open() && !request.TakeResult(start),
+                 "Pressing the disabled Disconnect row must leave the lock request pending")) return false;
+      if (!timeout) request.Complete(42, false, start + 1ms);
+      if (!Check(request.TakeResult(timeout ? start + 10s : start + 1ms) == false,
+                 "A negative acknowledgement or timeout must fail the lock request")) return false;
+      update_exit_rows(false);
+      window->invoke_open_control_center(8);
+      screen.Settle(3);
+      const int previous_cancel = cancelled;
+      const int previous_disconnect = disconnected;
+      window->window().dispatch_key_press_repeat_event(key);
+      window->window().dispatch_key_release_event(key);
+      if (!Check(cancelled == previous_cancel && disconnected == previous_disconnect &&
+                     window->get_control_center_open(),
+                 "An activation held through lock failure must not fire on repeat or release")) return false;
+      screen.Key(key);
+      if (!Check(cancelled == previous_cancel + 1 && disconnected == previous_disconnect &&
+                     !window->get_control_center_open(),
+                 "The reopened exit page must focus Cancel by default")) return false;
+      window->invoke_open_control_center(8);
+      screen.Settle(3);
+      navigate(2);
+      window->window().dispatch_key_press_event(key);
+      if (!Check(disconnected == previous_disconnect, "Pressing alone must not disconnect")) return false;
+      window->window().dispatch_key_release_event(key);
+      if (!Check(disconnected == previous_disconnect + 1 && !window->get_control_center_open(),
+                 "Fresh keyboard confirmation must disconnect exactly once")) return false;
+    }
+  }
+
+  window->invoke_open_control_center(8);
+  screen.Settle(3);
+  const int previous_cancel = cancelled;
+  window->window().dispatch_key_press_event(slint::platform::key_codes::Return);
+  window->invoke_open_control_center(8);
+  window->window().dispatch_key_release_event(slint::platform::key_codes::Return);
+  if (!Check(cancelled == previous_cancel && window->get_control_center_open(),
+             "Reopening the same page must invalidate even an enabled row's held activation")) return false;
+  window->invoke_close_control_center();
+  screen.Settle(3);
+
+  crossdesk::DisconnectLockRequest retry;
+  const auto start = crossdesk::DisconnectLockRequest::Clock::time_point{};
+  window->on_center_command([&](int action, int) {
+    if (action == 3) {
+      ++lock;
+      retry.Begin(43, start);
+      update_exit_rows(true);
+    } else if (action == 90) {
+      ++disconnected;
+      window->invoke_close_control_center();
+    }
+  });
+  const slint::LogicalPosition disconnect_point({child_x, row_y + 68});
+  for (const bool timeout : {false, true}) {
+    update_exit_rows(false);
+    window->invoke_open_control_center(8);
+    screen.Settle(3);
+    navigate(3);
+    window->window().dispatch_pointer_move_event(disconnect_point);
+    window->window().dispatch_pointer_press_event(disconnect_point, slint::PointerEventButton::Left);
+    const int previous_lock = lock;
+    const int previous_disconnect = disconnected;
+    window->window().dispatch_key_press_event(slint::platform::key_codes::Return);
+    window->window().dispatch_key_release_event(slint::platform::key_codes::Return);
+    if (!Check(lock == previous_lock + 1 && window->get_disconnect_lock_pending() && retry.id != 0,
+               "Enter must retry the lock while the mouse holds Disconnect")) return false;
+    screen.Settle(3);
+    if (!timeout) retry.Complete(43, false, start + 1ms);
+    if (!Check(retry.TakeResult(timeout ? start + 10s : start + 1ms) == false,
+               "The lock retry must fail without disconnecting")) return false;
+    update_exit_rows(false);
+    window->invoke_open_control_center(8);
+    screen.Settle(3);
+    window->window().dispatch_pointer_release_event(disconnect_point, slint::PointerEventButton::Left);
+    if (!Check(disconnected == previous_disconnect && window->get_control_center_open(),
+               "A mouse press held across a failed retry must not disconnect")) return false;
+    screen.Click(child_x, row_y + 68);
+    if (!Check(disconnected == previous_disconnect + 1 && !window->get_control_center_open(),
+               "A fresh mouse click must disconnect exactly once")) return false;
+  }
+
+  const slint::LogicalPosition outside({float(width) / 2, 420});
+  const slint::LogicalPosition adjacent_row({child_x, row_y + 34});
+  for (const auto& destination : {adjacent_row, outside}) {
+    window->invoke_open_control_center(8);
+    screen.Settle(3);
+    const int previous_disconnect = disconnected;
+    window->window().dispatch_pointer_move_event(disconnect_point);
+    window->window().dispatch_pointer_press_event(disconnect_point, slint::PointerEventButton::Left);
+    window->window().dispatch_pointer_move_event(destination);
+    window->window().dispatch_pointer_move_event(disconnect_point);
+    window->window().dispatch_pointer_release_event(disconnect_point, slint::PointerEventButton::Left);
+    if (!Check(disconnected == previous_disconnect && window->get_control_center_open(),
+               "Dragging off Disconnect and back must cancel the press")) return false;
+    screen.Click(child_x, row_y + 68);
+    if (!Check(disconnected == previous_disconnect + 1 && !window->get_control_center_open(),
+               "A fresh click after dragging out must disconnect exactly once")) return false;
+  }
+
+  for (auto button : {slint::PointerEventButton::Left, slint::PointerEventButton::Right,
+                      slint::PointerEventButton::Middle}) {
+    window->invoke_open_control_center(0);
+    screen.Settle(3);
+    window->window().dispatch_pointer_scroll_event(outside, 0, -60);
+    window->window().dispatch_pointer_press_event(outside, button);
+    window->window().dispatch_pointer_release_event(outside, button);
+    screen.Settle(3);
+    if (!Check(!window->get_control_center_open(), "An outside gesture must dismiss on release")) return false;
+  }
+  if (!Check(down == 0 && up == 0 && keys == 0 && scroll == 0,
+             "Local menu input must not reach the peer")) return false;
+  screen.Click(float(width) / 2, 420);
+  return Check(down == 1 && up == 1, "The next video click must deliver a matching down and up");
+}
+
 bool VerifyWorkbenchPopups(RenderTestPlatform& platform) {
   auto main = CreateMainWindow();
   auto& screen = *platform.adapter;
@@ -153,14 +371,10 @@ bool VerifyWorkbenchPopups(RenderTestPlatform& platform) {
   screen.Click(width - 78, 56, 4);
   if (!Check(main->get_settings_open(), "Application menu must open settings on click")) return false;
   const float settings_y = (height - 446) / 2;
-  screen.Click(width / 2 + 87, settings_y + 76, 4);
-  if (!Check(main->get_settings_tab() == 1, "Settings tabs must switch without pointer movement")) return false;
-  screen.Click(width / 2 - 87, settings_y + 76, 4);
-  if (!Check(main->get_settings_tab() == 0, "Settings tabs must switch back immediately")) return false;
-  // The first row uses the same CompactComboBox as codec/capture settings.
+  // 原生设置页使用滚动分组；语言与编码下拉框仍须处理按住和取消。
   const int combo_x = int(width / 2 + 100);
-  const int combo_y = int(settings_y + 150);
-  const int popup_y = int(settings_y + 164);
+  const int combo_y = int(settings_y + 104);
+  const int popup_y = int(settings_y + 120);
   const auto combo_closed = screen.Region(combo_x - 35, popup_y + 2, 60, 60);
   screen.Click(combo_x, combo_y);
   if (!Check(screen.Region(combo_x - 35, popup_y + 2, 60, 60) != combo_closed,
@@ -173,7 +387,7 @@ bool VerifyWorkbenchPopups(RenderTestPlatform& platform) {
   if (!Check(main->get_language_index() == 1, "Settings dropdown must apply a selected row")) return false;
   // A session starting while a codec menu is open disables the setting.
   // Existing popup rows must not remain actionable after that transition.
-  const int codec_y = int(settings_y + 224);
+  const int codec_y = int(settings_y + 178);
   screen.Click(combo_x, codec_y);
   main->set_settings_session_active(true);
   screen.Settle();
@@ -184,13 +398,9 @@ bool VerifyWorkbenchPopups(RenderTestPlatform& platform) {
   screen.Click(width / 2 + 32, settings_y + 412);
   if (!Check(!main->get_settings_open(), "Settings Cancel must close the dialog immediately")) return false;
   screen.Click(width - 38, 20);
-  screen.Click(width - 78, 86, 4);
-  if (!Check(main->get_messages_open(), "Messages must open directly from the application menu")) return false;
-  screen.Key(slint::platform::key_codes::Escape);
-  if (!Check(!main->get_messages_open(), "Escape must dismiss Messages")) return false;
-  screen.Click(width - 38, 20);
-  screen.Click(width - 78, 132, 4);
-  if (!Check(main->get_about_open(), "About must open directly from the application menu")) return false;
+  screen.Click(width - 78, 101, 4);
+  if (!Check(main->get_about_open() && !main->get_messages_open(),
+             "The personal application menu must open About without an announcements entry")) return false;
   screen.Key(slint::platform::key_codes::Escape);
   return Check(!main->get_about_open(), "Escape must dismiss About");
 }
@@ -326,6 +536,8 @@ bool VerifyUpdateRecovery(RenderTestPlatform& platform) {
   const float height = main->get_minimum_window_height();
   main->window().set_size(slint::LogicalSize({width, height}));
   main->set_update_available(true);
+  if (!Check(!main->get_update_open(), "Silent check must leave update details closed")) return false;
+  main->set_update_open(true);
   main->set_update_install_available(true);
   main->set_latest_version("v2.0.0");
   int install_requests = 0, manual_downloads = 0;
@@ -421,5 +633,14 @@ int main() {
   if (!VerifyServerPanel(*backend)) return 4;
   if (!VerifyAutostartSettings(*backend)) return 5;
   if (!VerifyUpdateRecovery(*backend)) return 6;
+  {
+    auto stream = crossdesk::ui::StreamWindow::create();
+    if (!VerifyControlCenter(*backend, stream, 1024)) return 7;
+  }
+  {
+    auto display = crossdesk::ui::DisplayWindow::create();
+    display->set_control_enabled(true);
+    if (!VerifyControlCenter(*backend, display, 340)) return 8;
+  }
   std::cout << "Slint popup rendering and local input passed.\n";
 }

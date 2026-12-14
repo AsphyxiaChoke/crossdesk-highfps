@@ -94,3 +94,40 @@ Slint 1.19.1 合并计时器销毁、重绘和鼠标交接补丁后重新构建�
 - `scripts/test_windows.ps1`：补充或适配Windows 游戏鼠标与本地 Esc回归检查。
 - `progress.md`：追加本轮实施与验证记录。
 - 回滚点：`ee8d637b7e759a71d3cf9d1841025b61966ab563`。可用 `git switch -c rollback-c3 ee8d637b7e759a71d3cf9d1841025b61966ab563` 在独立分支恢复本轮之前的状态。
+
+## 2026-12-14 - Task: C4 主窗与分窗控制中心
+
+### What was done
+
+Windows 会话右上角打开控制中心，全屏时从顶边呼出。分窗按真实屏号独立全屏；菜单共用画质偏好、网络统计、仅观看、反向滚轮、系统快捷键、剪贴板与本次锁屏回调。按下后拖出、窗口失焦或锁屏结果变化时取消原操作。Windows 10 保留原生边框，菜单沿用应用主题。
+
+### Testing
+
+仓外 Release gui 编译、slint_stream_render_test、slint_popup_render_test、windows_stream_titlebar_test 通过，覆盖主窗与分窗、危险行拖出及跨态、输入隔离、Win32 全屏和标题栏。Slint 生成与 12 语种资源检查通过。跨系统与混合 DPI 留待实机验收。
+
+### Notes
+
+- `apps/desktop/src/gui/application/gui_application.cpp`：更新主窗与分窗控制中心相关的界面状态与交互。
+- `apps/desktop/src/gui/application/gui_application.h`：更新主窗与分窗控制中心相关的界面状态与交互。
+- `apps/desktop/src/gui/assets/localization/localization_data.h`：更新主窗与分窗控制中心相关的桌面翻译数据。
+- `apps/desktop/src/gui/features/settings/control_center_frame_rates.h`：接入主窗与分窗控制中心的control_center_frame_rates逻辑。
+- `apps/desktop/src/gui/runtime/disconnect_lock_policy.h`：接入主窗与分窗控制中心的disconnect_lock_policy逻辑。
+- `apps/desktop/src/gui/runtime/peer_event_handler.cpp`：更新主窗与分窗控制中心相关的连接事件处理。
+- `apps/desktop/src/gui/runtime/remote_session.h`：更新主窗与分窗控制中心相关的会话初始化和状态。
+- `apps/desktop/src/gui/ui/crossdesk_ui.slint`：更新主窗与分窗控制中心相关的界面组件导出。
+- `apps/desktop/src/gui/ui/stream_control_center.slint`：接入主窗与分窗控制中心的stream_control_center逻辑。
+- `apps/desktop/src/gui/ui/stream_window.slint`：更新主窗与分窗控制中心相关的会话窗口控件。
+- `apps/desktop/src/gui/ui/ui_localization.h`：更新主窗与分窗控制中心相关的界面文本绑定。
+- `apps/desktop/src/platform/windows/gui/stream_titlebar.cpp`：接入主窗与分窗控制中心的stream_titlebar逻辑。
+- `apps/desktop/src/platform/windows/gui/window_fullscreen_shortcut.cpp`：接入主窗与分窗控制中心的window_fullscreen_shortcut逻辑。
+- `apps/desktop/src/platform/windows/gui/window_fullscreen_shortcut.h`：接入主窗与分窗控制中心的window_fullscreen_shortcut逻辑。
+- `apps/desktop/tests/slint_popup_render_test.cpp`：补充或适配主窗与分窗控制中心回归检查。
+- `apps/desktop/tests/slint_stream_render_test.cpp`：补充或适配主窗与分窗控制中心回归检查。
+- `apps/desktop/tests/slint_ui_smoke_test.cpp`：补充或适配主窗与分窗控制中心回归检查。
+- `apps/desktop/tests/windows_stream_titlebar_test.cpp`：补充或适配主窗与分窗控制中心回归检查。
+- `apps/desktop/xmake/targets.lua`：更新主窗与分窗控制中心相关的构建与测试目标。
+- `docs/Windows自用版同步与验收.md`：更新主窗与分窗控制中心相关的使用说明与验收条件。
+- `localization/catalog.json`：更新主窗与分窗控制中心相关的翻译目录与平台映射。
+- `scripts/test_windows.ps1`：补充或适配主窗与分窗控制中心回归检查。
+- `progress.md`：追加本轮实施与验证记录。
+- 回滚点：`5a1558299fa051af7008a6e70a9bc7b3cffb4b75`。可用 `git switch -c rollback-c4 5a1558299fa051af7008a6e70a9bc7b3cffb4b75` 在独立分支恢复本轮之前的状态。

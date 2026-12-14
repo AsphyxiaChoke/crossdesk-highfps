@@ -19,7 +19,8 @@ class WindowFullscreenShortcut {
  public:
   ~WindowFullscreenShortcut();
   bool Start(std::function<bool(HWND)> request,
-             std::function<void(const MSG&)> observe_release = {});
+             std::function<void(const MSG&)> observe_release = {},
+             std::function<bool(HWND)> next_display = {});
   void SetDeskHubCapsLockHandler(std::function<bool(HWND, bool, bool)> handler);
   void SetKeyboardWakeup(std::function<void()> wake) { keyboard_wakeup_ = std::move(wake); }
   bool InProgress(HWND window) const {
@@ -34,6 +35,8 @@ class WindowFullscreenShortcut {
   HHOOK hook_ = nullptr;
   HWND target_ = nullptr;
   WindowsFullscreenShortcut shortcut_;
+  WindowsFullscreenShortcut next_display_shortcut_{VK_RIGHT};
+  std::function<bool(HWND)> next_display_;
   std::function<bool(HWND)> request_;
   std::function<void(const MSG&)> observe_release_;
   std::function<bool(HWND, bool, bool)> deskhub_caps_lock_;

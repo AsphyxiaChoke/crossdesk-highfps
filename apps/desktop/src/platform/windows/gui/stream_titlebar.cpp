@@ -74,6 +74,21 @@ void ApplyTitlebarTheme(HWND window, const auto& stream, bool multiple_displays)
   theme.set_high_contrast(high_contrast);
   const auto scheme = stream.template global<ui::UiTheme>().get_color_scheme();
   const bool dark = ApplyCaptionAppearance(window, scheme, high_contrast);
+  const auto& menu = stream.template global<ui::ControlCenterTheme>();
+  menu.set_surface(ToColor(high_contrast ? GetSysColor(COLOR_MENU)
+                                        : dark ? RGB(32, 37, 44) : RGB(255, 255, 255)));
+  menu.set_text(ToColor(high_contrast ? GetSysColor(COLOR_MENUTEXT)
+                                     : dark ? RGB(238, 242, 246) : RGB(23, 32, 51)));
+  menu.set_secondary(ToColor(high_contrast ? GetSysColor(COLOR_MENUTEXT)
+                                          : dark ? RGB(170, 180, 192) : RGB(102, 112, 133)));
+  menu.set_border(ToColor(high_contrast ? GetSysColor(COLOR_WINDOWFRAME)
+                                       : dark ? RGB(59, 69, 81) : RGB(225, 230, 238)));
+  menu.set_danger(ToColor(high_contrast ? GetSysColor(COLOR_MENUTEXT)
+                                       : dark ? RGB(255, 139, 128) : RGB(180, 35, 24)));
+  menu.set_selection(ToColor(high_contrast ? GetSysColor(COLOR_HIGHLIGHT)
+                                            : dark ? RGB(58, 71, 91) : RGB(232, 239, 248)));
+  menu.set_selection_text(ToColor(high_contrast ? GetSysColor(COLOR_HIGHLIGHTTEXT)
+                                                 : dark ? RGB(238, 242, 246) : RGB(23, 32, 51)));
   if (high_contrast) {
     theme.set_active_background(ToColor(GetSysColor(COLOR_ACTIVECAPTION)));
     theme.set_active_text(ToColor(GetSysColor(COLOR_CAPTIONTEXT)));
@@ -145,10 +160,20 @@ bool UpdateFrame(HWND window, const auto& stream, auto& bar) {
   const DWORD style = GetWindowLongW(window, GWL_STYLE);
   const DWORD frame_style = style & (WS_CAPTION | WS_THICKFRAME | WS_MAXIMIZE);
   const UINT dpi = GetDpiForWindow(window);
-  if (dpi == bar.dpi && frame_style == bar.frame_style) return true;
+  // 全屏不缓存标题栏几何；还原后重新读取 DWM 按钮的位置。
+  if ((style & WS_CAPTION) != WS_CAPTION) {
+    if (bar.height == 0) return true;
+    MARGINS margins{};
+    if (FAILED(DwmExtendFrameIntoClientArea(window, &margins))) return false;
+    bar.height = 0;
+    bar.dpi = 0;
+    return true;
+  }
+  const float scale = stream.window().scale_factor();
+  const bool scale_matches = std::abs(scale - dpi / 96.0f) < 0.01f;
+  if (dpi == bar.dpi && frame_style == bar.frame_style && scale_matches) return true;
   RECT frame{};
-  if ((style & WS_CAPTION) == WS_CAPTION &&
-      !AdjustWindowRectExForDpi(&frame, style, FALSE,
+  if (!AdjustWindowRectExForDpi(&frame, style, FALSE,
                                 GetWindowLongW(window, GWL_EXSTYLE) & ~kCaptionEdge, dpi))
     return false;
   // Winit extends the client to the window top when restored and to the work
@@ -157,18 +182,26 @@ bool UpdateFrame(HWND window, const auto& stream, auto& bar) {
   MARGINS margins{0, 0, height, 0};
   if (FAILED(DwmExtendFrameIntoClientArea(window, &margins))) return false;
   bar.height = height;
-  bar.dpi = dpi;
-  bar.frame_style = frame_style;
-  const float scale = stream.window().scale_factor();
+  if (!scale_matches) {
+    bar.dpi = 0;
+    return true;
+  }
   stream.set_windows_caption_height(height / scale);
   RECT buttons{}, outer{}, client{};
   POINT origin{};
   if (height && SUCCEEDED(DwmGetWindowAttribute(window, DWMWA_CAPTION_BUTTON_BOUNDS,
                                                &buttons, sizeof(buttons))) &&
-      buttons.right > buttons.left && GetWindowRect(window, &outer) &&
+      buttons.right > buttons.left && buttons.bottom > buttons.top && GetWindowRect(window, &outer) &&
       GetClientRect(window, &client) && ClientToScreen(window, &origin)) {
-    stream.set_windows_buttons_width((origin.x + client.right - outer.left - buttons.left) / scale);
+    const int reserved = origin.x + client.right - outer.left - buttons.left;
+    if (reserved > 0 && reserved <= client.right) {
+      stream.set_windows_buttons_width(reserved / scale);
+      bar.dpi = dpi;
+      bar.frame_style = frame_style;
+      return true;
+    }
   }
+  bar.dpi = 0;  // DWM/Slint 尚未同步到新布局时，下次轮询重测。
   return true;
 }
 
@@ -194,17 +227,23 @@ LRESULT HitTest(HWND window, const auto& stream, const auto& bar,
     if (PtInRect(&info.rgrect[5], screen)) return HTCLOSE;
   }
   if (!IsZoomed(window)) {
-    const int padding = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, bar.dpi);
-    const int x = GetSystemMetricsForDpi(SM_CXSIZEFRAME, bar.dpi) + padding;
-    const int y = GetSystemMetricsForDpi(SM_CYSIZEFRAME, bar.dpi) + padding;
+    const UINT dpi = GetDpiForWindow(window);
+    const int padding = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+    const int x = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + padding;
+    const int y = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + padding;
     const bool left = point.x < x, right = point.x >= client.right - x;
     if (point.y < y) return left ? HTTOPLEFT : right ? HTTOPRIGHT : HTTOP;
     if (point.y >= client.bottom - y) return left ? HTBOTTOMLEFT : right ? HTBOTTOMRIGHT : HTBOTTOM;
     if (left) return HTLEFT;
     if (right) return HTRIGHT;
   }
-  if (point.y < bar.height && point.x >= std::ceil(stream.get_windows_tabs_width() * scale))
-    return HTCAPTION;
+  if (point.y < bar.height) {
+    // 右侧操作与 DWM 按钮采用同一逻辑到物理像素比例。
+    if (point.x >= std::floor(stream.get_windows_right_start() * scale) &&
+        point.x < std::ceil(stream.get_windows_right_end() * scale)) return HTCLIENT;
+    if (stream.get_control_center_open()) return HTCLIENT;
+    if (point.x >= std::ceil(stream.get_windows_tabs_width() * scale)) return HTCAPTION;
+  }
   return HTCLIENT;
 }
 
@@ -300,6 +339,9 @@ template <typename Window>
 void ConfigureWindowsNativeTitlebar(const slint::ComponentHandle<Window>& component) {
   const HWND window = component->window().win32_hwnd();
   if (!window) return;
+  if constexpr (requires { component->get_control_center_enabled(); }) {
+    if (component->get_control_center_enabled()) ApplyTitlebarTheme(window, *component, false);
+  }
   const auto scheme = component->template global<ui::UiTheme>().get_color_scheme();
   DWORD_PTR previous = 0;
   const bool installed = GetWindowSubclass(window, NativeCaptionProc, kTitlebarSubclassId, &previous);

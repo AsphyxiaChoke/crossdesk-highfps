@@ -136,6 +136,12 @@ private:
   void SyncStreamDisplayTabs(StreamView& view, bool connected);
   void SyncDisplayWindows(StreamView& view);
   void BindDisplayWindowInput(StreamView& view, int slot);
+#if defined(_WIN32)
+  void SyncControlCenter(StreamView& view, bool immediate = false);
+  void OnControlCenterCommand(StreamView& view, int slot, int action, int value);
+  bool NextControlCenterDisplay(StreamView& view, int slot);
+  void UpdateNextDisplayShortcuts(StreamView& view, bool capture_starting = false);
+#endif
   bool SwitchStreamDisplay(StreamView& view, int slot);
   void SyncSessionUnlock(StreamView& view);
   void SyncStreamCursor(StreamView& view);
@@ -224,7 +230,7 @@ private:
   void ConnectFromUi(const std::string &remote_id, bool view_only);
   void SetSessionViewOnly(const std::shared_ptr<RemoteSession>& session, bool view_only);
   void DisconnectSession(const std::string &remote_id);
-  void RequestDisconnectLock(StreamView& view);
+  void RequestDisconnectLock(StreamView& view, int slot = -1);
   uint32_t next_disconnect_lock_request_ = 0;
   void CloseDisconnectedSessions();
   void ResetPointerMotion();
