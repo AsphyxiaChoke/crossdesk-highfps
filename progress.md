@@ -214,3 +214,47 @@ Windows 从 https://8.138.201.116/crossdesk-releases/version.json 检查当前�
 - `scripts/test_windows.ps1`：补充或适配自建 OTA 与关于页更新回归检查。
 - `progress.md`：追加本轮实施与验证记录。
 - 回滚点：`562312cad9a6fd1ef6369c2f4b4f64a807e0a01c`。可用 `git switch -c rollback-c6 562312cad9a6fd1ef6369c2f4b4f64a807e0a01c` 在独立分支恢复本轮之前的状态。
+
+## 2026-12-14 - Task: C7 静默原位升级与自建发布器
+
+### What was done
+
+安装版用 /S /CROSSDESK_OTA 和 /OTA_HANDOFF 接力，/D= 置于最后且不加引号。校验注册表、安装路径、旧进程和服务状态，保留多语安装、直接注册服务和手动修复。覆盖前取消时对先前运行的服务恢复并核对状态。用 scripts/publish_ota_release.py --dry-run 对独立渠道校验负载，优先使用系统安装的 7-Zip。
+
+### Testing
+
+仓外 x64 Release 主程序与服务编译通过，NSIS 3.11 /PPO 和实际打包通过；安装与卸载均有 12 张语言表。独立非安装测试验证空闲、其他目录同名、同目录运行中、已退出仍持句柄四种进程情形。7-Zip 26.02 验证真实安装包与离线清单 1.7.10 / 20261214.1 通过；发布器单测 16/16，翻译检查通过。实际升级和服务恢复待隔离虚拟机验收。
+
+### Notes
+
+- `apps/desktop/resources/windows/version_info.rcinc`：接入静默原位升级与自建发布器的version_info逻辑。
+- `apps/desktop/scripts/windows/installer_languages.nsh`：接入静默原位升级与自建发布器的installer_languages逻辑。
+- `apps/desktop/scripts/windows/nsis_script.nsi`：接入静默原位升级与自建发布器的nsis_script逻辑。
+- `apps/desktop/scripts/windows/pkg.ps1`：接入静默原位升级与自建发布器的pkg逻辑。
+- `apps/desktop/scripts/windows/pkg_x64.ps1`：接入静默原位升级与自建发布器的pkg_x64逻辑。
+- `apps/desktop/src/platform/windows/service/session_helper_shared.h`：接入静默原位升级与自建发布器的session_helper_shared逻辑。
+- `docs/UPDATER.md`：接入静默原位升级与自建发布器的UPDATER逻辑。
+- `docs/Windows自用版同步与验收.md`：更新静默原位升级与自建发布器相关的使用说明与验收条件。
+- `localization/catalog.json`：更新静默原位升级与自建发布器相关的翻译目录与平台映射。
+- `scripts/publish_ota_release.ps1`：接入静默原位升级与自建发布器的publish_ota_release逻辑。
+- `scripts/publish_ota_release.py`：接入静默原位升级与自建发布器的publish_ota_release逻辑。
+- `scripts/test_publish_ota_release.py`：补充或适配静默原位升级与自建发布器回归检查。
+- `progress.md`：追加本轮实施与验证记录。
+- 回滚点：`c31633cf58521df0c428092697ec8ee61933a686`。可用 `git switch -c rollback-c7 c31633cf58521df0c428092697ec8ee61933a686` 在独立分支恢复本轮之前的状态。
+
+## 2026-12-14 - Task: C7 手动服务升级恢复复核
+
+### What was done
+
+OTA 覆盖成功后，对原先在运行的手动服务执行启动、等待运行和版本检查；手动关闭的服务保持关闭，无人值守走原有宿主检查。
+
+### Testing
+
+NSIS 3.11 /PPO 通过；仓外隔离夹具直接提取安装器的条件分支，替换 SCM 和服务命令，手动开关、启动失败、状态超时、校验失败与无人值守分流共 7/7 通过，失败正确返回 42。真实服务重启待虚拟机验收。
+
+### Notes
+
+- `apps/desktop/scripts/windows/nsis_script.nsi`：手动服务在原位升级后恢复原运行状态并核对构建号。
+- `docs/Windows自用版同步与验收.md`：追加手动服务与无人值守的区别。
+- `progress.md`：追加手动服务恢复分支的验证记录。
+- 回滚点：`c31633cf58521df0c428092697ec8ee61933a686`（C7 之前）。

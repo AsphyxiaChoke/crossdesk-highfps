@@ -12,7 +12,7 @@
 #include <cstdint>
 #include <string>
 
-#include "secure_desktop_cursor_state.h"
+#include "../screen_capturer/secure_desktop_cursor_state.h"
 
 namespace crossdesk {
 
