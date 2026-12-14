@@ -131,3 +131,40 @@ Windows 会话右上角打开控制中心，全屏时从顶边呼出。分窗按
 - `scripts/test_windows.ps1`：补充或适配主窗与分窗控制中心回归检查。
 - `progress.md`：追加本轮实施与验证记录。
 - 回滚点：`5a1558299fa051af7008a6e70a9bc7b3cffb4b75`。可用 `git switch -c rollback-c4 5a1558299fa051af7008a6e70a9bc7b3cffb4b75` 在独立分支恢复本轮之前的状态。
+
+## 2026-12-14 - Task: C5 Windows 锁屏等待与自动隐私恢复
+
+### What was done
+
+首位合格控制者在登录界面等待，回到普通桌面后按当前权限和初始偏好只消费一次。取消、急停、断开、第二控制者和同代重连均不能重新激活。宿主保留原端点编号和音频文件分流，单独记录隐私代次；列表、显式命令和显示确认按序处理，收件箱排空后提交。关闭实体屏时延后普通桌面帧，安全桌面可操作。
+
+### Testing
+
+仓外 x64 Release remote_privacy_preferences_test 编译运行通过，覆盖控制器顺序、过期列表、附着、排空提交、Android 显式开启、急停、初始偏好与首帧屏障；gui 和 crossdesk_service 构建通过。核对 58378cca 的两处防假超时代码保留。真实管道、锁屏、自动解锁和实体屏恢复待实机验证。
+
+### Notes
+
+- `apps/desktop/src/gui/application/gui_application.cpp`：更新Windows 锁屏等待与自动隐私恢复相关的界面状态与交互。
+- `apps/desktop/src/gui/features/devices/session_device_manager.cpp`：接入Windows 锁屏等待与自动隐私恢复的session_device_manager逻辑。
+- `apps/desktop/src/gui/runtime/connection_runtime.cpp`：更新Windows 锁屏等待与自动隐私恢复相关的会话建立与清理。
+- `apps/desktop/src/gui/runtime/gui_runtime.h`：更新Windows 锁屏等待与自动隐私恢复相关的运行时状态与接线。
+- `apps/desktop/src/gui/runtime/local_host_status.h`：接入Windows 锁屏等待与自动隐私恢复的local_host_status逻辑。
+- `apps/desktop/src/gui/runtime/peer_event_handler.cpp`：更新Windows 锁屏等待与自动隐私恢复相关的连接事件处理。
+- `apps/desktop/src/gui/runtime/peer_event_handler.h`：更新Windows 锁屏等待与自动隐私恢复相关的连接事件处理。
+- `apps/desktop/src/gui/runtime/privacy_preference_request.h`：接入Windows 锁屏等待与自动隐私恢复的privacy_preference_request逻辑。
+- `apps/desktop/src/gui/runtime/privacy_runtime.cpp`：接入Windows 锁屏等待与自动隐私恢复的privacy_runtime逻辑。
+- `apps/desktop/src/gui/runtime/privacy_session_policy.h`：接入Windows 锁屏等待与自动隐私恢复的privacy_session_policy逻辑。
+- `apps/desktop/src/platform/windows/gui/application/local_host_application.cpp`：更新Windows 锁屏等待与自动隐私恢复相关的本机宿主消息。
+- `apps/desktop/src/platform/windows/gui/runtime/windows_service_runtime.cpp`：接入Windows 锁屏等待与自动隐私恢复的windows_service_runtime逻辑。
+- `apps/desktop/src/platform/windows/service/local_host_attachment.h`：接入Windows 锁屏等待与自动隐私恢复的local_host_attachment逻辑。
+- `apps/desktop/src/platform/windows/service/local_host_channel.cpp`：接入Windows 锁屏等待与自动隐私恢复的local_host_channel逻辑。
+- `apps/desktop/src/platform/windows/service/local_host_channel.h`：接入Windows 锁屏等待与自动隐私恢复的local_host_channel逻辑。
+- `apps/desktop/src/platform/windows/service/service_query_worker.h`：接入Windows 锁屏等待与自动隐私恢复的service_query_worker逻辑。
+- `apps/desktop/src/privacy/privacy_controller.cpp`：接入Windows 锁屏等待与自动隐私恢复的privacy_controller逻辑。
+- `apps/desktop/src/privacy/privacy_controller.h`：接入Windows 锁屏等待与自动隐私恢复的privacy_controller逻辑。
+- `apps/desktop/tests/remote_privacy_preferences_test.cpp`：补充或适配Windows 锁屏等待与自动隐私恢复回归检查。
+- `apps/desktop/xmake/targets.lua`：更新Windows 锁屏等待与自动隐私恢复相关的构建与测试目标。
+- `docs/Windows自用版同步与验收.md`：更新Windows 锁屏等待与自动隐私恢复相关的使用说明与验收条件。
+- `scripts/test_windows.ps1`：补充或适配Windows 锁屏等待与自动隐私恢复回归检查。
+- `progress.md`：追加本轮实施与验证记录。
+- 回滚点：`069bc1d85427991a15cd725937d84b253e2364bd`。可用 `git switch -c rollback-c5 069bc1d85427991a15cd725937d84b253e2364bd` 在独立分支恢复本轮之前的状态。

@@ -430,17 +430,21 @@ void PeerEventHandler::OnConnectionStatus(MiniRtcConnectionStatus status,
 void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
                                                 const char* user_id,
                                                 const size_t user_id_size,
-                                                void* user_data, int64_t connected_at) {
+                                                void* user_data, int64_t connected_at,
+                                                uint64_t transport_epoch,
+                                                uint64_t automatic_attachment) {
   auto* handler = static_cast<PeerEventHandler*>(user_data);
   if (!handler) return;
   auto callback = handler->EnterCallback();
   if (!callback) return;
-  handler->ProcessConnectionStatus(status, handler->ConnectionKey(user_id, user_id_size), connected_at);
+  handler->ProcessConnectionStatus(status, handler->ConnectionKey(user_id, user_id_size),
+                                   connected_at, transport_epoch, automatic_attachment);
 }
 
 void PeerEventHandler::ProcessConnectionStatus(MiniRtcConnectionStatus status,
                                                 const std::string& remote_id,
-                                                int64_t connected_at) {
+                                                int64_t connected_at, uint64_t transport_epoch,
+                                                uint64_t automatic_attachment) {
   auto* handler = this;
   auto* runtime = &owner_;
   const bool disconnected = status == MiniRtcConnectionDisconnected ||
@@ -486,19 +490,29 @@ void PeerEventHandler::ProcessConnectionStatus(MiniRtcConnectionStatus status,
         // Keep early host info across negotiation callbacks. A new negotiation
         // for an admitted ID must discard the previous session's capabilities.
         auto& info = runtime->local_controller_info_[remote_id];
-        if (info.contains("epoch")) info.clear();
+        if (info.contains("epoch")) {
+          info.clear();
+          runtime->PublishLocalHostControllersLocked();
+        }
       } else if (status == MiniRtcConnectionConnected) {
         auto& info = runtime->local_controller_info_[remote_id];
         if (!info.contains("epoch")) {
-          info["epoch"] = handler->endpoint_epoch_ ? handler->endpoint_epoch_ : ++runtime->next_controller_epoch_;
+          // MiniRTC 的端点编号在宿主重启后从头计数，隐私接管另记跨进程单调代次。
+          const auto privacy_epoch = ++runtime->next_controller_epoch_;
+          info["epoch"] = handler->endpoint_epoch_ ? handler->endpoint_epoch_ : privacy_epoch;
+          info["privacy_epoch"] = privacy_epoch;
           LOG_INFO("ID admission owner=host epoch={}", info["epoch"].get<uint64_t>());
           info["connected_at"] = connected_at;
+          // 自动机会属于建立真实 RTC 时正在附着的前端，而非延迟处理的通知。
+          info["privacy_attachment"] = runtime->local_host_ ? runtime->local_host_->Attachment() : 0;
+          runtime->PublishLocalHostControllersLocked();
         }
       } else if (disconnected) {
         if (auto entry = runtime->local_controller_info_.find(remote_id);
             entry != runtime->local_controller_info_.end() && runtime->local_host_)
           runtime->local_host_->ReportPayload(remote_id, entry->second.value("epoch", uint64_t{0}), "host");
-        runtime->local_controller_info_.erase(remote_id);
+        if (runtime->local_controller_info_.erase(remote_id))
+          runtime->PublishLocalHostControllersLocked();
       }
     }
 #endif
@@ -683,14 +697,27 @@ void PeerEventHandler::ProcessConnectionStatus(MiniRtcConnectionStatus status,
           handler->RecordIncomingConnection(remote_id, connected_at);
         }
         runtime->disconnect_lock_.Connected(remote_id);
-        // Local privacy requires explicit desktop capability. Host info may
-        // arrive before Connected; consume that saved capability here.
-        const bool automatic_enable = runtime->privacy_sessions_.Connected(
-            remote_id, runtime->config_center_->IsEnablePrivacyScreen());
-        runtime->ApplyPrivacyAdmission(automatic_enable);
+        // HostInfo 可能先于 Connected 到达；接纳会话后才应用缓存的能力。
+        runtime->privacy_sessions_.Connected(
+            remote_id,
+#ifdef _WIN32
+            !runtime->unattended_host_ && (!transport_epoch ||
+                runtime->privacy_sessions_.ObserveMirroredTransport(
+                    remote_id, transport_epoch, automatic_attachment,
+                    runtime->local_host_ ? runtime->local_host_->Attachment() : 0)),
+            runtime->config_center_->IsEnablePrivacyScreen()
+#else
+            runtime->config_center_->IsEnablePrivacyScreen()
+#endif
+        );
+        runtime->ApplyPrivacyAdmission();
       }
       if (status != MiniRtcConnectionConnected &&
           runtime->controller_connection_epochs_.erase(remote_id)) {
+        runtime->privacy_sessions_.Disconnected(remote_id);
+#ifdef _WIN32
+        runtime->ForgetPrivacyConnection(remote_id);
+#endif
         runtime->cursor_image_controllers_.erase(remote_id);
         runtime->controller_display_windows_.erase(remote_id);
       }

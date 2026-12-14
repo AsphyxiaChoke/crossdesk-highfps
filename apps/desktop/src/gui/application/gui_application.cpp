@@ -4064,6 +4064,11 @@ void GuiApplication::Tick() {
   HandleConnectionStatusChange();
   HandlePendingPresenceProbe();
   HandlePresenceProbeTimeout();
+  HandleWindowsServiceIntegration();
+#ifdef _WIN32
+  // 隐私裁决前先处理上一轮界面更新期间到达的撤销、断开和能力变化。
+  if (local_host_ && local_host_->HasPendingInput()) TickLocalHost();
+#endif
   HandlePrivacy();
   if (privacy_settings_changed_) {
     for (const auto& window : {ui_->main})
@@ -4071,7 +4076,6 @@ void GuiApplication::Tick() {
     privacy_settings_changed_ = false;
   }
   HandleScreenLock();
-  HandleWindowsServiceIntegration();
 #if (defined(__linux__) && !defined(__OHOS__)) && !defined(__APPLE__)
   SyncXWaylandWindowActivation();
 #else

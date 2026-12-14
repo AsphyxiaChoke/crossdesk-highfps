@@ -99,72 +99,101 @@ bool GuiRuntime::ForwardUserSessionData(const std::string& id,
       type == static_cast<int>(ControlType::privacy_command);
   const bool audio = type == static_cast<int>(ControlType::audio_capture) &&
       action.contains("audio_capture") && action.at("audio_capture").is_boolean();
-  uint64_t epoch = 0;
-  int64_t connected_at = 0;
-  {
-    std::lock_guard lock(local_host_state_mutex_);
-    const auto found = local_controller_info_.find(id);
-    if (found == local_controller_info_.end()) return user_stream || user_control;
-    // Android can request audio while admission is pending. Keep only the
-    // listening preference; the GUI receives it once this session is admitted.
-    const bool admitted = found->second.contains("epoch");
-    if (admitted && !trusted) return true;
-    if (audio) found->second["legacy_audio"] = action.at("audio_capture");
-    if (!admitted) {
-      // The first status snapshot after admission will carry this metadata.
-      // Commands and user data must not reach the GUI before then.
-      if (host_info) found->second["host_info"] = std::move(action);
-      return user_stream || user_control;
-    }
-    epoch = found->second.at("epoch");
-    connected_at = found->second.value("connected_at", int64_t{0});
-    if (host_info) found->second["host_info"] = action;
-    if (preview) found->second["preview"] = action;
+  std::unique_lock lock(local_host_state_mutex_);
+  const auto found = local_controller_info_.find(id);
+  if (found == local_controller_info_.end()) return user_stream || user_control;
+  // 接纳前只保存能力和音频偏好，禁止转发控制命令。
+  const bool admitted = found->second.contains("epoch");
+  if (admitted && !trusted) return true;
+  if (audio) found->second["legacy_audio"] = action.at("audio_capture");
+  if (host_info && found->second.value("host_info", Json{}) != action) {
+    found->second["host_info"] = action;
+    if (admitted) PublishLocalHostControllersLocked();
   }
-  if (local_gui_ready_ && local_host_ &&
-      (user_stream || user_control || host_info || preview || audio)) {
-    // IPC uses the native label; the Web alias belongs to the SCTP boundary.
+  if (!admitted) return user_stream || user_control;
+  if (preview) found->second["preview"] = action;
+  const auto attachment = local_host_ ? local_host_->Attachment() : 0;
+  if (local_gui_ready_ && attachment && (user_stream || user_control || preview || audio)) {
+    // 新附着先同步所有控制端，避免单条数据自行建立不完整的镜像。
+    if (local_controller_snapshot_attachment_ != attachment) PublishLocalHostControllersLocked();
     const auto& forwarded_stream = stream == kWebControlStream ? control_data_label_ : stream;
-    if (!local_host_->Send({{"op", "data"}, {"id", id}, {"epoch", epoch},
-        {"connected_at", connected_at}, {"stream", forwarded_stream},
-        {"bytes", Json::binary(std::vector<uint8_t>(data, data + size))}})) {
+    Json packet{{"op", "data"}, {"id", id}, {"epoch", found->second.at("epoch")},
+                {"stream", forwarded_stream},
+                {"bytes", Json::binary(std::vector<uint8_t>(data, data + size))}};
+    if (type == static_cast<int>(ControlType::privacy_command)) {
+      packet["controller_sequence"] = ++next_local_controller_sequence_;
+    } else {
+      // 文件和音频管道可能等待流量回落，不阻塞控制状态采样。
+      lock.unlock();
+    }
+    if (!local_host_->Send(packet, attachment)) {
+      if (lock.owns_lock()) lock.unlock();
       if (auto failure = RelayFailure(stream, data, size)) {
         const auto& [label, response] = *failure;
         SendControllerData(id, response.data(), response.size(), label.c_str());
         return true;
       }
-      LOG_WARN(
-          "Cannot forward user-session data on {}; reconnecting local frontend",
-          stream);
-      local_gui_ready_ = false;
-      // Reset the mirrored sessions so an incomplete reliable stream fails
-      // explicitly. Never fall through to file/clipboard handling as SYSTEM.
-      local_host_->Reconnect();
+      if (LocalHostAttachment::Matches(attachment, local_host_->Attachment())) {
+        LOG_WARN("Cannot forward user-session data on {}; reconnecting local frontend", stream);
+        local_host_->Reconnect(attachment);
+      }
     }
   }
   return user_stream || user_control;
 }
 
-void GuiRuntime::PublishLocalHostStatus() {
-  if (!local_host_ || !local_gui_ready_) return;
+Json GuiRuntime::SampleLocalHostControllersLocked(uint64_t attachment) {
   Json controllers = Json::object();
-  for (const auto& id : ConnectedControllers()) {
-    if (!IsAuthorizedController(id)) continue;
-    Json info;
-    {
-      std::lock_guard lock(local_host_state_mutex_);
-      const auto found = local_controller_info_.find(id);
-      if (found == local_controller_info_.end() || !found->second.contains("epoch")) continue;
-      info = found->second;
-    }
-    if (auto device = VerifiedController(id)) info["verified"] = DeviceInfo(*device);
+  for (const auto& [id, source] : local_controller_info_) {
+    if (!source.contains("epoch") || !TrustedControllerAllowed(id)) continue;
+    auto info = source;
+    info["privacy_automatic"] = LocalHostAttachment::Matches(
+        info.value("privacy_attachment", uint64_t{0}), attachment);
+    info.erase("privacy_attachment");
+    if (const auto device = VerifiedController(id)) info["verified"] = DeviceInfo(*device);
     controllers[id] = std::move(info);
   }
+  return controllers;
+}
+
+void GuiRuntime::UpdateHostDisplayBarrierLocked(const Json& controllers, uint64_t sequence) {
+  if (controllers.size() == 1) {
+    const auto only = controllers.begin();
+    if (only->value("privacy_automatic", false) && !PrivacySessionPolicy::IsWebController(only.key())) {
+      host_display_barrier_deadline_ = SDL_GetTicks() + 10000;
+      host_display_barrier_sequence_ = sequence;
+      return;
+    }
+  }
+  host_display_barrier_sequence_ = 0;
+  host_display_barrier_deadline_ = 0;
+}
+
+void GuiRuntime::PublishLocalHostControllersLocked() {
+  if (!local_host_ || !local_gui_ready_) return;
+  const auto attachment = local_host_->Attachment();
+  if (!attachment) return;
+  auto controllers = SampleLocalHostControllersLocked(attachment);
+  const auto sequence = ++next_local_controller_sequence_;
+  UpdateHostDisplayBarrierLocked(controllers, sequence);
+  if (local_host_->Send({{"op", "controllers"}, {"controllers", std::move(controllers)},
+                         {"controller_sequence", sequence}}, attachment)) {
+    local_controller_snapshot_attachment_ = attachment;
+  } else {
+    local_host_->Reconnect(attachment);
+  }
+}
+
+void GuiRuntime::PublishLocalHostStatus() {
+  if (!local_host_ || !local_gui_ready_) return;
+  const auto attachment = local_host_->Attachment();
+  if (!attachment) return;
   bool password_pending = false;
   {
     std::lock_guard lock(password_change_mutex_);
     password_pending = password_change_pending_ || credential_recovery_in_progress_;
   }
+  const auto capture_tick = host_capture_tick_.load();
   Json status{{"op", "status"}, {"online", signal_connected_.load()},
       {"server_restarting", signal_status_ == MiniRtcSignalServerRestarting},
       {"server_key", config_center_->ActiveServer().Key()},
@@ -173,9 +202,7 @@ void GuiRuntime::PublishLocalHostStatus() {
       {"server_switching", server_switching_.load()},
       {"tls_error", signal_status_ == MiniRtcSignalTlsCertError},
       {"identity", server_switching_ ? std::string{} : settings_.ActiveIdentity()}, {"self_hosted", config_center_->IsSelfHosted()},
-      {"controllers", std::move(controllers)},
-      {"capture", screen_capturer_is_started_ && host_capture_tick_ != 0 &&
-                  SDL_GetTicks() - host_capture_tick_.load() < 2000},
+      {"capture", screen_capturer_is_started_ && capture_tick != 0 && SDL_GetTicks() - capture_tick < 2000},
       {"privacy_virtual_frame", privacy_.DisplayOffFrameTime()},
       {"cursor_owned", devices_.OwnsNativeCursor()},
       {"password_pending", password_pending || settings_.HasPendingPasswordChange()}, {"identity_rejected", CanRegisterDevice()}};
@@ -201,12 +228,23 @@ void GuiRuntime::PublishLocalHostStatus() {
     if (trusted_devices_)
       for (const auto& device : trusted_devices_->List()) trusted.push_back(DeviceInfo(device));
   }
+  std::lock_guard lock(local_host_state_mutex_);
+  status["controllers"] = SampleLocalHostControllersLocked(attachment);
   for (const char* field : {"config", "trusted", "controllers"}) {
     if (status.contains(field) && local_host_status_.values.contains(field) &&
         status.at(field) == local_host_status_.values.at(field)) status.erase(field);
   }
-  if (local_host_->Send(status)) local_host_status_.values.update(status);
-  else if (refresh_profile) local_host_profile_dirty_ = true;
+  if (status.contains("controllers")) {
+    const auto sequence = ++next_local_controller_sequence_;
+    status["controller_sequence"] = sequence;
+    UpdateHostDisplayBarrierLocked(status.at("controllers"), sequence);
+  }
+  if (local_host_->Send(status, attachment)) {
+    local_host_status_.values.update(status);
+    local_controller_snapshot_attachment_ = attachment;
+  } else if (refresh_profile) {
+    local_host_profile_dirty_ = true;
+  }
 }
 
 void GuiApplication::PollHostPresence(uint64_t now) {
@@ -264,7 +302,9 @@ void GuiApplication::TickLocalHost() {
     local_controller_info_.erase(id);
   };
   const auto ensure_mirror = [this, &remove_mirror](
-      const std::string& id, uint64_t epoch, int64_t connected_at) {
+      const std::string& id, uint64_t epoch, int64_t connected_at,
+      uint64_t privacy_epoch, bool privacy_automatic, uint64_t attachment) {
+    if (!LocalHostAttachment::Matches(attachment, local_host_->Attachment())) return false;
     if (!UsesHostMirror(id) || config_center_->IsIpDirectOnly() || !peer_ || !peer_events_ ||
         !epoch || id.empty() || id.size() > 128) return false;
     uint64_t existing = 0;
@@ -275,7 +315,6 @@ void GuiApplication::TickLocalHost() {
     }
     if (existing == epoch) return true;
     if (existing > epoch || (retired_mirrors_.contains(id) && retired_mirrors_.at(id) >= epoch)) return false;
-    local_host_status_.controllers_dirty = true;
     if (existing) remove_mirror(id);
     // Reattaching the frontend to the same service admission must retain a
     // manual deletion's generation while that remote controller stays online.
@@ -290,11 +329,61 @@ void GuiApplication::TickLocalHost() {
       std::lock_guard lock(local_host_state_mutex_);
       mirrored_controllers_[id] = epoch;
     }
-    peer_events_->ApplyConnectionStatus(MiniRtcConnectionConnected, id, connected_at);
+    peer_events_->ApplyConnectionStatus(
+        MiniRtcConnectionConnected, id, connected_at, privacy_epoch,
+        privacy_automatic ? attachment : 0);
     return true;
   };
-  const auto generation = local_host_->Generation();
-  auto incoming = local_host_->Receive();
+  const auto reconcile_controllers = [&](uint64_t attachment) {
+    if (local_host_status_.controllers_dirty && local_host_status_.values.contains("controllers")) {
+      bool applied = true;
+      const auto& controllers = local_host_status_.values.at("controllers");
+      if (!controllers.empty() && std::all_of(controllers.begin(), controllers.end(),
+              [](const auto& info) { return info.contains("host_info"); }))
+        local_cursor_policy_ready_ = true;
+      std::vector<std::string> removed;
+      {
+        std::lock_guard lock(local_host_state_mutex_);
+        for (const auto& [id, _] : mirrored_controllers_)
+          if (!controllers.contains(id)) removed.push_back(id);
+      }
+      for (const auto& id : removed) remove_mirror(id);
+      for (const auto& [id, info] : controllers.items()) {
+        if (!ensure_mirror(id, info.at("epoch"), info.value("connected_at", int64_t{0}),
+                           info.at("privacy_epoch"), info.value("privacy_automatic", false), attachment)) {
+          applied = false;
+          continue;
+        }
+        const auto audio = info.find("legacy_audio");
+        if (audio != info.end() && audio->is_boolean())
+          preview_subscriptions_.RestoreLegacyAudio(id, audio->get<bool>());
+        if (info.contains("verified")) {
+          std::lock_guard lock(controller_trust_mutex_);
+          auto& trust = controller_trust_[id];
+          trust.events = peer_events_.get();
+          trust.verified = ReadDevice(info.at("verified"));
+        }
+        for (const char* field : {"host_info", "preview"}) {
+          if (!info.contains(field)) continue;
+          bool changed = false;
+          {
+            std::lock_guard lock(local_host_state_mutex_);
+            auto& previous = local_controller_info_[id][field];
+            changed = previous != info.at(field);
+            previous = info.at(field);
+          }
+          if (changed) {
+            const auto data = info.at(field).dump();
+            deliver(id, control_data_label_, data.data(), data.size());
+          }
+        }
+      }
+      local_host_status_.controllers_dirty = !applied;
+      if (applied) detached_mirror_history_.clear();
+    }
+  };
+  uint64_t generation = 0;
+  auto incoming = local_host_->Receive(&generation);
   auto retry = std::exchange(deferred_relays_, {});
   if (!retry.empty()) {
     const auto reset = [](const Json& m) {
@@ -314,6 +403,9 @@ void GuiApplication::TickLocalHost() {
     auto& message = retried ? retry[i].packet : incoming[i - retry.size()];
     try {
       const auto op = message.at("op").get<std::string>();
+      const auto attachment = generation;
+      // 放弃已取出但失效的旧批次；断开消息仍需清理镜像和端点。
+      if (op != "detached" && !LocalHostAttachment::Matches(attachment, local_host_->Attachment())) continue;
       if (op == "attached" || op == "detached") {
         frontend_supports_endpoint_ = false;
         ResetEndpointRoutes();
@@ -354,11 +446,15 @@ void GuiApplication::TickLocalHost() {
       if (unattended_host_) {
         if (op == "attached" || op == "hello" || op == "detached") {
           frontend_clipboard_sync_ = op == "hello" && message.value("clipboard_sync", false);
+          if (op == "attached") frontend_display_off_mode_ = true;
           local_gui_ready_ = op != "detached";
           // Wait for the frontend to report whether it already owns a LAN session.
           frontend_lan_controller_ = op == "attached" || (op == "hello" && message.value("lan_controller", false));
           if (op == "detached") {
             frontend_auto_display_off_ = false;
+            frontend_display_off_mode_ = false;
+            frontend_applied_controller_sequence_ = 0;
+            host_display_barrier_sequence_ = 0;
             frontend_preparing_display_off_ = false;
             std::string id;
             uint32_t request;
@@ -372,7 +468,8 @@ void GuiApplication::TickLocalHost() {
             devices_.SetNativeCursorPolicy(true, true);
           }
           if (op == "hello") {
-            frontend_auto_display_off_ = message.value("privacy_display_off", false) &&
+            frontend_display_off_mode_ = message.value("privacy_display_off", false);
+            frontend_auto_display_off_ = frontend_display_off_mode_.load() &&
                                          message.value("privacy_on_connect", false);
             devices_.SetNativeCursorPolicy(message.value("privacy_on_connect", true),
                 message.value("privacy_requested", true));
@@ -400,6 +497,8 @@ void GuiApplication::TickLocalHost() {
         }
         if (op == "privacy_cursor") {
           frontend_preparing_display_off_ = message.value("preparing_display_off", false);
+          frontend_applied_controller_sequence_ = message.value("controller_sequence", uint64_t{0});
+          frontend_display_off_mode_ = message.value("display_off_mode", false);
           if (message.contains("requested"))
             devices_.SetNativeCursorPolicy(host_cursor_default_, message.at("requested").get<bool>());
           const bool hidden = message.at("hidden").get<bool>();
@@ -566,7 +665,8 @@ void GuiApplication::TickLocalHost() {
             ok = false;
           }
           if (ok) {
-            frontend_auto_display_off_ = message.value("privacy_display_off", false) &&
+            frontend_display_off_mode_ = message.value("privacy_display_off", false);
+            frontend_auto_display_off_ = frontend_display_off_mode_.load() &&
                                          message.value("privacy_on_connect", false);
             devices_.SetNativeCursorPolicy(message.value("privacy_on_connect", true),
                                            host_cursor_preference_);
@@ -640,6 +740,8 @@ void GuiApplication::TickLocalHost() {
         local_cursor_hidden_sent_.reset();
         local_cursor_request_sent_.reset();
         local_display_off_pending_sent_.reset();
+        local_display_off_mode_sent_.reset();
+        local_display_barrier_reported_sequence_ = 0;
         local_cursor_policy_ready_ = false;
       }
       if (op == "attached") {
@@ -680,6 +782,9 @@ void GuiApplication::TickLocalHost() {
           server_switch_.expected_id = message.value("expected", "");
           FinishServerSwitch(static_cast<SwitchState>(state));
         }
+      } else if (op == "controllers") {
+        local_host_status_.Merge(message);
+        reconcile_controllers(attachment);
       } else if (op == "status" && peer_ && local_host_->Connected()) {
         // Retain omitted fields across heartbeats, including while a local
         // settings request is pending. Detach/attach clears this snapshot.
@@ -750,51 +855,7 @@ void GuiApplication::TickLocalHost() {
           credential_recovery_in_progress_ = false;
           credential_recovery_attempt_pending_ = false;
         }
-        if (local_host_status_.controllers_dirty) {
-          bool applied = true;
-          const auto& controllers = status.at("controllers");
-          if (!controllers.empty() && std::all_of(controllers.begin(), controllers.end(),
-                  [](const auto& info) { return info.contains("host_info"); }))
-            local_cursor_policy_ready_ = true;
-          std::vector<std::string> removed;
-          {
-            std::lock_guard lock(local_host_state_mutex_);
-            for (const auto& [id, _] : mirrored_controllers_)
-              if (!controllers.contains(id)) removed.push_back(id);
-          }
-          for (const auto& id : removed) remove_mirror(id);
-          for (const auto& [id, info] : controllers.items()) {
-            if (!ensure_mirror(id, info.at("epoch"), info.value("connected_at", int64_t{0}))) {
-              applied = false;
-              continue;
-            }
-            const auto audio = info.find("legacy_audio");
-            if (audio != info.end() && audio->is_boolean())
-              preview_subscriptions_.RestoreLegacyAudio(id, audio->get<bool>());
-            if (info.contains("verified")) {
-              std::lock_guard lock(controller_trust_mutex_);
-              auto& trust = controller_trust_[id];
-              trust.events = peer_events_.get();
-              trust.verified = ReadDevice(info.at("verified"));
-            }
-            for (const char* field : {"host_info", "preview"}) {
-              if (!info.contains(field)) continue;
-              bool changed = false;
-              {
-                std::lock_guard lock(local_host_state_mutex_);
-                auto& previous = local_controller_info_[id][field];
-                changed = previous != info.at(field);
-                previous = info.at(field);
-              }
-              if (changed) {
-                const auto data = info.at(field).dump();
-                deliver(id, control_data_label_, data.data(), data.size());
-              }
-            }
-          }
-          local_host_status_.controllers_dirty = !applied;
-          if (applied) detached_mirror_history_.clear();
-        }
+        reconcile_controllers(attachment);
         if (trusted_devices_ && local_host_status_.trusted_dirty) {
           std::vector<TrustedDevices::Device> current;
           for (const auto& item : status.at("trusted")) current.push_back(ReadDevice(item));
@@ -823,8 +884,15 @@ void GuiApplication::TickLocalHost() {
         const auto& bytes = message.at("bytes").get_binary();
         deliver(id, message.at("stream"), reinterpret_cast<const char*>(bytes.data()), bytes.size());
       } else if (op == "data") {
+        if (message.contains("controller_sequence") &&
+            message.at("controller_sequence").get<uint64_t>() <= local_host_status_.controller_sequence)
+          continue;
         const auto id = message.at("id").get<std::string>();
-        if (!ensure_mirror(id, message.at("epoch"), message.value("connected_at", int64_t{0}))) continue;
+        {
+          std::lock_guard lock(local_host_state_mutex_);
+          const auto mirror = mirrored_controllers_.find(id);
+          if (mirror == mirrored_controllers_.end() || mirror->second != message.at("epoch")) continue;
+        }
         const auto stream = message.at("stream").get<std::string>();
         const auto& data = message.at("bytes").get_binary();
         deliver(id, stream, reinterpret_cast<const char*>(data.data()), data.size());
@@ -908,16 +976,26 @@ void GuiApplication::TickLocalHost() {
     // host owner back as GUI-owned would create a feedback loop on release.
     const bool hidden = SharedDxgiCursorState().LocalPrivacyCursorHidden();
     const bool requested = privacy_.Requested();
-    const bool preparing_display_off = privacy_.PreparingDisplayOff();
+    const bool display_off = config_center_->GetPrivacyScreenMode() == PrivacyScreenMode::display_off;
+    const bool preparing_display_off = display_off &&
+        (PendingInitialPrivacy() || privacy_.Snapshot().state == PrivacyState::starting);
+    const auto applied_sequence = local_host_status_.controllers_dirty
+        ? local_display_barrier_reported_sequence_ : local_host_status_.controller_sequence;
     if (requested || !config_center_->IsEnablePrivacyScreen()) local_cursor_policy_ready_ = true;
     if (local_cursor_hidden_sent_ != hidden || local_display_off_pending_sent_ != preparing_display_off ||
+        local_display_off_mode_sent_ != display_off ||
+        local_display_barrier_reported_sequence_ != applied_sequence ||
         (local_cursor_policy_ready_ && local_cursor_request_sent_ != requested)) {
       Json command{{"op", "privacy_cursor"}, {"hidden", hidden}};
       command["preparing_display_off"] = preparing_display_off;
+      command["controller_sequence"] = applied_sequence;
+      command["display_off_mode"] = display_off;
       if (local_cursor_policy_ready_) command["requested"] = requested;
       if (local_host_->Send(command)) {
         local_cursor_hidden_sent_ = hidden;
         local_display_off_pending_sent_ = preparing_display_off;
+        local_display_off_mode_sent_ = display_off;
+        local_display_barrier_reported_sequence_ = applied_sequence;
         if (local_cursor_policy_ready_) local_cursor_request_sent_ = requested;
       }
     }

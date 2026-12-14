@@ -160,10 +160,6 @@ void GuiRuntime::HandleWindowsServiceIntegration() {
           result.response = QueryCrossDeskService(
               command, command == "sas" ? kWindowsServiceSasTimeoutMs
                                         : kWindowsServiceQueryTimeoutMs);
-          if (command == "status") {
-            // A successful service reply can still carry a pre-unlock sample.
-            result.user_desktop_recovered = IsCurrentSessionUserDesktopActive();
-          }
           return result;
         });
   }
@@ -212,23 +208,13 @@ void GuiRuntime::HandleWindowsServiceIntegration() {
   }
   if (!result) return;
 
-  // Use the worker's desktop sample. WTS can block across lock/unlock and the
-  // user-session GUI must keep pumping messages while privacy is recovering.
-  const auto& mirror = local_host_status_.values;
-  if (managed_host_frontend_ && mirror.contains("controllers") &&
-      !mirror.at("controllers").empty()) {
-    if (result->user_desktop_recovered) {
-      privacy_.CaptureChanged(mirror.value("capture", false));
-      privacy_.ResumeAfterDesktopRecovery();
-    } else {
-      privacy_.SuspendForDesktop();
-    }
-  }
+  // 旧锁屏采样不能覆盖当前已回到普通桌面的交互阶段。
+  const bool current_user_desktop = IsCurrentSessionUserDesktopActive();
 
   WindowsServiceInteractiveStatus status;
   const bool status_ok = ParseWindowsServiceInteractiveStatus(result->response, &status);
   const bool user_desktop_recovered = PreferUserDesktopInput(
-      result->user_desktop_recovered, status.consent_ui_visible);
+      current_user_desktop, status.consent_ui_visible);
   if (status.available || status.session_mismatch) {
     windows_consent_ui_.store(status.available && status.consent_ui_visible);
   }

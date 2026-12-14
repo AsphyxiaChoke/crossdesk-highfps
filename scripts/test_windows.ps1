@@ -5,7 +5,7 @@ $ErrorActionPreference = "Stop"
 $targets = @(
   "crossdesk_wire_test", "keyboard_state_wire_test", "turn_policy_test",
   "path_manager_portable_test", "macos_keyboard_modifier_state_test", "cursor_position_test",
-  "remote_stream_preferences_test", "repository_structure_test",
+  "remote_stream_preferences_test", "remote_privacy_preferences_test", "repository_structure_test",
   "connection_status_protocol_test", "video_callback_lifetime_test", "windows_manifest_resource_test",
   "windows_service_mouse_ipc_test", "windows_unattended_policy_test", "windows_mouse_controller_safety_test",
   "windows_keyboard_capturer_test", "windows_game_mouse_batch_test", "windows_sas_guard_test", "windows_unattended_security_test",

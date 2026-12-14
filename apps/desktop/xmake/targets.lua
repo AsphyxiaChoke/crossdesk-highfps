@@ -216,6 +216,17 @@ function setup_targets()
         add_files("apps/desktop/tests/remote_stream_preferences_test.cpp",
             "apps/desktop/src/gui/features/settings/remote_display_settings_store.cpp")
 
+    target("remote_privacy_preferences_test")
+        set_kind("binary")
+        set_default(false)
+        add_deps("crossdesk_wire")
+        add_includedirs("apps/desktop/src")
+        add_files("apps/desktop/tests/remote_privacy_preferences_test.cpp")
+        if is_plat("windows") then
+            add_deps("rd_log")
+            add_files("apps/desktop/src/privacy/privacy_controller.cpp")
+        end
+
     target("repository_structure_test")
         set_kind("binary")
         set_default(false)

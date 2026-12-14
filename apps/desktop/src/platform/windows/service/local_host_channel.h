@@ -10,6 +10,8 @@
 #include <windows.h>
 #include <nlohmann/json.hpp>
 
+#include "local_host_attachment.h"
+
 #include <atomic>
 #include <condition_variable>
 #include <deque>
@@ -29,15 +31,22 @@ class LocalHostChannel {
  public:
   explicit LocalHostChannel(bool server);
   ~LocalHostChannel();
-  bool Connected() const { return connected_.load(); }
-  uint64_t Generation() const { return generation_.load(); }
+  bool Connected() const { return Attachment() != 0; }
+  uint64_t Attachment() const { return attachment_.Current(); }
+  uint64_t Generation() const { return Attachment(); }
   bool Send(const nlohmann::json& message, uint64_t expected_generation = 0);
   void EnableDataPipe(uint64_t attachment);
   void OpenDataPipe(uint64_t attachment);
   void ReportPayload(const std::string& id, uint64_t epoch, const char* owner);
   // Fail pending user-session operations and reconnect without closing RTC.
-  void Reconnect();
-  std::vector<nlohmann::json> Receive();
+  void Reconnect(uint64_t expected_generation = 0);
+  std::vector<nlohmann::json> Receive(uint64_t* generation = nullptr);
+  bool HasPendingInput();
+  // 只在同代控制收件箱排空时提交本地状态，音频和文件另走数据管道。
+  template <typename Commit>
+  bool WithDrainedInput(uint64_t expected_attachment, Commit commit) {
+    return attachment_.CommitIfDrained(expected_attachment, mutex_, incoming_, commit);
+  }
 
  private:
   void Start();
@@ -66,9 +75,8 @@ class LocalHostChannel {
   std::shared_ptr<LocalHostChannel> data_pipe_;
   HANDLE stop_ = nullptr, wake_ = nullptr;
   std::thread worker_;
-  std::atomic<bool> connected_{false};
+  LocalHostAttachment attachment_;
   std::mutex mutex_;
-  std::atomic<uint64_t> generation_{0};
   bool read_paused_ = false, send_audio_next_ = false, retired_ = false;
   std::condition_variable space_;
   std::deque<Packet> outgoing_, audio_;

@@ -369,6 +369,9 @@ void GuiRuntime::HandleServerControllerDisconnected(
     controller_history_.erase(remote_id);
     codec_status_controllers_.erase(remote_id);
     privacy_sessions_.Disconnected(remote_id);
+#ifdef _WIN32
+    ForgetPrivacyConnection(remote_id);
+#endif
     for (const auto& [id, status] : connection_status_) {
       if (status != MiniRtcConnectionConnected) {
         continue;
@@ -727,7 +730,8 @@ void GuiRuntime::CloseConnectionPeer() {
     mirrored_controllers_.clear();
     detached_mirror_history_.clear();
     local_controller_info_.clear();
-    local_host_status_.controllers_dirty = true;
+    if (unattended_host_) PublishLocalHostControllersLocked();
+    else local_host_status_.controllers_dirty = true;
   }
 #endif
   signal_connected_ = false;
