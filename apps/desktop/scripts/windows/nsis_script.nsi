@@ -70,6 +70,9 @@ Var OtaParent
 Var OtaAdmissionHandle
 Var OtaServiceState
 Var OtaServiceProbeOnly
+Var OtaOriginalStartType
+Var OtaBackupCount
+Var OtaRollbackFailed
 Var RestoreLegacyService
 Var DriverSetupResult
 Var UnattendedBeforeInstall
@@ -178,6 +181,78 @@ VIAddVersionKey /LANG=${LANG_ENGLISH} "SpecialBuild" "${BUILD_ID}"
 InstallDirRegKey HKCU "Software\${PRODUCT_NAME}" "InstallDir"
 ShowInstDetails show
 
+; 在同卷为每个已有目标保留原件；新文件记空路径，失败时只删除清单中的新增文件。
+!macro ReserveOtaFile Root Name
+    StrCpy $0 "${Root}\${Name}"
+    StrCpy $1 ""
+    System::Call 'kernel32::GetFileAttributesW(w r0) i.r2 ?e'
+    Pop $3
+    ${If} $2 = -1
+        ${If} $3 != 2
+        ${AndIf} $3 != 3
+            Goto failed_payload
+        ${EndIf}
+    ${Else}
+        IntOp $2 $2 & 0x410
+        StrCmp $2 0 0 failed_payload
+        ClearErrors
+        GetTempFileName $1 "${Root}"
+        IfErrors failed_payload
+        System::Call 'kernel32::MoveFileExW(w r0, w r1, i 1) i.r2'
+        ${If} $2 = 0
+            Delete "$1"
+            Goto failed_payload
+        ${EndIf}
+    ${EndIf}
+    Push $0
+    Push $1
+    IntOp $OtaBackupCount $OtaBackupCount + 1
+!macroend
+
+!macro BackupAppFile Folder Name
+    !insertmacro ReserveOtaFile "$INSTDIR${Folder}" "${Name}"
+!macroend
+
+!macro WriteAppFile Folder Name
+    SetOutPath "$INSTDIR${Folder}"
+    IfErrors failed_payload
+    File "${APP_BUILD_DIR}${Folder}\${Name}"
+    IfErrors failed_payload
+!macroend
+
+!macro AppFiles Action
+    !include "${OTA_FILE_LIST}"
+!macroend
+
+; 在节内按逆序消费备份栈，系统 DLL 和应用文件可位于不同卷。
+!macro FinishOtaFiles Rollback
+    ${While} $OtaBackupCount > 0
+        Pop $1
+        Pop $0
+        IntOp $OtaBackupCount $OtaBackupCount - 1
+        !if ${Rollback} = 1
+            ${If} $1 != ""
+                System::Call 'kernel32::MoveFileExW(w r1, w r0, i 1) i.r2'
+                ${If} $2 = 0
+                    DetailPrint "无法恢复 $0，保留备份 $1"
+                    StrCpy $OtaRollbackFailed 1
+                ${EndIf}
+            ${ElseIf} ${FileExists} "$0"
+                ClearErrors
+                Delete "$0"
+                ${If} ${Errors}
+                    StrCpy $OtaRollbackFailed 1
+                ${EndIf}
+            ${EndIf}
+        !else
+            ${If} $1 != ""
+                SetFileAttributes "$1" NORMAL
+                Delete "$1"
+            ${EndIf}
+        !endif
+    ${EndWhile}
+!macroend
+
 Section "MainSection"
     ; The updater has already coordinated shutdown. Never kill unrelated
     ; instances by name during an unattended upgrade.
@@ -223,13 +298,15 @@ installApp:
     ${EndIf}
     StrCpy $RestoreLegacyService 0
     ${If} $OtaMode = 1
-        StrCpy $OtaServiceState 4
         StrCpy $OtaServiceProbeOnly 1
         Call WaitForOtaServiceState
-        ${IfNot} ${Errors}
+        IfErrors cancel_ota
+        StrCpy $OtaServiceProbeOnly 0
+        ${If} $4 = 4
+            ; 禁用前已在运行的服务一旦停止就无法原样启动。
+            StrCmp $OtaOriginalStartType "4" cancel_ota
             StrCpy $RestoreLegacyService 1
         ${EndIf}
-        StrCpy $OtaServiceProbeOnly 0
     ${EndIf}
     ClearErrors
     Call StopInstalledService
@@ -247,45 +324,33 @@ installApp:
     StrCpy $InstallFailureCode 45
     SetErrorLevel $InstallFailureCode
     ClearErrors
-    ; 避免静默安装遇到占用时弹出重试对话框。try 会设置错误标记，
-    ; 每组 File 紧随 IfErrors，写入失败必须中止。
+    StrCpy $OtaBackupCount 0
+    StrCpy $OtaRollbackFailed 0
+    ${If} $OtaMode = 1
+        !insertmacro AppFiles BackupAppFile
+        !insertmacro ReserveOtaFile "$INSTDIR" "${REPAIR_FILENAME}"
+        !insertmacro ReserveOtaFile "$INSTDIR" "uninstall.exe"
+        !if "${TARGET_ARCH}" == "x64"
+            ${DisableX64FSRedirection}
+        !else
+            ${IfNot} ${RunningX64}
+        !endif
+            !insertmacro ReserveOtaFile "$SYSDIR" "crossdesk_unlock.dll"
+        !if "${TARGET_ARCH}" == "x64"
+            ${EnableX64FSRedirection}
+        !else
+            ${EndIf}
+        !endif
+    ${EndIf}
+    ClearErrors
     SetOverwrite try
+    !insertmacro AppFiles WriteAppFile
     SetOutPath "$INSTDIR"
+    IfErrors failed_payload
     File "/oname=${REPAIR_FILENAME}" "${REPAIR_SCRIPT}"
     IfErrors failed_payload
-    SetShellVarContext all
-    !insertmacro RemoveRepairShortcuts
-    CreateShortCut "$SMPROGRAMS\$(RepairShortcut).lnk" "$INSTDIR\${REPAIR_FILENAME}" "" "$INSTDIR\CrossDesk.exe"
-    SetShellVarContext current
-    ClearErrors
-    ; Main application executable path
-    File /oname=CrossDesk.exe "${APP_BUILD_DIR}\crossdesk.exe"
+    WriteUninstaller "$INSTDIR\uninstall.exe"
     IfErrors failed_payload
-    ; Bundle service-side binaries required by the Windows service flow
-    File "${APP_BUILD_DIR}\crossdesk_service.exe"
-    IfErrors failed_payload
-    File "${APP_BUILD_DIR}\crossdesk_session_helper.exe"
-    IfErrors failed_payload
-    File "${APP_BUILD_DIR}\crossdesk_privacy_cursor_helper.exe"
-    File "${APP_BUILD_DIR}\crossdesk_privacy_window.dll"
-    IfErrors failed_payload
-    ; Require the Slint runtime so an incomplete build cannot be packaged.
-    File "${APP_BUILD_DIR}\slint_cpp.dll"
-    ; Bundle the remaining runtime DLLs from the release output directory
-    File "${APP_BUILD_DIR}\wgc_plugin.dll"
-    IfErrors failed_payload
-    File /nonfatal /x crossdesk_unlock.dll /x crossdesk_privacy_window.dll /x slint_cpp.dll /x wgc_plugin.dll "${APP_BUILD_DIR}\*.dll"
-    ; Amyuni usbmmidd_v2 virtual display driver for headless hosts. xmake
-    ; copies apps\desktop\resources\windows\usbmmidd_v2 into the release
-    ; output directory after building crossdesk; its License.txt ships with it.
-    File /r "${APP_BUILD_DIR}\usbmmidd_v2"
-    File "${APP_BUILD_DIR}\VBCABLE_Driver_Pack46.zip"
-    IfErrors failed_payload
-    Delete "$INSTDIR\crossdesk_updater.exe"
-    ClearErrors
-
-    ; LogonUI loads this DLL as SYSTEM. Always use the native, protected
-    ; system directory even when the user chooses a custom application folder.
     !if "${TARGET_ARCH}" == "x64"
         SetRegView 64
         ${DisableX64FSRedirection}
@@ -293,19 +358,36 @@ installApp:
         ${IfNot} ${RunningX64}
     !endif
         SetOutPath "$SYSDIR"
+        IfErrors failed_payload
         File "${APP_BUILD_DIR}\crossdesk_unlock.dll"
-        IfErrors failed_unlock_payload
+        IfErrors failed_payload
+        ; 载荷全部写入成功后才更新登记，回滚时原登记仍然有效。
         WriteRegStr HKLM "${UNLOCK_COM}\InprocServer32" "" "$SYSDIR\crossdesk_unlock.dll"
         WriteRegStr HKLM "${UNLOCK_COM}\InprocServer32" "ThreadingModel" "Apartment"
         WriteRegStr HKLM "${UNLOCK_PROVIDER}" "" "CrossDesk"
-        SetOutPath "$INSTDIR"
     !if "${TARGET_ARCH}" == "x64"
         ${EnableX64FSRedirection}
         SetRegView 32
     !else
         ${EndIf}
     !endif
+    SetOutPath "$INSTDIR"
     SetOverwrite on
+    ${If} $OtaMode = 1
+        !if "${TARGET_ARCH}" == "x64"
+            ${DisableX64FSRedirection}
+        !endif
+        !insertmacro FinishOtaFiles 0
+        !if "${TARGET_ARCH}" == "x64"
+            ${EnableX64FSRedirection}
+        !endif
+    ${EndIf}
+    Delete "$INSTDIR\crossdesk_updater.exe"
+    SetShellVarContext all
+    !insertmacro RemoveRepairShortcuts
+    CreateShortCut "$SMPROGRAMS\$(RepairShortcut).lnk" "$INSTDIR\${REPAIR_FILENAME}" "" "$INSTDIR\CrossDesk.exe"
+    SetShellVarContext current
+    ClearErrors
     StrCpy $InstallFailureCode 1
     SetErrorLevel 0
 
@@ -330,7 +412,6 @@ installApp:
     ${EndIf}
 
     ; Write uninstall information
-    WriteUninstaller "$INSTDIR\uninstall.exe"
 
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_REG_KEY}" "DisplayName" "${PRODUCT_NAME}"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_REG_KEY}" "UninstallString" "$INSTDIR\uninstall.exe"
@@ -347,8 +428,31 @@ installApp:
     Call VerifyUnattendedUpgrade
     Goto main_done
 cancel_ota:
+    StrCpy $InstallFailureCode 44
+    DetailPrint "无法确认服务状态或程序仍在使用，升级未覆盖程序。"
+    Goto restore_ota_service
+failed_payload:
+    ${If} $OtaMode = 1
+        !if "${TARGET_ARCH}" == "x64"
+            ${DisableX64FSRedirection}
+        !endif
+        !insertmacro FinishOtaFiles 1
+        !if "${TARGET_ARCH}" == "x64"
+            ${EnableX64FSRedirection}
+            SetRegView 32
+        !endif
+        ${If} $OtaRollbackFailed = 1
+            DetailPrint "原文件恢复不完整，请保留备份并修复安装。"
+            Goto abort_install
+        ${EndIf}
+        DetailPrint "文件写入失败，已恢复原文件和登记。"
+    ${Else}
+        DetailPrint "必需文件写入失败，释放占用后请重新运行安装包修复。"
+        Goto abort_install
+    ${EndIf}
+restore_ota_service:
     ${If} $RestoreLegacyService = 1
-        DetailPrint "覆盖尚未开始，尝试恢复升级前正在运行的服务。"
+        DetailPrint "尝试恢复升级前正在运行的服务。"
         ClearErrors
         ExecWait '"$SYSDIR\sc.exe" start ${PRODUCT_SERVICE_NAME}' $0
         ${If} ${Errors}
@@ -365,17 +469,7 @@ cancel_ota:
             DetailPrint "已确认原服务恢复至 SERVICE_RUNNING。"
         ${EndIf}
     ${EndIf}
-    DetailPrint "原有界面或服务未在时限内停止，升级未覆盖程序。"
-    StrCpy $InstallFailureCode 44
-    SetErrorLevel 44
-    Abort
-failed_unlock_payload:
-    !if "${TARGET_ARCH}" == "x64"
-        ${EnableX64FSRedirection}
-        SetRegView 32
-    !endif
-failed_payload:
-    DetailPrint "必需文件写入失败，升级未登记。释放占用后重新运行安装包修复。"
+abort_install:
     SetErrorLevel $InstallFailureCode
     Abort
 main_done:
@@ -665,26 +759,44 @@ FunctionEnd
 Function WaitForOtaServiceState
     System::Call 'advapi32::OpenSCManagerW(p 0, p 0, i 1) p.r6'
     StrCmp $6 0 ota_scm_failed
-    System::Call 'advapi32::OpenServiceW(p r6, w "${PRODUCT_SERVICE_NAME}", i 4) p.r7 ?e'
+    StrCpy $3 4
+    ${If} $OtaServiceProbeOnly = 1
+        StrCpy $3 5
+        StrCpy $OtaOriginalStartType ""
+    ${EndIf}
+    System::Call 'advapi32::OpenServiceW(p r6, w "${PRODUCT_SERVICE_NAME}", i r3) p.r7 ?e'
     Pop $9
     StrCpy $4 0
     ${If} $7 = 0
         ${If} $9 = 1060
-        ${AndIf} $OtaServiceState = 1
             StrCpy $4 1
+            ${If} $OtaServiceProbeOnly = 1
+                StrCpy $OtaOriginalStartType "missing"
+            ${EndIf}
         ${EndIf}
         Goto ota_scm_close
     ${EndIf}
-    System::Alloc 28
+    System::Alloc 8192
     Pop $8
     StrCmp $8 0 ota_scm_close_service
+    ${If} $OtaServiceProbeOnly = 1
+        System::Call 'advapi32::QueryServiceConfigW(p r7, p r8, i 8192, *i .r3) i.r9'
+        StrCmp $9 0 ota_scm_free
+        System::Call '*$8(i, i .r3)'
+        StrCpy $OtaOriginalStartType $3
+    ${EndIf}
     System::Call 'kernel32::GetTickCount() i.r5'
 ota_scm_poll:
     System::Call 'advapi32::QueryServiceStatus(p r7, p r8) i.r9'
     StrCmp $9 0 ota_scm_free
     System::Call '*$8(i, i .r4)'
-    StrCmp $4 $OtaServiceState ota_scm_free
-    StrCmp $OtaServiceProbeOnly 1 ota_scm_free
+    ${If} $OtaServiceProbeOnly = 1
+        ; 首次只接受稳定的已停或运行状态。过渡中等待，未知或超时均禁止停服。
+        StrCmp $4 1 ota_scm_free
+        StrCmp $4 4 ota_scm_free
+    ${Else}
+        StrCmp $4 $OtaServiceState ota_scm_free
+    ${EndIf}
     System::Call 'kernel32::GetTickCount() i.r9'
     IntOp $9 $9 - $5
     IntCmpU $9 30000 ota_scm_free 0 ota_scm_free
@@ -696,6 +808,10 @@ ota_scm_close_service:
     System::Call 'advapi32::CloseServiceHandle(p r7)'
 ota_scm_close:
     System::Call 'advapi32::CloseServiceHandle(p r6)'
+    ${If} $OtaServiceProbeOnly = 1
+        StrCmp $4 1 ota_scm_ok
+        StrCmp $4 4 ota_scm_ok ota_scm_failed
+    ${EndIf}
     StrCmp $4 $OtaServiceState ota_scm_ok
 ota_scm_failed:
     SetErrors
@@ -749,7 +865,13 @@ Function RegisterInstalledService
     ; Register without loading the GUI and media runtime. Keep the command's
     ; output in the installer details even if it cannot open the user log.
     DetailPrint "$(RegisterService)"
-    nsExec::ExecToLog '"$INSTDIR\crossdesk_service.exe" --install'
+    ${If} $OtaMode = 1
+    ${AndIf} $OtaOriginalStartType == "4"
+    ${AndIf} $UnattendedBeforeInstall != 1
+        nsExec::ExecToLog '"$INSTDIR\crossdesk_service.exe" --install --preserve-disabled'
+    ${Else}
+        nsExec::ExecToLog '"$INSTDIR\crossdesk_service.exe" --install'
+    ${EndIf}
     Pop $0
     StrCmp $0 "0" registered
     ${If} $0 == "error"

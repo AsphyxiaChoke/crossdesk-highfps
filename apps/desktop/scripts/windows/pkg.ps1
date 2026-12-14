@@ -132,6 +132,7 @@ if ($Portable) {
 }
 
 $repairScript = [System.IO.Path]::GetTempFileName()
+$payloadList = [System.IO.Path]::GetTempFileName()
 Push-Location $scriptDir
 try {
   # Pin the identity before extracting anything on the destination machine.
@@ -148,17 +149,29 @@ try {
   $messages = [System.IO.File]::ReadAllText((Join-Path $scriptDir "repair_languages.cmd.in"))
   $script = $template.Replace('@REPAIR_MESSAGES@', $messages).Replace('@PACKAGE_BUILD_ID@', $serviceBuild) -replace '\r?\n', "`r`n"
   [System.IO.File]::WriteAllText($repairScript, $script, [System.Text.UTF8Encoding]::new($false))
+  # 生成同一份逐文件清单供备份和解包使用，避免运行库或驱动文件漏备份。
+  $files = @($payload | Where-Object { (Split-Path -Leaf $_) -ne 'crossdesk_unlock.dll' })
+  $files += @(Get-ChildItem -LiteralPath $driverDir -File -Recurse | ForEach-Object FullName)
+  $files += $vbCable
+  $entries = foreach ($file in $files) {
+    $name = $file.Substring($releaseDir.Length + 1)
+    if ($name -notmatch '^[a-zA-Z0-9_.() \\-]+$') { throw "Invalid payload path: $name" }
+    $folder = Split-Path -Parent $name
+    if ($folder) { $folder = "\$folder" }
+    '!insertmacro ${Action} "' + $folder + '" "' + (Split-Path -Leaf $name) + '"'
+  }
+  [System.IO.File]::WriteAllLines($payloadList, [string[]]$entries, [System.Text.Encoding]::UTF8)
   $nsisArgs = @("/INPUTCHARSET", "UTF8")
   if ($PreprocessOnly) { $nsisArgs += "/PPO" }
   $packageOutput = Join-Path $OutputDir "crossdesk-win-$Arch-$packageTag.exe"
   & makensis @nsisArgs "/DVERSION=$normalizedVersion" "/DVERSION_NUMERIC=$windowsVersion" `
     "/DBUILD_ID=$BuildId" "/DPACKAGE_TAG=$packageTag" "/DPACKAGE_OUTPUT=$packageOutput" `
-    "/DSERVICE_BUILD_ID=$serviceBuild" "/DREPAIR_SCRIPT=$repairScript" `
+    "/DSERVICE_BUILD_ID=$serviceBuild" "/DREPAIR_SCRIPT=$repairScript" "/DOTA_FILE_LIST=$payloadList" `
     "/DTARGET_ARCH=$Arch" "/DAPP_BUILD_DIR=$releaseDir" "nsis_script.nsi"
   if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
   }
 } finally {
   Pop-Location
-  Remove-Item -LiteralPath $repairScript -Force
+  Remove-Item -LiteralPath $repairScript,$payloadList -Force
 }

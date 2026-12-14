@@ -355,3 +355,25 @@ NSIS 3.11 /PPO 通过；仓外隔离夹具直接提取安装器的条件分支�
 - `docs/Windows自用版同步与验收.md`：记录本轮使用与验收条件。
 - `progress.md`：追加修补、验证和回滚记录。
 - 回滚点：`583ecdc75024479f0fc46cf72ac59fd61321faa0`，可执行 `git switch -c rollback-583ecdc75 583ecdc75024479f0fc46cf72ac59fd61321faa0` 新建回滚分支。
+
+## 2026-12-14 - Task: 为静默原位升级增加载荷回滚与原服务策略核验
+
+### What was done
+
+静默接力先核对 SCM 稳定状态与启动类型，首次查询失败或过渡态超时返回 44。按同一份打包清单在原卷保留旧文件，载荷写入失败按逆序回滚并恢复原运行服务，返回 45。所有载荷写完才更新登记，原先禁用且关闭无人值守的服务更新路径并保持禁用。
+
+### Testing
+
+仓外 NSIS 3.11 预处理通过。用户权限夹具 12/12 通过：D 盘含空格路径，服务首次查询失败、启动类型查询失败和过渡超时的停服次数为零；第二个文件、靠后 DLL、模拟系统目录 DLL 以及原文件占用均返回 45，文件树字节复原、无临时文件、登记未动、恢复原运行服务一次。禁用策略、未安装、已停、等待稳定和正常路径均通过。夹具实际锁文件，SCM、服务执行和注册采用替身。
+
+### Notes
+
+- `apps/desktop/scripts/windows/pkg.ps1`：根据实际载荷生成 NSIS 清单。
+- `apps/desktop/scripts/windows/nsis_script.nsi`：稳定状态确认、原件保留、失败还原与服务恢复。
+- `apps/desktop/src/platform/windows/service/main.cpp`：接收保留禁用的安装参数。
+- `apps/desktop/src/platform/windows/service/service_host.cpp`：按原禁用类型注册并回读核对类型和路径。
+- `apps/desktop/src/platform/windows/service/service_host.h`：保留普通安装的默认行为。
+- `docs/UPDATER.md`：说明自用版参数、退出码、恢复边界。
+- `docs/Windows自用版同步与验收.md`：记录本轮使用与验收条件。
+- `progress.md`：追加修补、验证和回滚记录。
+- 回滚点：`0e3d88c146f3edb3387c5753b488e8d7de3df3ab`，可执行 `git switch -c rollback-0e3d88c14 0e3d88c146f3edb3387c5753b488e8d7de3df3ab` 新建回滚分支。
