@@ -42,7 +42,7 @@ env:
   APPLICATION_ID: io.github.asphyxiachoke.crossdesk.personal
   ANDROID_BUILD_TOOLS: '36.0.0'
   ANDROID_NDK_VERSION: '28.2.13676358'
-  PATCH_NUMBER: '1'
+  PATCH_NUMBER: '0'
   APK_MODE: ${{ inputs.mode || 'release' }}
 
 jobs:
@@ -157,10 +157,14 @@ jobs:
         id: native_key
         env:
           PY_VERSION: ${{ steps.python.outputs.python-version }}
-          RECIPE_HASH: ${{ hashFiles('apps/android/native/xmake.lua', 'apps/android/scripts/build_native.py', 'deps/submodules/minirtc/xmake.lua', 'deps/submodules/minirtc/thirdparty/**', 'libs/controller/mobile_direct.lua') }}
+          RECIPE_HASH: >-
+            ${{ hashFiles('apps/android/native/**', 'apps/android/scripts/build_native.py',
+              'deps/submodules/minirtc/xmake.lua', 'deps/submodules/minirtc/thirdparty/**',
+              'libs/controller/**', 'libs/wire/**', 'apps/desktop/src/gui/runtime/cursor_image_decode.*') }}
         run: |
           test -n "$RECIPE_HASH"
-          key="$RUNNER_OS-$RUNNER_ARCH-crossdesk-android-native-v1-image${ImageVersion:?}-ndk$ANDROID_NDK_VERSION-api26-xm$XMAKE_VERSION-py$PY_VERSION-repo$XMAKE_REPO_REV-$RECIPE_HASH"
+          minirtc="$(git rev-parse HEAD:deps/submodules/minirtc)"
+          key="$RUNNER_OS-$RUNNER_ARCH-crossdesk-android-native-v2-image${ImageVersion:?}-ndk$ANDROID_NDK_VERSION-api26-xm$XMAKE_VERSION-py$PY_VERSION-repo$XMAKE_REPO_REV-$minirtc-$RECIPE_HASH"
           printf 'key=%s\n' "$key" >> "$GITHUB_OUTPUT"
 
       - name: Restore Android native packages

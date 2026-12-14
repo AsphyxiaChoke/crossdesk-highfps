@@ -204,13 +204,13 @@ python3 test/run_native.py
 
 以上流程覆盖安装应用并只卸载测试包，保留已有应用数据；多台设备同时连接时，在每个 `adb` 命令中加上 `-s <设备序列号>`。`connectedDebugAndroidTest` 可能卸载被测应用及其数据，不用于已有连接记录或密码的设备。
 
-验收 1.7.9-1 b11 正式个人版 APK 时，先核对签名证书；再在该制品对应提交的干净检出中执行（将 `APK` 设为仓库外的正式 APK 完整路径）：
+验收 1.7.10 b13 正式个人版 APK 时，先核对签名证书；再在该制品对应提交的干净检出中执行（将 `APK` 设为仓库外的正式 APK 完整路径）：
 
 ```sh
 python3 scripts/generate_notices.py --personal
 python3 test/verify_apk.py "$APK" \
   --aapt2 "$ANDROID_HOME/build-tools/36.0.0/aapt2" \
-  --version-name 1.7.9-1 --version-code 11 \
+  --version-name 1.7.10 --version-code 13 \
   --application-id io.github.asphyxiachoke.crossdesk.personal \
   --source-revision "$(git rev-parse HEAD)" \
   --minirtc-revision "$(git rev-parse HEAD:deps/submodules/minirtc)" \

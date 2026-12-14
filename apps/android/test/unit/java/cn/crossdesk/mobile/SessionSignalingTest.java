@@ -33,6 +33,22 @@ public class SessionSignalingTest {
         assertEquals("relay control failure", activity.endedReason);
     }
 
+    @Test public void reconnectingIdentityCannotRestartOrCancelAnIndependentPeer() {
+        for (SessionSignaling control : new SessionSignaling[]{
+                SessionSignaling.initial(false, false, false).withIdentity("local"),
+                SessionSignaling.initial(false, false, true),
+                SessionSignaling.initial(false, true, false)}) {
+            var activity = new SessionListener(control);
+            for (String identity : new String[]{"", "local", "replacement"}) {
+                SessionSignaling.IDENTITY.reportFailure(activity, "identity offline");
+                assertNull(activity.endedReason);
+                assertSame(control, control.withIdentity(identity));
+            }
+            control.reportFailure(activity, "control offline");
+            assertEquals("control offline", activity.endedReason);
+        }
+    }
+
     private static final class SessionListener implements NativeSession.Listener {
         private final SessionSignaling session;
         String identityError, endedReason;

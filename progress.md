@@ -255,3 +255,93 @@
 - `apps/android/test/android/java/cn/crossdesk/mobile/RelayNotificationTest.java`：校验实际 Android 通知携带短摘要与展开全文。
 - `docs/安卓自动中继回退.md`：说明身份信令范围、平台通知和只能在单次尝试中确认的 TURN 可用性。
 - `progress.md`：追加修补、验证和回滚记录。
+
+## 2026-12-14 - Task: Android 自用纯净版同步官方 1.7.10 主线并准备 b13
+
+### What was done
+
+- 在本地实施分支以 CrossDesk `958e0f273bdc0348d3c6fac6ed4d808fa7eaad22` 和 MiniRTC `92ba94642bfd5f640b30fc814d5ffce89a392032` 为基线重放个人定制，保留新版文件、输入、解锁、主题、视频和 ICE 路径缓存。
+- 官方及个人版按包名区分品牌、安装能力和离线政策；个人版继续通过自建 HTTPS 检查更新。设备设置单独保存隐私选择，Windows 首次自动保护须等主机明确报告用户桌面。
+- 安全直连断流仅可回退一次；手动强制中继、全量代理、曾经走过中继和未准入会话均排除。身份信令与控制会话独立；通知提供短摘要和展开详情。
+- 个人工作流以 `1.7.10` / `13` / `PATCH_NUMBER=0` 命名，缓存按 MiniRTC 提交及共用输入区分，保持原签名门禁。未执行推送、发布或真机安装。
+
+### Testing
+
+- 在仓外 `D:\CrossDesk-stage2-verify\sync1710-android-stage2b` 执行 `python -X utf8 -B <隔离目录>\steps.py` 和 `python -X utf8 -B <隔离目录>\check.py preflight`。前七步 Git 快照双配置依次各通过 8、8、16、18、19、27、38 项 JVM 测试。
+- b13 双配置 AAPT2 36.0.0 编译、链接，SDK 36.1 优先编译各 59 份应用源码、5 份 JVM 和 12 份设备测试源码；JUnit 各 40/40 通过，D8、权限和离线资料校验通过。全局 1360 个词条、Android 每语言 520 个键，12 种语言一致，无缺失和重复。
+- NDK 28.2.13676358 编译 API 26 AArch64 JNI 对象，36 个方法声明、签名和导出匹配，验证网络回调与缓存接口。原生协议、视频管线、24 组网络报告通过；离线编译固定版本的两段真实协商函数，8 组通过，强制仅中继且无可用 TURN 时未创建连接或提交 ICE 工作。
+- 发布器 16 项离线测试及 b12 存档双重验签通过，12→13 放行、12→9、12→12、13→13 拒绝。两个 YAML、个人工作流 10 段 shell 语法、版本脚本、本地化生成器及基线差异空白检查通过。Windows 用占位模块仅隔离未调用的 fcntl 文件锁，Xmake 选择测试 4 项通过。
+- 提交后按同一套命令在干净 HEAD 复跑，最终 SHA 和实测记录见仓外交付《阶段2B-Android实施报告》。完整 Gradle 与原生链接、正式签名、覆盖安装和 Android/Windows 联动留待 CI 与真机。
+
+### Notes
+
+- 源码回滚点：在干净工作树执行 `git switch --no-recurse-submodules AsphyxiaChoke/sync-v179-android-impl`，再执行 `git -C deps/submodules/minirtc switch --detach --no-recurse-submodules 132bc270244a96f9a51319abf1291887a0290aa6`，核对主仓为 `66a6ba930f3d5992bd8c033b9d77393846a6d830`。已安装 b13 的设备须用同包名、同证书且序号大于 13 的修复包前向恢复。
+- `.github/workflows/build-android-personal.yml`：恢复个人专线构建、验包和固定证书签名，更新补丁号及原生缓存键。
+- `.github/workflows/build.yml`：通用构建排除 Android 专线。
+- `apps/android/README.md`：更新双配置构建、签名和 b13 正式制品复验命令。
+- `apps/android/app/build.gradle`：选择包名、品牌资源、个人清单、政策及 JVM 依赖。
+- `apps/android/app/src/main/AndroidManifest.xml`：共用主清单通过品牌资源显示名称。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/AboutPages.java`：接入个人软件更新、诊断和离线资料页面。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/AnnouncementInbox.java`：移除公告收件箱及状态缓存。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/AnnouncementText.java`：移除公告文案解析。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/AnnouncementView.java`：移除公告列表和详情视图。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/AppUpdateChecker.java`：移除官方升级查询。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/BackgroundSession.java`：重绑后台控制会话并在重连时重置旧状态。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/CrossDeskApplication.java`：仅个人版启动时清理旧更新缓存。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/L10n.java`：复用中继重连长文案。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/LocalizationKeys.java`：根据当前 Android 词条生成资源映射。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/MainActivity.java`：整合主题、个人更新、隐私偏好及重连和前后台生命周期。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/MobileUi.java`：提供更新红点并移除公告专用图标，保留文件刷新图标。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/NativeSession.java`：接入桌面阶段、独立解锁、身份信令和安全直连回退。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/PersonalUpdateApkProvider.java`：按私有内容 URI 只读提供已验证安装包。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/PersonalUpdateClient.java`：限制 HTTPS 同源下载并校验长度和 SHA-256。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/PersonalUpdateInstaller.java`：预检包名、安装序号和签名者，衔接系统安装授权。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/PersonalUpdateManager.java`：管理静默检查、下载和撤销授权后的队列清理。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/PersonalUpdateManifest.java`：严格解析 Android 通道并按安装序号比较。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/PrivacyScreenMemory.java`：按当前会话桌面与隐私状态判断首次自动开启资格。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/RecentConnections.java`：按服务器及设备保存未设、开、关三态偏好。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/RelayFallbackPolicy.java`：仅对已安全准入且未走过中继的自动直连允许单次回退。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/RemotePrivacyScreen.java`：限制待确认隐私操作的确认时机。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/RemoteSessionService.java`：中继重连通知使用短摘要和可展开全文。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/RemoteVersionCheck.java`：移除远端版本升级提醒。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/SessionControls.java`：在新版控制菜单中按当前状态显式请求隐私开关。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/SessionSignaling.java`：区分身份连接、等待身份和独立控制连接。
+- `apps/android/app/src/main/res/values-b+zh+Hans/strings.xml`：生成简体中文的更新、隐私及通知资源。
+- `apps/android/app/src/main/res/values-b+zh+Hant/strings.xml`：生成繁体中文的更新、隐私及通知资源。
+- `apps/android/app/src/main/res/values-de/strings.xml`：生成德语的更新、隐私及通知资源。
+- `apps/android/app/src/main/res/values-es/strings.xml`：生成西班牙语的更新、隐私及通知资源。
+- `apps/android/app/src/main/res/values-fr/strings.xml`：生成法语的更新、隐私及通知资源。
+- `apps/android/app/src/main/res/values-iw/strings.xml`：生成希伯来语的更新、隐私及通知资源。
+- `apps/android/app/src/main/res/values-ja/strings.xml`：生成日语的更新、隐私及通知资源。
+- `apps/android/app/src/main/res/values-ko/strings.xml`：生成韩语的更新、隐私及通知资源。
+- `apps/android/app/src/main/res/values-pt/strings.xml`：生成巴西葡萄牙语的更新、隐私及通知资源。
+- `apps/android/app/src/main/res/values-ru/strings.xml`：生成俄语的更新、隐私及通知资源。
+- `apps/android/app/src/main/res/values-tr/strings.xml`：生成土耳其语的更新、隐私及通知资源。
+- `apps/android/app/src/main/res/values/strings.xml`：生成英语的更新、隐私及通知资源。
+- `apps/android/app/src/official/res/values/app_branding.xml`：提供官方版英语应用名称。
+- `apps/android/app/src/personal/AndroidManifest.xml`：仅为个人版声明安装权限和私有 Provider。
+- `apps/android/app/src/personal/res/values-b+zh+Hans/app_branding.xml`：提供个人版简体中文应用名称。
+- `apps/android/app/src/personal/res/values-b+zh+Hant/app_branding.xml`：提供个人版繁体中文应用名称。
+- `apps/android/app/src/personal/res/values/app_branding.xml`：提供个人版英语应用名称。
+- `apps/android/gradle.properties`：设置 Android 1.7.10 安装序号 13。
+- `apps/android/licenses/OPEN_SOURCE_NOTICE.txt`：记录自用版本和对应源码、许可说明。
+- `apps/android/native/rtc_bridge.cpp`：移除公告事件、缓存和官方升级 JNI，保留新版共用接口。
+- `apps/android/scripts/generate_notices.py`：按配置生成离线政策、源码修订和许可资料。
+- `apps/android/test/android/java/cn/crossdesk/mobile/AnnouncementInboxTest.java`：移除已删除公告功能的设备测试。
+- `apps/android/test/android/java/cn/crossdesk/mobile/AppUpdateCheckerTest.java`：移除官方升级检查设备测试。
+- `apps/android/test/android/java/cn/crossdesk/mobile/PersonalUpdateInstrumentedTest.java`：覆盖个人包名、安装预检及私有 URI。
+- `apps/android/test/android/java/cn/crossdesk/mobile/PrivacyConsentTest.java`：适配个人版授权与撤销流程。
+- `apps/android/test/android/java/cn/crossdesk/mobile/RelayNotificationTest.java`：检查 Android 通知的收起和展开内容。
+- `apps/android/test/android/java/cn/crossdesk/mobile/RemoteVersionCheckTest.java`：移除旧远端版本弹窗测试。
+- `apps/android/test/unit/java/cn/crossdesk/mobile/PersonalUpdateCoreTest.java`：验证 OTA 解析、b12 到 b13 顺序、环回 TLS 和撤权窗口。
+- `apps/android/test/unit/java/cn/crossdesk/mobile/PrivacyScreenMemoryTest.java`：验证设备隔离、解锁回执、阶段乱序及多控制端行为。
+- `apps/android/test/unit/java/cn/crossdesk/mobile/RelayFallbackPolicyTest.java`：覆盖入会参数、代理、粘性中继及终态限制。
+- `apps/android/test/unit/java/cn/crossdesk/mobile/RemoteSessionNotificationTest.java`：核对 12 种语言的短摘要及长文案。
+- `apps/android/test/unit/java/cn/crossdesk/mobile/SessionSignalingTest.java`：覆盖身份断线恢复、重复 ID 及回退控制链独立失败。
+- `apps/android/test/verify_apk.py`：核对个人包名、Provider、DEX 地址、许可和源码元数据。
+- `apps/android/隐私政策.md`：说明自建更新、锁屏解锁、文件、剪贴板及 ICE 路径缓存。
+- `docs/安卓自动中继回退.md`：说明回退资格、无 TURN 时的真实拒绝时点和验收方法。
+- `docs/安卓自用版构建与交付.md`：记录 b13 版本、工作流、签包和覆盖安装门禁。
+- `localization/catalog.json`：合并个人更新、隐私、通知词条，保留文件浏览器共用文案。
+- `progress.md`：承接 b12 历史并追加本轮实施、验证和回滚记录。
+- `阶段2B-Android实施报告.md`（指定仓外交付目录）：记录最终提交、复跑命令、证据和验收边界。
