@@ -1,12 +1,57 @@
 package cn.crossdesk.mobile;
 
 import org.json.JSONObject;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** 只决定当前会话是否需要自动开启；设备设置是唯一的偏好写入入口。 */
 final class PrivacyScreenMemory {
     private boolean automaticFinished, hostKnown, windowsHost, firstFrame;
     // null 表示从未收到阶段报告；空字符串表示收到报告但无法确认阶段。
     private String interactiveStage;
+    private long appliedReport;
+    private Restoration queued;
+
+    // RTC 只核对不可变的入队证据；主线程撤销和 RTC 发送只能有一方取得请求。
+    static final class Restoration {
+        final long id;
+        private final long report, receivedAt;
+        private final AtomicBoolean waiting = new AtomicBoolean(true);
+
+        Restoration(long request, long report, long receivedAt) {
+            this.id = request;
+            this.report = report;
+            this.receivedAt = receivedAt;
+        }
+
+        boolean claim(long latestReport, long now) {
+            return report == latestReport && now - receivedAt <= RemotePrivacyScreen.FRESH_MS &&
+                    waiting.compareAndSet(true, false);
+        }
+    }
+
+    void applyReport(long report, RemotePrivacyScreen screen) {
+        appliedReport = report;
+        cancelRestoration(screen);
+    }
+
+    Restoration queue(RemotePrivacyScreen screen, long now) {
+        long request = screen.begin(now);
+        if (request < 0) return null;
+        queued = new Restoration(request, appliedReport, screen.receivedAt);
+        return queued;
+    }
+
+    void cancelRestoration(RemotePrivacyScreen screen) {
+        if (queued == null || !queued.waiting.compareAndSet(true, false)) return;
+        if (screen.requestId == queued.id) screen.pending = false;
+        queued = null;
+    }
+
+    void complete(Restoration request, boolean attempted, RemotePrivacyScreen screen) {
+        if (queued != request) return;
+        if (attempted) finishRestoration();
+        else cancelRestoration(screen);
+    }
 
     void hostInformation(String platform) {
         windowsHost = "windows".equals(platform);
@@ -38,7 +83,7 @@ final class PrivacyScreenMemory {
     }
 
     boolean shouldRestore(Boolean saved, boolean connected, boolean viewOnly, RemotePrivacyScreen screen, long now) {
-        if (automaticFinished || !Boolean.TRUE.equals(saved) || !connected || viewOnly || !hostKnown) return false;
+        if (automaticFinished || queued != null || !Boolean.TRUE.equals(saved) || !connected || viewOnly || !hostKnown) return false;
         // Windows 必须确认当前交互桌面；未发送阶段报告的其他主机以首帧为证据。
         boolean interactive = "user-desktop".equals(interactiveStage) ||
                 (!windowsHost && interactiveStage == null && firstFrame);
@@ -46,5 +91,8 @@ final class PrivacyScreenMemory {
                 screen.supported && screen.state == 1 && !screen.active();
     }
 
-    void finishRestoration() { automaticFinished = true; }
+    void finishRestoration() {
+        queued = null;
+        automaticFinished = true;
+    }
 }

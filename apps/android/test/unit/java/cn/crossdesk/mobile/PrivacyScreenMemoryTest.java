@@ -38,6 +38,79 @@ public class PrivacyScreenMemoryTest {
 
     private boolean restores(Boolean choice) { return memory.shouldRestore(choice, true, false, screen, NOW); }
 
+    private PrivacyScreenMemory.Restoration queueRestore() {
+        memory.hostInformation("windows");
+        memory.interactiveStage("user-desktop");
+        memory.applyReport(1, screen);
+        status(1, 1);
+        assertTrue(restores(true));
+        return memory.queue(screen, NOW);
+    }
+
+    @Test public void lockBeforeSendRevokesOnlyThisRestoreAndNewDesktopAllowsOneAttempt() {
+        var old = queueRestore();
+        assertFalse(old.claim(2, NOW)); // RTC 已收到锁屏，主线程尚未消费。
+        memory.applyReport(2, screen);
+        memory.interactiveStage("lock-screen");
+        assertFalse(screen.pending);
+        assertFalse(restores(true));
+        memory.applyReport(3, screen);
+        memory.interactiveStage("user-desktop");
+        assertTrue(restores(true));
+        var current = memory.queue(screen, NOW);
+        memory.complete(old, false, screen);
+        assertTrue(screen.pending);
+        assertTrue(current.claim(3, NOW));
+        assertFalse(current.claim(3, NOW));
+        memory.complete(current, true, screen);
+        status(1, 2);
+        assertFalse(restores(true));
+    }
+
+    @Test public void localReleaseBeforeSendPermanentlyStopsAutomaticRestoration() {
+        var old = queueRestore();
+        memory.applyReport(2, screen);
+        status(1, 2, true, 1);
+        assertFalse(old.claim(2, NOW));
+        assertFalse(screen.pending);
+        assertTrue(screen.unlockNotice);
+        status(1, 3, true, 1);
+        assertFalse(restores(true));
+        assertTrue(screen.begin(NOW, true) > old.id);
+        memory.complete(old, false, screen);
+        assertTrue(screen.pending);
+    }
+
+    @Test public void activeHostRevokesAutomaticEnableWithoutCancellingManualDisable() {
+        var old = queueRestore();
+        memory.applyReport(2, screen);
+        status(3, 2);
+        assertFalse(old.claim(2, NOW));
+        assertTrue(screen.enabled(NOW));
+        assertTrue(screen.begin(NOW) > old.id);
+        memory.finishRestoration();
+        memory.applyReport(3, screen);
+        memory.complete(old, false, screen);
+        assertTrue(screen.pending);
+        status(1, 3);
+        assertFalse(restores(true));
+    }
+
+    @Test public void expiredAndUnsupportedEvidenceCannotReachTheTransport() {
+        var expired = queueRestore();
+        assertFalse(expired.claim(1, NOW + 5001));
+        memory.complete(expired, false, screen);
+        assertFalse(screen.pending);
+        memory.applyReport(2, screen);
+        status(1, 2);
+        var old = memory.queue(screen, NOW);
+        memory.applyReport(3, screen);
+        status(1, 2, false, 0);
+        assertFalse(old.claim(2, NOW));
+        assertFalse(restores(true));
+        assertFalse(screen.pending);
+    }
+
     @Test public void acceptedUnlockCannotSubstituteForAnInteractiveDesktop() throws JSONException {
         memory.hostInformation("windows");
         memory.firstFrame();

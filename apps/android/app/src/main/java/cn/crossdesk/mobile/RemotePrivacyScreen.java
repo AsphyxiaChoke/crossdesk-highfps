@@ -4,6 +4,7 @@ import org.json.JSONObject;
 
 /** Host-confirmed privacy state; all access belongs to the main thread. */
 final class RemotePrivacyScreen {
+    static final long FRESH_MS = 5000;
     boolean desktopAvailable = true;
     boolean received, supported, inputBlockSupported, overlay, inputBlocked, remotePaused, pending;
     boolean unlockNotice;
@@ -54,7 +55,7 @@ final class RemotePrivacyScreen {
         } catch (org.json.JSONException ignored) { return false; }
     }
     boolean active() { return overlay || remotePaused || state == 2 || state == 3 || state == 4; }
-    boolean fresh(long now) { return received && now - receivedAt <= 5000; }
+    boolean fresh(long now) { return received && now - receivedAt <= FRESH_MS; }
     boolean enabled(long now) { return fresh(now) && state == 3 && overlay && !remotePaused; }
     String buttonTitle(long now) {
         if (enabled(now)) return L10n.tr("隐私屏已开启");

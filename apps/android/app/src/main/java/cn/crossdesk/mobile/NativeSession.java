@@ -114,6 +114,7 @@ final class NativeSession implements AutoCloseable {
         viewOnly = value;
         files.pauseSending(value);
         if (value) {
+            privacyMemory.cancelRestoration(privacyScreen);
             downloadPending = false;
             execute(() -> nFileBrowser(handle, null, false, false));
             stopMicrophone();
@@ -291,6 +292,8 @@ final class NativeSession implements AutoCloseable {
     private final SharedPreferences privacyProfile;
     private boolean privacyConnected;
     private volatile boolean privacyTransportActive;
+    // 只由 RTC 串行队列递增、读取，包含已经收到但主线程尚未处理的报告。
+    private long privacyReport;
     private int signalState;
     private volatile long signalGeneration;
     private boolean presenceRequested;
@@ -658,13 +661,15 @@ final class NativeSession implements AutoCloseable {
                         }
                     }
                     long observedAt = android.os.SystemClock.elapsedRealtime();
+                    int messageType = event.optInt("type", -1);
+                    long report = info != null || messageType == 5 || messageType == 10 ? ++privacyReport : 0;
                     ui(() -> {
+                        if (report != 0) privacyMemory.applyReport(report, privacyScreen);
                         if (info != null) {
                             Object policy = info.opt("lock_on_disconnect");
                             lockOnDisconnect = policy instanceof Boolean ? (Boolean)policy : null;
                             otherControllersConnected = info.optBoolean("other_controllers_connected");
                             privacyMemory.hostInformation(info.optString("platform", ""));
-                            restorePrivacy(android.os.SystemClock.elapsedRealtime());
                             listener.disconnectLockChanged();
                             supportsMicrophone = info.optBoolean("supports_microphone");
                             windowsMicrophone = "windows".equals(info.optString("platform"));
@@ -674,10 +679,12 @@ final class NativeSession implements AutoCloseable {
                             completeDisconnectLock(event.optLong("request_id"), event.optBoolean("accepted"));
                             return;
                         }
-                        if(event.optInt("type",-1)==10){
+                        if(messageType==10){
                             if (privacyConnected) receivePrivacy(event, observedAt);
-                            listener.privacyChanged();
-                        } else if (privacyMemory.receiveServiceStatus(event, privacyScreen)) {
+                        } else if (messageType == 5) {
+                            privacyMemory.receiveServiceStatus(event, privacyScreen);
+                        }
+                        if (report != 0) {
                             restorePrivacy(android.os.SystemClock.elapsedRealtime());
                             listener.privacyChanged();
                         }
@@ -850,12 +857,24 @@ final class NativeSession implements AutoCloseable {
         long now = android.os.SystemClock.elapsedRealtime();
         boolean locallyUnlocked = hadStatus && (int)(privacyScreen.localUnlockRevision - unlock) > 0;
         privacyMemory.observe(privacyScreen, locallyUnlocked, now);
-        restorePrivacy(now);
     }
     private void restorePrivacy(long now) {
         if (privacyProfile == null || closed || !privacyConnected || !privacyTransportActive) return;
-        if (privacyMemory.shouldRestore(RecentConnections.privacyScreenChoice(privacyProfile),
-                connected, viewOnly, privacyScreen, now)) sendPrivacy(1, now);
+        if (!privacyMemory.shouldRestore(RecentConnections.privacyScreenChoice(privacyProfile),
+                connected, viewOnly, privacyScreen, now)) return;
+        PrivacyScreenMemory.Restoration request = privacyMemory.queue(privacyScreen, now);
+        if (request == null) return;
+        listener.privacyChanged();
+        execute(() -> {
+            boolean attempted = connected && privacyTransportActive && !viewOnly && !closed &&
+                    request.claim(privacyReport, android.os.SystemClock.elapsedRealtime());
+            boolean sent = attempted && nPrivacy(handle, 1, true);
+            ui(() -> {
+                privacyMemory.complete(request, attempted, privacyScreen);
+                if (attempted && !sent) privacyScreen.failed(request.id);
+                listener.privacyChanged();
+            });
+        });
     }
     void lockPrivacy() { sendPrivacy(3, android.os.SystemClock.elapsedRealtime()); }
     void setPrivacyEnabled(boolean enabled) {
@@ -913,6 +932,7 @@ final class NativeSession implements AutoCloseable {
     @Override public void close() {
         if (closed) return;
         cancelWindowsUnlock();
+        privacyMemory.cancelRestoration(privacyScreen);
         closed = true; files.close(); main.removeCallbacks(lockTimeout); main.removeCallbacks(timeout);main.removeCallbacks(statisticsTick);
         RTC.execute(() -> {
             main.removeCallbacks(timeout);
