@@ -395,3 +395,30 @@ NSIS 3.11 /PPO 通过；仓外隔离夹具直接提取安装器的条件分支�
 - `docs/Windows自用版同步与验收.md`：记录最小窗口两行验收条件。
 - `progress.md`：追加本次验证和回滚记录。
 - 回滚点：`72cef8fda411c6be51c16777e98d6c62e139f99a`，可执行 `git switch -c rollback-wrap-72cef8f 72cef8fda411c6be51c16777e98d6c62e139f99a` 单独检出。
+
+## 2026-12-14 - Task: Windows 第二轮 C5 隐私屏三项时序修补
+
+### What was done
+
+开启与恢复逐次请求同代宿主确认，控制序号更新即撤销旧资格。宿主在安全桌面过渡时独立拦截普通帧，等待新的隔离帧与本轮确认。断开、重连、镜像替换或第二控制者接入前，按原设备和代次结清本机急停。
+
+### Testing
+
+在 `D:\CrossDesk-stage2-verify\sync-v1710-win-r2-fix` 重编第二轮同源探针。旧提交复现旧回执多启动、恢复首帧放行、急停后新代次重开。修补后 MSVC x64 运行 `remote_privacy_preferences_test`、`cross` 和 `boundaries` 均通过：P6/P6b 宿主排队及写入 3/134 字节后新增启动均为 0；D3/D4/D3b/D4b 拦普通帧并在新隔离确认后释放；E1–E3b 与镜像移除均只写 A 一次，B 零次，新代次 78 未重开。实际 Windows 管道配合替身桌面和物理后端；最终干净提交的隔离构建、全量回归与连续复跑见仓外《阶段2A-第2轮C5修补报告》。
+
+### Notes
+
+- `apps/desktop/src/gui/runtime/local_host_status.h`：按控制序号、连接与决策核对回执，记录宿主恢复门禁。
+- `apps/desktop/src/gui/runtime/gui_runtime.h`：保存显式开启编号、宿主门禁和确认记录。
+- `apps/desktop/src/gui/runtime/privacy_runtime.cpp`：逐次裁决、按帧来源拦截、移除归属前同步急停。
+- `apps/desktop/src/privacy/privacy_controller.h`：用恢复请求编号区分连续挂起。
+- `apps/desktop/src/privacy/privacy_controller.cpp`：提交前核对当前恢复编号。
+- `apps/desktop/src/platform/windows/gui/application/local_host_application.cpp`：交换隔离确认，处理有序回执和镜像退出。
+- `apps/desktop/src/platform/windows/gui/runtime/windows_service_runtime.cpp`：服务检测到非普通桌面时触发宿主门禁。
+- `apps/desktop/src/gui/features/devices/session_device_manager.cpp`：采集回调按实际帧源通知门禁。
+- `apps/desktop/src/gui/runtime/connection_runtime.cpp`：断开前处理原归属。
+- `apps/desktop/src/gui/runtime/peer_event_handler.cpp`：变更传输代次前检查原设备急停。
+- `apps/desktop/tests/remote_privacy_preferences_test.cpp`：新增连续恢复、异步回执、隔离确认和急停归属回归。
+- `docs/Windows自用版同步与验收.md`：补充 C5 交错时序的验收条件。
+- `progress.md`：追加本轮修补、验证与回滚记录。
+- 回滚点：`8a614fba7d4228fc0fb7a3e8b2f120ac8fb1f572`，可执行 `git switch -c rollback-c5-r2 8a614fba7d4228fc0fb7a3e8b2f120ac8fb1f572` 单独检出。

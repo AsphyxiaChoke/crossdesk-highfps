@@ -429,12 +429,14 @@ class GuiRuntime : protected gui_detail::GuiState {
 #endif
 #ifdef _WIN32
   bool WaitingForPrivacyDisplay();
-  bool DeferDisplayPublication();
+  bool DeferDisplayPublication(bool user_frame = false);
   std::atomic<bool> display_publication_pending_{false};
   std::atomic<bool> frontend_auto_display_off_{false};
   std::atomic<bool> frontend_preparing_display_off_{false};
   std::optional<bool> local_display_off_pending_sent_;
   std::optional<bool> local_display_off_mode_sent_;
+  HostDisplayRecovery host_display_recovery_;
+  uint64_t local_display_recovery_sent_ = 0;
   // Accessed only by the serialized remote input worker.
   std::unordered_map<std::string, LockedMouseMotion> locked_mouse_motion_;
   std::shared_ptr<LocalHostChannel> local_host_;
@@ -514,10 +516,12 @@ class GuiRuntime : protected gui_detail::GuiState {
   std::deque<QueuedPrivacyCommand> privacy_commands_;
 #ifdef _WIN32
   // 与控制端能力和连接代次共同受 connection_status_mutex_ 保护。
+  uint64_t next_privacy_enable_ = 0;
   struct DeferredPrivacyEnable {
     QueuedPrivacyCommand request;
     uint32_t unlock_revision;
     uint64_t capture_deadline;
+    uint64_t revision;
   };
   std::optional<DeferredPrivacyEnable> deferred_privacy_enable_;
   std::optional<PrivacyPreferenceRequest> pending_privacy_preference_;

@@ -116,7 +116,57 @@ bool CheckCaptureRecovery(bool fail) {
     if (!Await([&] { return privacy.Snapshot().state == PrivacyState::off; })) return false;
   }
   privacy.ResumeAfterDesktopRecovery();
-  return attempts == (fail ? 1 : 2) && !privacy.AutomaticRecoveryRequested();
+  return attempts == (fail ? 1 : 2) && !privacy.AutomaticRecoveryRequest();
+}
+
+bool CheckRecoveryRequest() {
+  using namespace crossdesk;
+  std::atomic<int> attempts{0};
+  std::atomic<bool> blocking{false};
+  PrivacyController privacy([&] { return std::make_unique<ProbeBackend>(attempts, blocking, false); });
+  privacy.CaptureChanged(true);
+  privacy.EnableOnConnection();
+  if (!Await([&] { return privacy.Snapshot().state == PrivacyState::on; })) return false;
+  privacy.SuspendForDesktop();
+  if (!Await([&] { return !privacy.Engaged(); })) return false;
+  privacy.ResumeAfterDesktopRecovery();
+  const auto old = privacy.AutomaticRecoveryRequest();
+  privacy.SuspendForDesktop();
+  privacy.ResumeAfterDesktopRecovery();
+  const auto current = privacy.AutomaticRecoveryRequest();
+  if (!old || !current || old == current) return false;
+  privacy.ApplyAutomaticRecovery(old);
+  if (privacy.Engaged() || attempts != 1) return false;
+  privacy.ApplyAutomaticRecovery(current);
+  return Await([&] { return privacy.Snapshot().state == PrivacyState::on; }) && attempts == 2;
+}
+
+// 急停后原生连接和镜像连接都只能按旧代次写回，不能用重连代次补写。
+bool CheckEmergencyOwner(bool mirrored) {
+  using namespace crossdesk;
+  std::atomic<int> attempts{0};
+  std::atomic<bool> blocking{false}, emergency{false};
+  PrivacyController privacy([&] {
+    return std::make_unique<ProbeBackend>(attempts, blocking, false, &emergency);
+  });
+  PrivacySessionPolicy sessions;
+  sessions.Connected("A", !mirrored || sessions.ObserveMirroredTransport("A", 120, 1, 1));
+  sessions.SetSupported("A", true);
+  const PrivacyPreferenceOwner owner{"A", "pair-a", sessions.TransportEpoch("A", 77), 0, true};
+  privacy.CaptureChanged(true);
+  privacy.EnableOnConnection();
+  if (!Await([&] { return privacy.Snapshot().state == PrivacyState::on; })) return false;
+  emergency = true;
+  if (!Await([&] { return privacy.Snapshot().state == PrivacyState::off; })) return false;
+  const auto stopped = privacy.Snapshot();
+  if (!owner.ShouldRememberUnlock("A", sessions.TransportEpoch("A", 77), stopped)) return false;
+  sessions.Disconnected("A");
+  sessions.Connected("B", true);
+  if (owner.ShouldRememberUnlock("B", owner.epoch, stopped)) return false;
+  sessions.Disconnected("B");
+  sessions.Connected("A", !mirrored || sessions.ObserveMirroredTransport("A", 121, 1, 1));
+  return !owner.ShouldRememberUnlock("A", sessions.TransportEpoch("A", 78), stopped) &&
+         attempts == 1 && stopped.local_unlock_revision == 1;
 }
 
 // 收件箱为空时，内核未读字节和已完成但未解包的读取都必须阻止开启。
@@ -460,6 +510,57 @@ int main() {
       PrivacySessionPolicy::AwaitingDisplayAck(6, 6, 100, 101) ||
       PrivacySessionPolicy::AwaitingDisplayAck(5, 6, 101, 101)) return 57;
 
+  // 已确认的登录屏障不能代替恢复确认。旧帧和前一轮回执均不得放行。
+  {
+    HostDisplayRecovery recovery;
+    recovery.SecureDesktop();
+    if (recovery.Pending()) return 71;
+    recovery.Apply(true, 0);
+    recovery.SecureDesktop();
+    recovery.Apply(true, 0);
+    if (!recovery.Pending() || recovery.Captured(30)) return 72;
+    recovery.UserFrame(30);
+    const auto old = recovery.Captured(31);
+    if (!old || !recovery.Pending() || recovery.Captured(30)) return 73;
+    recovery.SecureDesktop();
+    recovery.UserFrame(33);
+    recovery.Apply(true, old);
+    const auto fresh = recovery.Captured(34);
+    if (!recovery.Pending() || recovery.Captured(33) || !fresh || fresh == old) return 74;
+    recovery.Apply(true, fresh);
+    if (recovery.Pending()) return 75;
+    recovery.SecureDesktop();
+    recovery.Apply(false, 0);
+    if (recovery.Pending()) return 76;
+  }
+
+  // 回执 5 不能覆盖新开启 6；关闭 7 排在新回执前时不得提交。
+  {
+    using Action = LocalHostStatus::PrivacyAction;
+    LocalHostStatus status;
+    status.AdvanceControllerSequence(5);
+    const LocalHostStatus::PrivacyDecision initial{Action::initial, gui, 77, 120};
+    if (!status.BeginPrivacyDrain(initial) || !status.ReceivePrivacyDrain(gui, 1, 5) ||
+        status.BeginPrivacyDrain(initial) || status.privacy_drained != 5) return 65;
+    status.AdvanceControllerSequence(6);
+    const LocalHostStatus::PrivacyDecision enable{Action::explicit_enable, gui, 77, 1};
+    if (status.privacy_drained || !status.BeginPrivacyDrain(enable) ||
+        !status.ReceivePrivacyDrain(gui, 1, 5) || status.privacy_drained ||
+        !status.ReceivePrivacyDrain(old_gui, 2, 6) || status.privacy_drained) return 66;
+    status.AdvanceControllerSequence(7);
+    if (!status.ReceivePrivacyDrain(gui, 2, 7) || status.privacy_drained) return 67;
+    for (const auto& decision : std::vector<LocalHostStatus::PrivacyDecision>{
+             enable, {Action::explicit_enable, gui, 77, 2}, {Action::recovery, gui, 77, 2},
+             {Action::recovery, gui, 78, 2}, {Action::recovery, gui + 1, 78, 2}}) {
+      if (!status.BeginPrivacyDrain(decision) || status.privacy_drained ||
+          !status.ReceivePrivacyDrain(decision.attachment, status.privacy_drain, 7) ||
+          status.privacy_drained != 7) return 68;
+    }
+    status.Merge({{"controllers", nlohmann::json::object()}, {"controller_sequence", 8}});
+    if (status.privacy_drained || !status.BeginPrivacyDrain(initial) ||
+        status.ReceivePrivacyDrain(gui, status.privacy_drain, 9) || status.privacy_drained) return 69;
+  }
+
   // b11 各档：手机不发开启时走自动裁决，开启时接管同一机会并等待新采集。
   using Deferred = PrivacySessionPolicy::DeferredEnableAction;
   for (const auto mobile : {std::optional<bool>{}, std::optional{false}, std::optional{true}}) {
@@ -490,6 +591,8 @@ int main() {
 #ifdef _WIN32
   if (!CheckCaptureRecovery(false) || !CheckCaptureRecovery(true)) return 62;
   if (!CheckControlPipe()) return 63;
+  if (!CheckRecoveryRequest()) return 70;
+  if (!CheckEmergencyOwner(false) || !CheckEmergencyOwner(true)) return 77;
 #endif
   std::cout << "Remote privacy preferences passed\n";
 }

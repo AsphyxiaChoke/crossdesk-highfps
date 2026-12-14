@@ -196,6 +196,8 @@ void GuiRuntime::ForgetPrivacyConnection(const std::string& remote_id) {
   if (pending_privacy_preference_ && pending_privacy_preference_->controller == remote_id)
     pending_privacy_preference_.reset();
   if (privacy_preference_owner_ && privacy_preference_owner_->controller == remote_id) {
+    SyncLocalPrivacyUnlockLocked(privacy_.Snapshot());
+    if (!privacy_preference_owner_) return;
     const bool automatic = privacy_preference_owner_->automatic;
     privacy_preference_owner_.reset();
     if (automatic) privacy_.Disconnected();
@@ -205,6 +207,7 @@ void GuiRuntime::ForgetPrivacyConnection(const std::string& remote_id) {
 bool GuiRuntime::WaitingForPrivacyDisplay() {
   if (unattended_host_) {
     if (!local_gui_ready_) return false;
+    if (host_display_recovery_.Pending()) return true;
     if (frontend_display_off_mode_ && PrivacySessionPolicy::AwaitingDisplayAck(
           frontend_applied_controller_sequence_, host_display_barrier_sequence_,
           SDL_GetTicks(), host_display_barrier_deadline_)) return true;
@@ -230,12 +233,12 @@ bool GuiRuntime::WaitingForPrivacyDisplay() {
           (PendingInitialPrivacy() || privacy_.Snapshot().state == PrivacyState::starting));
 }
 
-bool GuiRuntime::DeferDisplayPublication() {
-  // 登录画面由安全桌面独立发布；普通桌面暂不可用时也释放显示信息。
+bool GuiRuntime::DeferDisplayPublication(bool user_frame) {
+  // 普通帧以采集来源为准；显示信息沿用桌面探测，不能让旧的 UAC 缓存放行普通帧。
   const bool pending = display_publication_pending_.load() || WaitingForPrivacyDisplay();
   if (!pending || !PrivacySessionPolicy::HoldFirstFrame(
         config_center_->GetPrivacyScreenMode() == PrivacyScreenMode::display_off || unattended_host_,
-        !windows_consent_ui_.load() && IsWindowsPrivacyDesktopAvailable(), pending)) return false;
+        user_frame || (!windows_consent_ui_.load() && IsWindowsPrivacyDesktopAvailable()), pending)) return false;
   if (!display_publication_pending_.exchange(true))
     LOG_INFO("Privacy: deferring desktop video and display geometry");
   return true;
@@ -264,7 +267,7 @@ void GuiRuntime::QueuePrivacyCommand(const std::string& remote_id,
     // 显式开启接管首次候选。保留命令输入策略和设备记忆，不改成自动命令。
     const auto unlock_revision = privacy_.Snapshot().local_unlock_revision;
     deferred_privacy_enable_ = DeferredPrivacyEnable{{remote_id, command, epoch->second},
-        unlock_revision, had_candidate ? 0 : SDL_GetTicks() + 10000};
+        unlock_revision, had_candidate ? 0 : SDL_GetTicks() + 10000, ++next_privacy_enable_};
     return;
   }
 #endif
@@ -351,6 +354,7 @@ void GuiRuntime::HandlePrivacy() {
         if (config_center_->SetPrivacyLocalUnlock(false) == 0) {
 #ifdef _WIN32
           // 这是用户明确锁定，不再归自动恢复路径负责。
+          SyncLocalPrivacyUnlockLocked(privacy_.Snapshot());
           privacy_preference_owner_.reset();
 #endif
           privacy_settings_changed_ = true;
@@ -385,18 +389,19 @@ void GuiRuntime::HandlePrivacy() {
     std::unique_lock lock(connection_status_mutex_);
 #ifdef _WIN32
     bool waiting_for_drain = false;
-    const auto commit_after_input = [&](const std::string& id, auto commit) {
+    using Action = LocalHostStatus::PrivacyAction;
+    const auto commit_after_input = [&](const std::string& id, Action action, uint64_t revision, auto commit) {
       if (!managed_host_frontend_ || (!attachment && id.rfind("lan/", 0) == 0)) {
         commit();
       } else if (local_host_ && attachment) {
         auto& host = local_host_status_;
         waiting_for_drain = true;
-        if (!host.privacy_drain) {
-          host.privacy_drain = ++host.next_privacy_drain;
+        if (host.BeginPrivacyDrain({action, attachment, controller_connection_epochs_.at(id), revision})) {
           if (!local_host_->Send({{"op", "privacy_drain"}, {"request", host.privacy_drain}}, attachment))
-            host.privacy_drain = 0;
-        } else if (host.privacy_drained && !host.controllers_dirty &&
+            host.ClearPrivacyDrain();
+        } else if (host.privacy_drained == host.controller_sequence && !host.controllers_dirty &&
                    local_host_->WithDrainedInput(attachment, commit)) {
+          host.ClearPrivacyDrain();
           waiting_for_drain = false;
         }
       }
@@ -416,7 +421,7 @@ void GuiRuntime::HandlePrivacy() {
         deferred_privacy_enable_.reset();
       } else if (action == PrivacySessionPolicy::DeferredEnableAction::enable) {
         auto key = PrivacyPreferenceKey(id);
-        commit_after_input(id, [&] {
+        commit_after_input(id, Action::explicit_enable, deferred.revision, [&] {
           // 控制器等待新采集就绪，并在执行前再由 Windows 后端检查桌面。
           pending_privacy_preference_.reset();
           privacy_.Enable(command.block_local_input, true, deferred.unlock_revision);
@@ -451,7 +456,7 @@ void GuiRuntime::HandlePrivacy() {
         }
       };
       if (desktop_ready && privacy_sessions_.AutomaticReady(waiting, allowed, identity_ready))
-        commit_after_input(waiting, decide);
+        commit_after_input(waiting, Action::initial, epoch, decide);
       else
         decide();
     }
@@ -465,16 +470,14 @@ void GuiRuntime::HandlePrivacy() {
              !privacy_sessions_.MirroredAutomaticAllowed(id, local_host_ ? local_host_->Attachment() : 0) ||
              !ShouldAutoEnablePrivacy(id)))) {
         ForgetPrivacyConnection(id);
-      } else if (owner.automatic && privacy_.AutomaticRecoveryRequested() &&
-                 privacy_.Snapshot().local_unlock_revision == privacy_preference_unlock_revision_) {
-        const bool allowed = AutomaticPrivacyAllowed(id);
-        if (allowed) commit_after_input(id, [&] { privacy_.ApplyAutomaticRecovery(true); });
+      } else if (owner.automatic && !deferred_privacy_enable_) {
+        const auto recovery = privacy_.AutomaticRecoveryRequest();
+        if (recovery && desktop_ready && AutomaticPrivacyAllowed(id) &&
+            privacy_.Snapshot().local_unlock_revision == privacy_preference_unlock_revision_)
+          commit_after_input(id, Action::recovery, recovery, [&] { privacy_.ApplyAutomaticRecovery(recovery); });
       }
     }
-    if (!waiting_for_drain) {
-      local_host_status_.privacy_drain = 0;
-      local_host_status_.privacy_drained = false;
-    }
+    if (!waiting_for_drain) local_host_status_.ClearPrivacyDrain();
     bool automatic_intent = false;
     status = privacy_.Snapshot(&automatic_intent);
 #else

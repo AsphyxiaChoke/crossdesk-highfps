@@ -706,6 +706,10 @@ void PeerEventHandler::ProcessConnectionStatus(MiniRtcConnectionStatus status,
       std::unique_lock lock(runtime->connection_status_mutex_);
       if (!handler->IsDirect() && runtime->config_center_->IsIpDirectOnly()) return;
       if (status == MiniRtcConnectionConnected) {
+#ifdef _WIN32
+        // 在镜像替换传输或另一控制者接入之前保留原设备写回机会。
+        runtime->SyncLocalPrivacyUnlockLocked(runtime->privacy_.Snapshot());
+#endif
         const auto previous = runtime->connection_status_.find(remote_id);
         if (previous == runtime->connection_status_.end() || previous->second != status) {
           runtime->controller_connection_epochs_[remote_id] =
@@ -729,11 +733,12 @@ void PeerEventHandler::ProcessConnectionStatus(MiniRtcConnectionStatus status,
         runtime->ApplyPrivacyAdmission();
       }
       if (status != MiniRtcConnectionConnected &&
-          runtime->controller_connection_epochs_.erase(remote_id)) {
-        runtime->privacy_sessions_.Disconnected(remote_id);
+          runtime->controller_connection_epochs_.contains(remote_id)) {
 #ifdef _WIN32
         runtime->ForgetPrivacyConnection(remote_id);
 #endif
+        runtime->controller_connection_epochs_.erase(remote_id);
+        runtime->privacy_sessions_.Disconnected(remote_id);
         runtime->cursor_image_controllers_.erase(remote_id);
         runtime->controller_display_windows_.erase(remote_id);
       }

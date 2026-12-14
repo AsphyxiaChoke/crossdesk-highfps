@@ -215,6 +215,7 @@ void GuiRuntime::HandleWindowsServiceIntegration() {
   const bool status_ok = ParseWindowsServiceInteractiveStatus(result->response, &status);
   const bool user_desktop_recovered = PreferUserDesktopInput(
       current_user_desktop, status.consent_ui_visible);
+  if (unattended_host_ && !user_desktop_recovered) host_display_recovery_.SecureDesktop();
   if (status.available || status.session_mismatch) {
     windows_consent_ui_.store(status.available && status.consent_ui_visible);
   }

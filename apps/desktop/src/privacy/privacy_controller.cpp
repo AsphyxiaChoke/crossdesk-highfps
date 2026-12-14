@@ -130,7 +130,7 @@ void PrivacyController::EnableOnConnectionLocked() {
   if (quit_ || (engaged_.load() && !disable_pending_)) return;
 #ifdef _WIN32
   if (!text_.allow_local_unlock) return;
-  automatic_recovery_requested_ = false;
+  automatic_recovery_request_ = 0;
 #endif
   // A reconnect may arrive before asynchronous AppKit recovery has completed.
   engaged_.store(true);
@@ -153,7 +153,7 @@ void PrivacyController::DisableLocked() {
   automatic_enable_ = false;
   resume_after_unlock_ = false;
 #ifdef _WIN32
-  automatic_recovery_requested_ = false;
+  automatic_recovery_request_ = 0;
 #endif
   // Nothing to restore when privacy is already off and no cleanup is retrying.
   if (quit_ || (!engaged_.load() && !disable_pending_)) return;
@@ -169,7 +169,7 @@ void PrivacyController::SuspendForDesktop() {
   if (quit_) return;
   if (automatic_enable_) resume_after_unlock_ = true;
 #ifdef _WIN32
-  automatic_recovery_requested_ = false;
+  automatic_recovery_request_ = 0;
 #endif
   FailLocked(automatic_enable_
                  ? "Secure desktop or lock screen; automatic privacy will resume after desktop recovery"
@@ -181,21 +181,21 @@ void PrivacyController::ResumeAfterDesktopRecovery() {
   // Other capture-running notifications can arrive earlier during recovery.
   if (capture_running_ && resume_after_unlock_ && automatic_enable_) {
 #ifdef _WIN32
-    automatic_recovery_requested_ = true;
+    if (!automatic_recovery_request_) automatic_recovery_request_ = ++next_recovery_request_;
 #else
     EnableOnConnectionLocked();
 #endif
   }
 }
 #ifdef _WIN32
-bool PrivacyController::AutomaticRecoveryRequested() const {
+uint64_t PrivacyController::AutomaticRecoveryRequest() const {
   std::lock_guard lock(mutex_);
-  return automatic_enable_ && automatic_recovery_requested_;
+  return automatic_enable_ ? automatic_recovery_request_ : 0;
 }
 
-void PrivacyController::ApplyAutomaticRecovery(bool allowed) {
+void PrivacyController::ApplyAutomaticRecovery(uint64_t request) {
   std::lock_guard lock(mutex_);
-  if (!allowed || !automatic_enable_ || !automatic_recovery_requested_) return;
+  if (!request || !automatic_enable_ || request != automatic_recovery_request_) return;
   if (resume_after_unlock_ && !capture_running_) return;
   EnableOnConnectionLocked();
 }
@@ -253,7 +253,7 @@ void PrivacyController::IdleCaptureStopped() {
   if (automatic_enable_ && !resume_after_unlock_ && !capture_running_ &&
       failure_ == kCaptureChanged) {
 #ifdef _WIN32
-    automatic_recovery_requested_ = true;
+    if (!automatic_recovery_request_) automatic_recovery_request_ = ++next_recovery_request_;
 #else
     EnableOnConnectionLocked();
 #endif

@@ -194,6 +194,7 @@ void GuiRuntime::PublishLocalHostStatus() {
     password_pending = password_change_pending_ || credential_recovery_in_progress_;
   }
   const auto capture_tick = host_capture_tick_.load();
+  const auto isolated_frame = privacy_.DisplayOffFrameTime();
   Json status{{"op", "status"}, {"online", signal_connected_.load()},
       {"server_restarting", signal_status_ == MiniRtcSignalServerRestarting},
       {"server_key", config_center_->ActiveServer().Key()},
@@ -203,7 +204,8 @@ void GuiRuntime::PublishLocalHostStatus() {
       {"tls_error", signal_status_ == MiniRtcSignalTlsCertError},
       {"identity", server_switching_ ? std::string{} : settings_.ActiveIdentity()}, {"self_hosted", config_center_->IsSelfHosted()},
       {"capture", screen_capturer_is_started_ && capture_tick != 0 && SDL_GetTicks() - capture_tick < 2000},
-      {"privacy_virtual_frame", privacy_.DisplayOffFrameTime()},
+      {"privacy_virtual_frame", isolated_frame},
+      {"privacy_recovery", host_display_recovery_.Captured(isolated_frame)},
       {"cursor_owned", devices_.OwnsNativeCursor()},
       {"password_pending", password_pending || settings_.HasPendingPasswordChange()}, {"identity_rejected", CanRegisterDevice()}};
   // Settings/trust mutations invalidate this profile; reattachment sends a
@@ -293,6 +295,10 @@ void GuiApplication::TickLocalHost() {
         stream.data(), stream.size(), peer_events_.get());
   };
   const auto remove_mirror = [this](const std::string& id) {
+    {
+      std::unique_lock lock(connection_status_mutex_);
+      SyncLocalPrivacyUnlockLocked(privacy_.Snapshot());
+    }
     if (peer_events_) peer_events_->ApplyConnectionStatus(MiniRtcConnectionClosed, id);
     std::lock_guard lock(local_host_state_mutex_);
     if (auto it = mirrored_controllers_.find(id); it != mirrored_controllers_.end()) {
@@ -456,6 +462,7 @@ void GuiApplication::TickLocalHost() {
             frontend_applied_controller_sequence_ = 0;
             host_display_barrier_sequence_ = 0;
             frontend_preparing_display_off_ = false;
+            host_display_recovery_.Apply(false, 0);
             std::string id;
             uint32_t request;
             {
@@ -509,6 +516,9 @@ void GuiApplication::TickLocalHost() {
           continue;
         }
         if (op == "privacy_cursor") {
+          const bool protect = message.value("display_off_requested", false);
+          host_display_recovery_.Apply(protect, message.value("confirmed_recovery", uint64_t{0}),
+                                       protect && !IsCurrentSessionUserDesktopActive());
           frontend_preparing_display_off_ = message.value("preparing_display_off", false);
           frontend_applied_controller_sequence_ = message.value("controller_sequence", uint64_t{0});
           frontend_display_off_mode_ = message.value("display_off_mode", false);
@@ -753,6 +763,7 @@ void GuiApplication::TickLocalHost() {
         local_cursor_hidden_sent_.reset();
         local_cursor_request_sent_.reset();
         local_display_off_pending_sent_.reset();
+        local_display_recovery_sent_ = 0;
         local_display_off_mode_sent_.reset();
         local_display_barrier_reported_sequence_ = 0;
         local_cursor_policy_ready_ = false;
@@ -798,10 +809,8 @@ void GuiApplication::TickLocalHost() {
           FinishServerSwitch(static_cast<SwitchState>(state));
         }
       } else if (op == "privacy_drained") {
-        if (local_host_status_.privacy_drain && message.at("request") == local_host_status_.privacy_drain) {
-          local_host_status_.privacy_drained = message.at("through") == local_host_status_.controller_sequence;
-          if (!local_host_status_.privacy_drained) local_host_->Reconnect(attachment);
-        }
+        if (!local_host_status_.ReceivePrivacyDrain(attachment, message.at("request"), message.at("through")))
+          local_host_->Reconnect(attachment);
       } else if (op == "prepare_ota_result") {
         FinishPersonalUpdatePreparation(message.at("request").get<uint64_t>(), message.at("idle").get<bool>());
       } else if (op == "controllers") {
@@ -919,7 +928,7 @@ void GuiApplication::TickLocalHost() {
         const auto& data = message.at("bytes").get_binary();
         deliver(id, stream, reinterpret_cast<const char*>(data.data()), data.size());
         if (message.contains("controller_sequence"))
-          local_host_status_.controller_sequence = message.at("controller_sequence").get<uint64_t>();
+          local_host_status_.AdvanceControllerSequence(message.at("controller_sequence").get<uint64_t>());
       } else if (op == "signal" && peer_events_) {
         const auto data = message.at("message").get<std::string>();
         PeerEventHandler::OnSignalMessage(data.data(), data.size(), peer_events_.get());
@@ -1001,24 +1010,31 @@ void GuiApplication::TickLocalHost() {
     const bool hidden = SharedDxgiCursorState().LocalPrivacyCursorHidden();
     const bool requested = privacy_.Requested();
     const bool display_off = config_center_->GetPrivacyScreenMode() == PrivacyScreenMode::display_off;
+    const auto privacy_status = privacy_.Snapshot();
     const bool preparing_display_off = display_off &&
         (PendingInitialPrivacy() || privacy_.PreparingDisplayOff() ||
-         privacy_.Snapshot().state == PrivacyState::starting);
+         privacy_status.state == PrivacyState::starting);
+    const uint64_t confirmed_recovery = privacy_status.physical_displays_off && !preparing_display_off
+        ? local_host_status_.values.value("privacy_recovery", uint64_t{0}) : 0;
     const auto applied_sequence = local_host_status_.controllers_dirty
         ? local_display_barrier_reported_sequence_ : local_host_status_.controller_sequence;
     if (requested || !config_center_->IsEnablePrivacyScreen()) local_cursor_policy_ready_ = true;
     if (local_cursor_hidden_sent_ != hidden || local_display_off_pending_sent_ != preparing_display_off ||
+        local_display_recovery_sent_ != confirmed_recovery ||
         local_display_off_mode_sent_ != display_off ||
         local_display_barrier_reported_sequence_ != applied_sequence ||
         (local_cursor_policy_ready_ && local_cursor_request_sent_ != requested)) {
       Json command{{"op", "privacy_cursor"}, {"hidden", hidden}};
       command["preparing_display_off"] = preparing_display_off;
+      command["display_off_requested"] = privacy_status.physical_displays_off || (display_off && requested);
+      command["confirmed_recovery"] = confirmed_recovery;
       command["controller_sequence"] = applied_sequence;
       command["display_off_mode"] = display_off;
       if (local_cursor_policy_ready_) command["requested"] = requested;
       if (local_host_->Send(command)) {
         local_cursor_hidden_sent_ = hidden;
         local_display_off_pending_sent_ = preparing_display_off;
+        local_display_recovery_sent_ = confirmed_recovery;
         local_display_off_mode_sent_ = display_off;
         local_display_barrier_reported_sequence_ = applied_sequence;
         if (local_cursor_policy_ready_) local_cursor_request_sent_ = requested;

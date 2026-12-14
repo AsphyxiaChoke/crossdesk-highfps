@@ -32,8 +32,8 @@ class PrivacyController {
   void SuspendForDesktop();
   void ResumeAfterDesktopRecovery();
 #ifdef _WIN32
-  bool AutomaticRecoveryRequested() const;
-  void ApplyAutomaticRecovery(bool allowed);
+  uint64_t AutomaticRecoveryRequest() const;
+  void ApplyAutomaticRecovery(uint64_t request);
 #endif
   void CancelAutomaticResume();
   void Disable();
@@ -77,7 +77,7 @@ class PrivacyController {
   bool automatic_enable_ = false;
   bool resume_after_unlock_ = false;
 #ifdef _WIN32
-  bool automatic_recovery_requested_ = false;
+  uint64_t automatic_recovery_request_ = 0, next_recovery_request_ = 0;
 #endif
   bool capture_running_ = false;
   bool preparing_display_off_ = false;
