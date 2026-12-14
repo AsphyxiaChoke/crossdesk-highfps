@@ -345,3 +345,55 @@
 - `localization/catalog.json`：合并个人更新、隐私、通知词条，保留文件浏览器共用文案。
 - `progress.md`：承接 b12 历史并追加本轮实施、验证和回滚记录。
 - `阶段2B-Android实施报告.md`（指定仓外交付目录）：记录最终提交、复跑命令、证据和验收边界。
+
+## 2026-12-14 - Task: Android 1.7.10 b13 第 1 轮终审修补与复验
+
+### What was done
+
+- 收紧自动隐私屏的发送条件，隔离旧会话及旧屏幕的弹窗、文件结果与超时，覆盖 A-M01 至 A-M03。
+- 收紧折叠通知字宽并保留展开原因，修正德语网络状态、清除三条旧提示，覆盖 B-01 至 B-03。
+- 补全个人构建的共享编译输入、缓存摘要和 Android 专线推送隔离，覆盖 B-04、B-05。
+
+### Testing
+
+- 在 `D:\CrossDesk-stage2-verify\sync1710-android-r1-fix` 隔离执行。原版两配置均复现两次失效开启、跨屏旧选择、误关后台连接，7 种语言在 26dp 超宽。修补提交 `8060a18019f52e12adbfb9acf687d2602ec265e2` 用 `python -X utf8 -B D:\CrossDesk-stage2-verify\sync1710-android-r1-fix\check.py verify` 整套通过，最终提交同命令参数换为 `final`，证据见 `final/check.log` 与仓外报告。
+- 双配置各通过清单合并、AAPT2、SDK 36.1 优先 javac、47 项 JVM、12 个设备测试类编译和生产 D8。两版各 35 个探针会话创建与销毁配平；锁屏和主机解除的旧开启均为 0，正常开启、手动关和锁定各 1；旧面板调用 0，旧文件结果与超时不影响新连接，原会话 5 分钟超时仍结束 1 次。
+- 12 种语言各 517 键，22/26dp 字号最大宽度分别 163.8/193.5dp，生产 DEX 与资源旧片段及资源 ID 命中 0。15 份 YAML、107 段 Bash、18 个单文件触发与摘要变更通过；普通 Android 专线推送仅匹配个人构建。
+- ARM64 JNI 36 项签名、MSVC 协议与视频管线、8 组 ICE、24 组网络报告、客户端版本、资源生成器、发布器 16 项离线测试、b12 验签及 12→13 放行、对官方基线的 `git diff --check` 均通过。正式 CI 签包和真机验收待执行。
+
+### Notes
+
+- 回滚点：`509fabd050a3cf83262b6c7578055ef5c8ebe904`。需要复现修补前版本时，在干净工作树执行 `git switch --detach 509fabd050a3cf83262b6c7578055ef5c8ebe904`，返回执行 `git switch AsphyxiaChoke/sync-v1710-android-impl`。固定 MiniRTC 与本地 b12 锚点保留。
+- `.github/workflows/build-android-personal.yml`：四组桌面共享输入同时加入构建触发和原生缓存摘要。
+- `.github/workflows/build-cli.yml`：CLI 的分支推送排除 Android 专线。
+- `.github/workflows/build-mcp.yml`：MCP 的分支推送排除 Android 专线。
+- `.github/workflows/check-versions.yml`：独立版本检查排除 Android 专线并明确保留全部标签。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/LocalizationKeys.java`：生成 517 项 Android 资源映射，移除三个旧提示键。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/MainActivity.java`：前后台切换时清理旧面板，按会话、控件、屏幕和文件请求归属复核迟到操作。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/NativeSession.java`：按 RTC 最新报告代次复核自动开启并与手动隐私操作分离。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/PrivacyScreenMemory.java`：使排队恢复请求只能被发送或撤销一次，过期回调只能清理自己的等待状态。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/RemotePrivacyScreen.java`：主线程与发送队列共用 5 秒新鲜度上限。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/SessionControls.java`：会话结束关闭完整菜单，分辨率选择携带原始目标并拒绝失效对话框。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/SessionTarget.java`：按实例判断会话与保活归属，校验面板的控件和显示器身份。
+- `apps/android/app/src/main/res/values-b+zh+Hans/strings.xml`：重新生成简体中文资源，去掉三条旧提示。
+- `apps/android/app/src/main/res/values-b+zh+Hant/strings.xml`：重新生成繁体中文资源，去掉三条旧提示。
+- `apps/android/app/src/main/res/values-de/strings.xml`：重新生成德语资源，去掉三条旧提示，同步短摘要和 SRTP 开启文案。
+- `apps/android/app/src/main/res/values-es/strings.xml`：重新生成西班牙语资源，去掉三条旧提示，同步短摘要。
+- `apps/android/app/src/main/res/values-fr/strings.xml`：重新生成法语资源，去掉三条旧提示，同步短摘要。
+- `apps/android/app/src/main/res/values-iw/strings.xml`：重新生成希伯来语资源，去掉三条旧提示，同步短摘要。
+- `apps/android/app/src/main/res/values-ja/strings.xml`：重新生成日语资源，去掉三条旧提示。
+- `apps/android/app/src/main/res/values-ko/strings.xml`：重新生成韩语资源，去掉三条旧提示。
+- `apps/android/app/src/main/res/values-pt/strings.xml`：重新生成葡萄牙语资源，去掉三条旧提示，同步短摘要。
+- `apps/android/app/src/main/res/values-ru/strings.xml`：重新生成俄语资源，去掉三条旧提示，同步短摘要。
+- `apps/android/app/src/main/res/values-tr/strings.xml`：重新生成土耳其语资源，去掉三条旧提示，同步短摘要。
+- `apps/android/app/src/main/res/values/strings.xml`：重新生成英语资源，去掉三条旧提示，同步短摘要。
+- `apps/android/test/unit/java/cn/crossdesk/mobile/PrivacyScreenMemoryTest.java`：验证锁屏、本机解除、已开启、不支持、过期、重新取得证据与手动操作隔离。
+- `apps/android/test/unit/java/cn/crossdesk/mobile/RemoteSessionNotificationTest.java`：对 12 种实际摘要校验 22/26dp 字号下的 212dp 字宽限制。
+- `apps/android/test/unit/java/cn/crossdesk/mobile/SessionTargetTest.java`：验证回退、控件重建、显示器变化及保活连接与文件选择不一致时拒绝旧操作。
+- `apps/harmony/entry/src/main/ets/mobile/LocalizationData.ets`：随共用目录生成 Harmony 德语 SRTP 开启文案。
+- `apps/ios/CrossDeskMobile/Resources/de.lproj/Localizable.strings`：随共用目录生成 iOS 德语 SRTP 开启文案。
+- `docs/安卓自动中继回退.md`：说明隐私恢复、旧面板和文件选择的有效范围与真机验收。
+- `docs/安卓自用版构建与交付.md`：补充专线触发和共享原生依赖缓存维护规则。
+- `localization/catalog.json`：缩短中继通知、修正德语 SRTP 开启文案，移除三个仅 Android 的孤立引用。
+- `progress.md`：追加本轮修补、隔离验证与回滚记录。
+- `阶段2B-第1轮终审修补报告.md`（指定仓外交付目录）：记录最终干净提交、两路原反例、复验数据与交付边界。
