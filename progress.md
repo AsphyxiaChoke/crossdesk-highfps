@@ -168,3 +168,49 @@ Windows 会话右上角打开控制中心，全屏时从顶边呼出。分窗按
 - `scripts/test_windows.ps1`：补充或适配Windows 锁屏等待与自动隐私恢复回归检查。
 - `progress.md`：追加本轮实施与验证记录。
 - 回滚点：`069bc1d85427991a15cd725937d84b253e2364bd`。可用 `git switch -c rollback-c5 069bc1d85427991a15cd725937d84b253e2364bd` 在独立分支恢复本轮之前的状态。
+
+## 2026-12-14 - Task: C6 自建 OTA 与关于页更新
+
+### What was done
+
+Windows 从 https://8.138.201.116/crossdesk-releases/version.json 检查当前渠道，主菜单、关于入口与底栏共用清单结果，断开信令仍能检查和重试。关于页支持 Tab、Enter、空格和 12 种语言。便携版只定位已校验的 ZIP，安装版再次核对文件并确认前台、宿主及传输空闲后接力，检查日志只记录渠道、构建号、错误与比较结果。
+
+### Testing
+
+仓外 x64 Release 安装与便携 personal_updater_test 均通过；gui 编译、slint_ui_smoke_test（深色焦点、浅色重试与三处标记、俄德文、12 种语言）、slint_popup_render_test、repository_structure_test、connection_status_protocol_test 通过；资源检查 1357 条、12 种语言通过。未触发真实下载或安装。
+
+### Notes
+
+- `apps/desktop/src/gui/application/application_state.h`：接入自建 OTA 与关于页更新的application_state逻辑。
+- `apps/desktop/src/gui/application/gui_application.cpp`：更新自建 OTA 与关于页更新相关的界面状态与交互。
+- `apps/desktop/src/gui/application/gui_application.h`：更新自建 OTA 与关于页更新相关的界面状态与交互。
+- `apps/desktop/src/gui/assets/localization/localization_data.h`：更新自建 OTA 与关于页更新相关的桌面翻译数据。
+- `apps/desktop/src/gui/features/file_transfer/file_transfer_manager.cpp`：接入自建 OTA 与关于页更新的file_transfer_manager逻辑。
+- `apps/desktop/src/gui/features/file_transfer/file_transfer_manager.h`：接入自建 OTA 与关于页更新的file_transfer_manager逻辑。
+- `apps/desktop/src/gui/features/updater/personal_update_controller.cpp`：接入自建 OTA 与关于页更新的personal_update_controller逻辑。
+- `apps/desktop/src/gui/features/updater/personal_update_controller.h`：接入自建 OTA 与关于页更新的personal_update_controller逻辑。
+- `apps/desktop/src/gui/features/updater/personal_update_core.cpp`：接入自建 OTA 与关于页更新的personal_update_core逻辑。
+- `apps/desktop/src/gui/features/updater/personal_update_core.h`：接入自建 OTA 与关于页更新的personal_update_core逻辑。
+- `apps/desktop/src/gui/features/updater/personal_update_platform.h`：接入自建 OTA 与关于页更新的personal_update_platform逻辑。
+- `apps/desktop/src/gui/features/updater/personal_update_ui.h`：接入自建 OTA 与关于页更新的personal_update_ui逻辑。
+- `apps/desktop/src/gui/runtime/connection_runtime.cpp`：更新自建 OTA 与关于页更新相关的会话建立与清理。
+- `apps/desktop/src/gui/runtime/gui_runtime.h`：更新自建 OTA 与关于页更新相关的运行时状态与接线。
+- `apps/desktop/src/gui/runtime/lan_runtime.cpp`：更新自建 OTA 与关于页更新相关的直连会话。
+- `apps/desktop/src/gui/runtime/peer_event_handler.cpp`：更新自建 OTA 与关于页更新相关的连接事件处理。
+- `apps/desktop/src/gui/ui/main_window.slint`：更新自建 OTA 与关于页更新相关的主窗口入口和提示。
+- `apps/desktop/src/gui/ui/settings_controls.slint`：接入自建 OTA 与关于页更新的settings_controls逻辑。
+- `apps/desktop/src/gui/ui/ui_localization.h`：更新自建 OTA 与关于页更新相关的界面文本绑定。
+- `apps/desktop/src/platform/windows/gui/application/id_session_router.cpp`：接入自建 OTA 与关于页更新的id_session_router逻辑。
+- `apps/desktop/src/platform/windows/gui/application/local_host_application.cpp`：更新自建 OTA 与关于页更新相关的本机宿主消息。
+- `apps/desktop/src/platform/windows/gui/personal_update_platform.cpp`：接入自建 OTA 与关于页更新的personal_update_platform逻辑。
+- `apps/desktop/tests/personal_updater_test.cpp`：补充或适配自建 OTA 与关于页更新回归检查。
+- `apps/desktop/tests/repository_structure_test.cpp`：补充或适配自建 OTA 与关于页更新回归检查。
+- `apps/desktop/tests/slint_popup_render_test.cpp`：补充或适配自建 OTA 与关于页更新回归检查。
+- `apps/desktop/tests/slint_ui_smoke_test.cpp`：补充或适配自建 OTA 与关于页更新回归检查。
+- `apps/desktop/xmake/options.lua`：更新自建 OTA 与关于页更新相关的构建参数。
+- `apps/desktop/xmake/targets.lua`：更新自建 OTA 与关于页更新相关的构建与测试目标。
+- `docs/Windows自用版同步与验收.md`：更新自建 OTA 与关于页更新相关的使用说明与验收条件。
+- `localization/catalog.json`：更新自建 OTA 与关于页更新相关的翻译目录与平台映射。
+- `scripts/test_windows.ps1`：补充或适配自建 OTA 与关于页更新回归检查。
+- `progress.md`：追加本轮实施与验证记录。
+- 回滚点：`562312cad9a6fd1ef6369c2f4b4f64a807e0a01c`。可用 `git switch -c rollback-c6 562312cad9a6fd1ef6369c2f4b4f64a807e0a01c` 在独立分支恢复本轮之前的状态。

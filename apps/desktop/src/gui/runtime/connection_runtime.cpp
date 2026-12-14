@@ -133,6 +133,32 @@ bool GuiRuntime::HasActiveSession() {
                      });
 }
 
+#ifdef _WIN32
+bool GuiRuntime::IdleForPersonalUpdate() {
+  if (ota_admissions_ || HasActiveSession() || transfers_.HasPendingWrites()) return false;
+  {
+    std::shared_lock lock(remote_sessions_mutex_);
+    for (const auto& [id, session] : remote_sessions_)
+      if (!session->closing_) return false;
+  }
+  {
+    std::shared_lock lock(connection_status_mutex_);
+    for (const auto& [id, status] : connection_status_)
+      if (status == MiniRtcConnectionGathering) return false;
+  }
+  {
+    std::lock_guard lock(controller_trust_mutex_);
+    for (const auto& [id, trust] : controller_trust_)
+      if (trust.pending && !trust.closing) return false;
+  }
+  using Status = RemoteSession::FileTransferStatus;
+  for (const auto& task : transfers_.TransferTasks())
+    if (task.status != Status::Completed && task.status != Status::Failed &&
+        task.status != Status::Cancelled) return false;
+  return ota_admissions_ == 0;
+}
+#endif
+
 void GuiRuntime::MuteRemoteAudio(const std::shared_ptr<RemoteSession>& props) {
   if (!props) return;
   std::lock_guard delivery_lock(audio_delivery_mutex_);
@@ -773,6 +799,15 @@ void GuiRuntime::CloseAllRemoteSessions() {
 }
 
 void GuiRuntime::HandleSessionCleanup() {
+#ifdef _WIN32
+  std::map<std::string, PeerEventHandler*> rejected;
+  {
+    std::unique_lock lock(connection_status_mutex_);
+    rejected.swap(ota_rejected_controllers_);
+  }
+  for (const auto& [id, events] : rejected)
+    if (ControllerEvents(id).get() == events) CloseServerController(id);
+#endif
   transfers_.Poll();
   PollIdPeerCloses();
   auto completed = [](auto& task) {
@@ -913,6 +948,10 @@ std::shared_ptr<GuiRuntime::RemoteSession> GuiRuntime::FindRemoteSession(
 int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
                           bool remember_password, bool bypass_presence_check,
                           RemoteSession::StartMode mode) {
+#ifdef _WIN32
+  personal_update::AdmissionAttempt admission(ota_admissions_);
+  if (!admission) return -1;
+#endif
   if (!IdConnectionsAllowed()) return -1;
   const auto stale = FindRemoteSession(remote_id);
   // Do not recreate a failed peer or send another probe during a server cooldown.

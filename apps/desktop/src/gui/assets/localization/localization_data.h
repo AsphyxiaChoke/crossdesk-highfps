@@ -839,6 +839,13 @@ inline constexpr TranslationRow kTranslationRows[] = {
   {"播放远端声音", {"播放远端声音", "Play remote sound", "Воспроизводить звук удалённого устройства", "播放遠端聲音", "リモートの音声を再生", "원격 소리 재생", "Ton des Remotegeräts abspielen", "Lire le son distant", "Reproducir sonido remoto", "Reproduzir som remoto", "Uzak sesi oynat", "השמעת שמע מרחוק"}},
   {"断开并本次锁屏", {"断开并本次锁屏", "Disconnect and lock this time", "Отключиться и заблокировать экран один раз", "中斷連線並在本次鎖定螢幕", "切断して今回のみ画面をロック", "연결을 끊고 이번에 화면 잠금", "Trennen und Bildschirm diesmal sperren", "Déconnecter et verrouiller cette fois", "Desconectar y bloquear esta vez", "Desconectar e bloquear desta vez", "Bağlantıyı kes ve bu kez kilitle", "ניתוק ונעילה הפעם"}},
   {"声音", {"声音", "Sound", "Звук", "聲音", "サウンド", "소리", "Ton", "Son", "Sonido", "Som", "Ses", "שמע"}},
+  {"立即更新", {"立即更新", "Update now", "Обновить сейчас", "立即更新", "今すぐ更新", "지금 업데이트", "Jetzt aktualisieren", "Mettre à jour", "Actualizar ahora", "Atualizar agora", "Şimdi güncelle", "עדכון עכשיו"}},
+  {"打开下载目录", {"打开下载目录", "Show download folder", "Открыть папку загрузок", "開啟下載資料夾", "ダウンロードフォルダーを開く", "다운로드 폴더 열기", "Downloadordner öffnen", "Ouvrir le dossier de téléchargement", "Abrir carpeta de descargas", "Abrir pasta de downloads", "İndirme klasörünü aç", "פתיחת תיקיית ההורדות"}},
+  {"正在下载：", {"正在下载：", "Downloading:", "Загрузка:", "正在下載：", "ダウンロード中：", "다운로드 중:", "Download:", "Téléchargement :", "Descargando:", "Baixando:", "İndiriliyor:", "מוריד:"}},
+  {"正在校验 SHA-256…", {"正在校验 SHA-256…", "Verifying SHA-256…", "Проверка SHA-256…", "正在驗證 SHA-256…", "SHA-256 を検証しています…", "SHA-256 확인 중…", "SHA-256 wird geprüft…", "Vérification du SHA-256…", "Verificando SHA-256…", "Verificando SHA-256…", "SHA-256 doğrulanıyor…", "מתבצע אימות SHA-256…"}},
+  {"等待管理员授权…", {"等待管理员授权…", "Waiting for administrator approval…", "Ожидание подтверждения администратора…", "等待管理員授權…", "管理者の承認を待っています…", "관리자 승인 대기 중…", "Warten auf Administratorfreigabe…", "En attente de l’autorisation de l’administrateur…", "Esperando la autorización del administrador…", "Aguardando autorização do administrador…", "Yönetici onayı bekleniyor…", "ממתין לאישור מנהל מערכת…"}},
+  {"更新未完成，请重试。", {"更新未完成，请重试。", "Update did not complete. Try again.", "Обновление не завершено. Повторите попытку.", "更新未完成，請重試。", "更新が完了しませんでした。再試行してください。", "업데이트가 완료되지 않았습니다. 다시 시도하세요.", "Das Update wurde nicht abgeschlossen. Versuchen Sie es erneut.", "La mise à jour a échoué. Réessayez.", "La actualización no se completó. Inténtalo de nuevo.", "A atualização não foi concluída. Tente novamente.", "Güncelleme tamamlanmadı. Tekrar deneyin.", "העדכון לא הושלם. נסו שוב."}},
+  {"下载已校验。请结束远控和传输后安装。", {"下载已校验。请结束远控和传输后安装。", "Download verified. End remote sessions and transfers before installing.", "Загрузка проверена. Перед установкой завершите удалённые сеансы и передачу файлов.", "下載已驗證。請結束遠端控制和傳輸後安裝。", "ダウンロードを検証済みです。インストール前にリモート接続と転送を終了してください。", "다운로드를 확인했습니다. 설치하기 전에 원격 세션과 전송을 종료하세요.", "Download geprüft. Beenden Sie vor der Installation Fernsitzungen und Übertragungen.", "Téléchargement vérifié. Terminez les sessions à distance et les transferts avant l’installation.", "Descarga verificada. Finaliza las sesiones remotas y las transferencias antes de instalar.", "Download verificado. Encerre as sessões remotas e as transferências antes de instalar.", "İndirme doğrulandı. Kurulumdan önce uzak oturumları ve aktarımları sonlandırın.", "ההורדה אומתה. סיימו את ההפעלות מרחוק ואת ההעברות לפני ההתקנה."}},
 };
 
 struct NamedTranslation { const char* name; const char* literal; };
@@ -1243,6 +1250,14 @@ inline constexpr NamedTranslation kNamedTranslations[] = {
   {"server_tls", "服务器证书无效或已过期"},
   {"server_recovery", "请先在原服务器完成密码修改。"},
   {"invert_wheel", "翻转滚轮方向"},
+  {"retry_update_check", "重试"},
+  {"update_now", "立即更新"},
+  {"show_update_download", "打开下载目录"},
+  {"update_downloading", "正在下载："},
+  {"update_verifying", "正在校验 SHA-256…"},
+  {"update_waiting_admin", "等待管理员授权…"},
+  {"update_try_again", "更新未完成，请重试。"},
+  {"update_verified_waiting", "下载已校验。请结束远控和传输后安装。"},
 };
 inline constexpr const char* kSlintLiterals[] = {
   "此端口已被占用，",
@@ -1942,7 +1957,15 @@ inline constexpr const char* kSlintLiterals[] = {
   X(server_switch_failed) \
   X(server_tls) \
   X(server_recovery) \
-  X(invert_wheel)
+  X(invert_wheel) \
+  X(retry_update_check) \
+  X(update_now) \
+  X(show_update_download) \
+  X(update_downloading) \
+  X(update_verifying) \
+  X(update_waiting_admin) \
+  X(update_try_again) \
+  X(update_verified_waiting)
 
 }  // namespace localization
 }  // namespace crossdesk

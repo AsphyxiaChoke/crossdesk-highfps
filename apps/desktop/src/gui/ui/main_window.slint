@@ -256,6 +256,7 @@ export global UiStrings {
     in-out property <string> update-available: "A new version is available";
     in-out property <string> new-version: "New version";
     in-out property <string> check-for-updates: "Check for updates";
+    in-out property <string> retry-update-check: "Retry";
     in-out property <string> checking-for-updates: "Checking for updates…";
     in-out property <string> up-to-date: "You’re up to date";
     in-out property <string> update-check-failed: "Check failed. Please try again later.";
@@ -923,7 +924,10 @@ export component MainWindow inherits Window {
     callback read-all-announcements;
     callback load-more-announcements;
     in property <bool> update-available: false;
+    in property <bool> update-check-supported: false;
+    in property <string> current-build-id;
     in property <bool> update-install-available: false;
+    in property <bool> update-download-verified: false;
     in property <bool> update-install-busy: false;
     in property <bool> update-install-failed: false;
     changed update-install-available => {
@@ -933,10 +937,15 @@ export component MainWindow inherits Window {
         if root.update-install-busy { root.update-confirm-open = false; }
     }
     in property <string> update-install-status: "";
-    private property <string> update-action-text: !root.update-install-available ? UiStrings.download
+    in property <string> update-primary-label;
+    in property <string> personal-update-notes;
+    private property <string> update-action-text: root.update-primary-label != "" ? root.update-primary-label
+        : !root.update-install-available ? UiStrings.download
         : root.update-install-failed && !root.update-install-busy ? UiStrings.retry-update : UiStrings.install-update;
     in property <UpdateCheckStatus> update-check-status: idle;
     in property <string> update-server-host;
+    private property <bool> update-check-failed: root.update-check-status == UpdateCheckStatus.failed
+        || root.update-check-status == UpdateCheckStatus.certificate-error;
     private property <string> update-status-text:
         root.update-check-status == UpdateCheckStatus.checking ? UiStrings.checking-for-updates :
         root.update-check-status == UpdateCheckStatus.up-to-date ? UiStrings.up-to-date :
@@ -1219,6 +1228,7 @@ export component MainWindow inherits Window {
         && !root.release-welcome-pending && !root.release-welcome-open;
     changed update-open => {
         if !root.update-open { root.update-confirm-open = false; }
+        else { focus-sink.focus(); }
     }
     in-out property <bool> update-confirm-open: false;
     in-out property <bool> reset-password-open: false;
@@ -1330,7 +1340,9 @@ export component MainWindow inherits Window {
         running: root.dialog-focus-pending;
         triggered => {
             root.dialog-focus-pending = false;
-            if root.settings-open || root.autostart-guide-open
+            if root.about-open && !root.update-dialog-visible {
+                about-focus.focus();
+            } else if root.settings-open || root.autostart-guide-open
                 || root.wayland-notice-open || root.messages-open || root.about-open || root.feedback-open
                 || (root.release-welcome-open && root.main-unobstructed) {
                 focus-sink.focus();
@@ -1455,10 +1467,10 @@ export component MainWindow inherits Window {
                     }
                     return accept;
                 }
-                if root.about-open && !root.update-dialog-visible {
+                if root.update-dialog-visible {
                     if event.text == Key.Escape {
-                        if root.about-page != AboutPage.overview { root.about-back(); }
-                        else { root.about-open = false; }
+                        root.cancel-update();
+                        root.update-open = false;
                     }
                     return accept;
                 }
@@ -1554,8 +1566,17 @@ export component MainWindow inherits Window {
             normal-background: UiTheme.surface;
             icon: FontAwesomeIcons.bars;
             tooltip: GalleryStrings.texts[68];
+            accessible-label: root.update-available ? self.tooltip + " · " + UiStrings.new-version : self.tooltip;
             z: 8;
-            clicked => { root.gallery-action("release", ""); root.menu-open = !root.menu-open; }
+            clicked => {
+                root.gallery-action("release", "");
+                root.menu-open = !root.menu-open;
+                if root.menu-open { menu-focus.focus(); }
+            }
+            if root.update-available: Rectangle {
+                x: parent.width - 8px; y: 3px;
+                width: 6px; height: 6px; border-radius: 3px; background: #c92b36;
+            }
         }
 
         Rectangle {
@@ -2473,18 +2494,17 @@ export component MainWindow inherits Window {
                     font-size: 11px;
                     vertical-alignment: center;
                 }
-                if status-bar.show-version && root.update-available: WorkbenchButton {
-                    width: self.content-width;
-                    height: 18px; border-radius: 9px;
-                    icon-image: @image-url("icons/upgrade.svg"); icon-color: self.text-color;
-                    icon-gap: 2px;
-                    text: UiStrings.new-version; text-size: 11px; text-color: UiTheme.accent-text(#1d4ed8);
-                    normal-background: UiTheme.pick(#dbeafe, #314465); normal-outline-color: UiTheme.pick(#dbeafe, #314465);
-                    hover-background: UiTheme.pick(#c9e0ff, #314465); pressed-background: UiTheme.pick(#b4d2ff, #3f4e69);
-                    accessible-label: UiStrings.new-version + " · " + UiStrings.about;
-                    clicked => { root.about-open = true; }
+                if root.update-available: WorkbenchButton {
+                    width: 18px; height: 18px; border-radius: 9px;
+                    normal-background: transparent; normal-outline-color: transparent;
+                    accessible-label: UiStrings.new-version;
+                    clicked => { root.update-open = true; }
+                    Rectangle {
+                        x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+                        width: 8px; height: 8px; border-radius: 4px; background: #c92b36;
+                    }
                 }
-                if status-bar.show-version: Text {
+                if status-bar.show-version || root.update-available: Text {
                     text: root.current-version;
                     horizontal-stretch: 0;
                     font-size: 11px; color: WorkbenchStyle.muted-text; vertical-alignment: center;
@@ -2655,6 +2675,19 @@ export component MainWindow inherits Window {
         init => { self.focus(); }
     }
 
+    menu-focus := FocusScope {
+        x: 0px; y: 0px; width: 0px; height: 0px;
+        enabled: root.menu-open && !root.gallery-mode;
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.menu-open = false;
+                menu-button.focus();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
     // Expand downward from the application toolbar.
     if !root.gallery-mode && root.menu-open: FlatSurface {
         x: menu-button.x + menu-button.width - self.width;
@@ -2713,11 +2746,12 @@ export component MainWindow inherits Window {
                 background: about-touch.pressed ? WorkbenchStyle.pressed-surface
                           : about-touch.has-hover ? WorkbenchStyle.hover-surface
                                                   : transparent;
-                border-width: 0px;
+                border-width: about-menu-focus.has-focus ? 1px : 0px;
+                border-color: WorkbenchStyle.accent;
                 border-radius: UiRadius.control;
                 animate background { duration: 120ms; }
                 accessible-role: button;
-                accessible-label: UiStrings.about;
+                accessible-label: root.update-available ? UiStrings.about + " · " + UiStrings.new-version : UiStrings.about;
                 accessible-action-default => { about-touch.clicked(); }
                 menu-about-label := Text {
                     x: 8px;
@@ -2726,6 +2760,24 @@ export component MainWindow inherits Window {
                     color: WorkbenchStyle.text; font-size: 12px;
                     vertical-alignment: center;
                     accessible-role: none;
+                }
+                if root.update-available: Rectangle {
+                    x: parent.width - 12px; y: (parent.height - self.height) / 2;
+                    width: 6px; height: 6px; border-radius: 3px; background: #c92b36;
+                }
+                about-menu-focus := FocusScope {
+                    key-pressed(event) => {
+                        if event.text == Key.Return || event.text == " " {
+                            about-touch.clicked();
+                            return accept;
+                        }
+                        if event.text == Key.Escape {
+                            root.menu-open = false;
+                            menu-button.focus();
+                            return accept;
+                        }
+                        return reject;
+                    }
                 }
                 about-touch := TouchArea {
                     mouse-cursor: pointer;
@@ -4142,14 +4194,24 @@ export component MainWindow inherits Window {
         }
     }
 
-    if root.about-open: Rectangle {
+    about-focus := FocusScope {
+        visible: root.about-open;
+        enabled: root.about-open && !root.update-dialog-visible;
         // Use the same bounds throughout the About navigation stack.
         private property <length> dialog-width: min(480px, self.width - 40px);
         private property <length> dialog-height: min(520px, self.height - 32px);
-        background: UiTheme.scrim(#15223850);
         z: 46;
-        TouchArea { clicked => { focus-sink.focus(); } }
-        if root.about-page != AboutPage.overview: AboutPanel {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                if root.about-page != AboutPage.overview { root.about-back(); }
+                else { root.about-open = false; }
+                return accept;
+            }
+            return reject;
+        }
+        Rectangle { background: UiTheme.scrim(#15223850); }
+        TouchArea { clicked => { about-focus.focus(); } }
+        if root.about-open && root.about-page != AboutPage.overview: AboutPanel {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             width: parent.dialog-width;
@@ -4165,7 +4227,7 @@ export component MainWindow inherits Window {
             back => { root.about-back(); }
             open-link(url) => { root.open-about-link(url); }
         }
-        if root.about-page == AboutPage.overview: SettingsDialog {
+        if root.about-open && root.about-page == AboutPage.overview: SettingsDialog {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             width: parent.dialog-width;
@@ -4212,7 +4274,8 @@ export component MainWindow inherits Window {
                                 color: WorkbenchStyle.text; vertical-alignment: center;
                             }
                             Text {
-                                text: UiStrings.version + " " + root.current-version;
+                                text: UiStrings.version + " " + root.current-version
+                                    + (root.current-build-id == "" ? "" : " · " + root.current-build-id);
                                 color: WorkbenchStyle.muted-text; font-size: 12px; wrap: word-wrap;
                                 horizontal-stretch: 1; vertical-alignment: center;
                             }
@@ -4300,14 +4363,22 @@ export component MainWindow inherits Window {
                 width: parent.width - 48px; height: self.preferred-height;
                 spacing: 16px;
                 SurfaceSeparator { height: 1px; outline-color: UiSurface.separator; }
-                if root.update-status-text != "": Text {
-                    text: root.update-status-text;
-                    color: (root.update-check-status == UpdateCheckStatus.failed || root.update-check-status == UpdateCheckStatus.certificate-error) ? UiTheme.error-text(#b3261e)
+                if root.update-status-text != "" || root.update-install-status != "": Text {
+                    text: root.update-install-status != "" ? root.update-install-status : root.update-status-text;
+                    color: root.update-check-failed ? UiTheme.error-text(#b3261e)
                         : root.update-check-status == UpdateCheckStatus.up-to-date ? WorkbenchStyle.success : WorkbenchStyle.muted-text;
                     font-size: 12px; wrap: word-wrap;
                 }
                 HorizontalLayout {
                     alignment: end; spacing: 8px;
+                    if root.update-check-supported: SettingsButton {
+                        width: max(96px, self.label-width);
+                        text: root.update-check-failed ? UiStrings.retry-update-check : UiStrings.check-for-updates;
+                        keyboard-focusable: about-focus.enabled;
+                        enabled: root.update-check-status != UpdateCheckStatus.checking
+                            && !root.update-install-busy && !root.update-download-verified;
+                        clicked => { root.check-for-updates(); }
+                    }
                     if root.update-available: WorkbenchButton {
                         width: max(80px, about-update-button-metrics.preferred-width + 24px);
                         height: 32px;
@@ -4318,7 +4389,12 @@ export component MainWindow inherits Window {
                         clicked => { root.open-download(); root.about-open = false; root.update-open = true; }
                         about-update-button-metrics := Text { visible: false; text: root.update-action-text; font-size: 12px; }
                     }
-                    SettingsButton { width: 80px; primary: true; text: UiStrings.ok; clicked => { root.about-open = false; } }
+                    SettingsButton {
+                        width: max(80px, self.label-width);
+                        keyboard-focusable: about-focus.enabled;
+                        primary: true; text: UiStrings.ok;
+                        clicked => { root.about-open = false; }
+                    }
                 }
             }
         }
@@ -4354,26 +4430,11 @@ export component MainWindow inherits Window {
                     }
                     HorizontalLayout {
                         height: 20px;
-                        spacing: 12px;
                         Text {
                             text: root.latest-version;
                             color: WorkbenchStyle.muted-text;
                             font-size: 13px;
                             vertical-alignment: center;
-                        }
-                        Rectangle { horizontal-stretch: 1; }
-                        Rectangle {
-                            width: update-website-label.preferred-width;
-                            accessible-role: button;
-                            accessible-label: update-website-label.text;
-                            accessible-action-default => { root.open-website(); }
-                            update-website-label := Text {
-                                text: UiStrings.access-website + "https://crossdesk.cn";
-                                color: website-touch.has-hover ? UiTheme.pick(#254cc0, #b3ceff) : WorkbenchStyle.accent;
-                                font-size: 13px;
-                                vertical-alignment: center;
-                            }
-                            website-touch := TouchArea { mouse-cursor: pointer; clicked => { root.open-website(); } }
                         }
                     }
                 }
@@ -4409,6 +4470,12 @@ export component MainWindow inherits Window {
                                 alignment: start;
                                 spacing: 8px;
                                 padding-bottom: 6px;
+                                if root.personal-update-notes != "": Text {
+                                    text: root.personal-update-notes;
+                                    color: WorkbenchStyle.text;
+                                    font-size: 13px;
+                                    wrap: word-wrap;
+                                }
                                 for block in root.release-note-blocks: Rectangle {
                                     height: update-note.preferred-height + (block.section-gap ? 6px : 0px);
                                     update-note := StyledText {
@@ -4451,21 +4518,13 @@ export component MainWindow inherits Window {
                             text: UiStrings.later;
                             clicked => { root.cancel-update(); root.update-open = false; }
                         }
-                        if root.update-install-failed && root.update-install-available: WorkbenchButton {
-                            width: max(110px, manual-download-metrics.preferred-width + 24px);
-                            height: 34px;
-                            enabled: !root.update-install-busy;
-                            text: UiStrings.download;
-                            clicked => { root.open-manual-download(); }
-                            manual-download-metrics := Text { visible: false; text: UiStrings.download; font-size: 12px; }
-                        }
                         WorkbenchButton {
                             width: max(110px, update-action-metrics.preferred-width + 24px);
                             height: 34px;
                             primary: true;
                             enabled: !root.update-install-busy;
                             text: root.update-action-text;
-                            clicked => { root.open-download(); }
+                            clicked => { root.open-download(); focus-sink.focus(); }
                             update-action-metrics := Text { visible: false; text: root.update-action-text; font-size: 12px; }
                         }
                     }
