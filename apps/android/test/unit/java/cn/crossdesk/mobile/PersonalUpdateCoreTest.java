@@ -16,11 +16,14 @@ import java.net.InetAddress;
 import java.nio.file.Files;
 import java.security.KeyStore;
 import java.security.cert.CertificateFactory;
+import java.util.ArrayDeque;
 import java.util.Arrays;
+import java.util.Queue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.KeyManagerFactory;
@@ -189,6 +192,81 @@ public class PersonalUpdateCoreTest {
         }
     }
 
+    @Test public void withdrawConsentPurgesReadyApkAndRevokesPermission() throws Exception {
+        checkWithdrawal(true);
+    }
+
+    @Test public void withdrawConsentAfterFinalMoveDiscardsLateReadyResult() throws Exception {
+        checkWithdrawal(false);
+    }
+
+    private void checkWithdrawal(boolean publishReady) throws Exception {
+        try (Loopback server = new Loopback(BODY, false, true, true)) {
+            File cache = temporary.newFolder();
+            Queue<Runnable> main = new ArrayDeque<>();
+            Queue<Runnable> worker = new ArrayDeque<>();
+            var consent = new AtomicBoolean(true);
+            var revoked = new AtomicInteger();
+            var ready = new AtomicInteger();
+            var manager = new PersonalUpdateManager(cache, new PersonalUpdateClient(server.origin), consent::get,
+                    new PersonalUpdateManager.PackageAccess() {
+                        @Override public long currentVersionCode() { return 10; }
+                        @Override public long cachedVersionCode(File file) { return 11; }
+                        @Override public boolean verifyApk(File file, PersonalUpdateManifest.AndroidArtifact artifact) {
+                            return file.isFile() && artifact.versionCode == 11;
+                        }
+                        @Override public void revokeInstallReadPermissions() { revoked.incrementAndGet(); }
+                    }, main::add, worker::add);
+            manager.addListener(() -> {
+                if (manager.snapshot().state == PersonalUpdateManager.State.READY_TO_INSTALL) ready.incrementAndGet();
+            });
+            manager.checkManually();
+            worker.remove().run();
+            while (!main.isEmpty()) main.remove().run();
+            assertEquals(PersonalUpdateManager.State.AVAILABLE, manager.snapshot().state);
+
+            manager.startDownloadAndPrepareInstall();
+            worker.remove().run();
+            File apk = new File(cache, APK);
+            assertArrayEquals(BODY, Files.readAllBytes(apk.toPath()));
+            assertEquals(2, server.requests.get());
+            if (publishReady) {
+                while (!main.isEmpty()) main.remove().run();
+                assertEquals(PersonalUpdateManager.State.READY_TO_INSTALL, manager.snapshot().state);
+                assertTrue(manager.takeInstallRequest());
+            } else {
+                assertEquals(PersonalUpdateManager.State.DOWNLOADING, manager.snapshot().state);
+            }
+            File partial = new File(cache, "leftover.part");
+            File candidate = new File(cache, "." + APK);
+            File unrelated = new File(cache, "keep.txt");
+            for (File entry : new File[] {partial, candidate, unrelated}) {
+                Files.write(entry.toPath(), BODY);
+            }
+
+            consent.set(false);
+            manager.onConsentWithdrawn();
+            assertEquals(PersonalUpdateManager.State.IDLE, manager.snapshot().state);
+            assertNull(manager.snapshot().verifiedApk);
+            assertFalse(manager.takeInstallRequest());
+            assertEquals(0, revoked.get());
+            assertTrue(apk.isFile());
+            // 重新授权也不能让已撤回的请求恢复安装或取消清理。
+            consent.set(true);
+            while (!main.isEmpty()) main.remove().run();
+            worker.remove().run();
+            assertTrue(worker.isEmpty());
+            assertEquals(PersonalUpdateManager.State.IDLE, manager.snapshot().state);
+            assertEquals(publishReady ? 1 : 0, ready.get());
+            assertFalse(manager.takeInstallRequest());
+            assertEquals(1, revoked.get());
+            assertFalse(apk.exists());
+            assertFalse(partial.exists());
+            assertFalse(candidate.exists());
+            assertTrue(unrelated.isFile());
+        }
+    }
+
     private static JSONObject manifest(String origin) throws JSONException {
         return new JSONObject().put("schema_version", 1).put("published_at", "2026-12-04T20:00:00+08:00")
                 .put("android_arm64", new JSONObject().put("version_name", "1.7.8").put("version_code", 11)
@@ -216,6 +294,10 @@ public class PersonalUpdateCoreTest {
         private final Future<?> response;
 
         Loopback(byte[] body, boolean redirect, boolean trustFixture) throws Exception {
+            this(body, redirect, trustFixture, false);
+        }
+
+        Loopback(byte[] body, boolean redirect, boolean trustFixture, boolean manifestThenApk) throws Exception {
             char[] password = "local-test-only".toCharArray();
             KeyStore serverKeys = KeyStore.getInstance("PKCS12");
             try (InputStream key = PersonalUpdateCoreTest.class.getResourceAsStream("/tls/valid.p12")) {
@@ -228,7 +310,7 @@ public class PersonalUpdateCoreTest {
             listener = (SSLServerSocket) serverTls.getServerSocketFactory().createServerSocket(
                     0, 2, InetAddress.getByName("127.0.0.1"));
             origin = "https://127.0.0.1:" + listener.getLocalPort();
-            byte[] payload = body == null ? manifest(origin).toString().getBytes(UTF_8) : body;
+            byte[] manifestPayload = manifest(origin).toString().getBytes(UTF_8);
             if (trustFixture) {
                 KeyStore roots = KeyStore.getInstance(KeyStore.getDefaultType());
                 roots.load(null, null);
@@ -252,10 +334,12 @@ public class PersonalUpdateCoreTest {
                         String line;
                         do { line = input.readLine(); } while (line != null && !line.isEmpty());
                         OutputStream output = socket.getOutputStream();
-                        if (redirect && request.startsWith("GET " + MANIFEST_PATH + " ")) {
+                        boolean manifestRequest = request.startsWith("GET " + MANIFEST_PATH + " ");
+                        if (redirect && manifestRequest) {
                             output.write(("HTTP/1.1 302 Found\r\nLocation: " + origin
                                     + "/redirected\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").getBytes(US_ASCII));
                         } else {
+                            byte[] payload = body == null || (manifestThenApk && manifestRequest) ? manifestPayload : body;
                             output.write(("HTTP/1.1 200 OK\r\nContent-Length: " + payload.length
                                     + "\r\nConnection: close\r\n\r\n").getBytes(US_ASCII));
                             output.write(payload);
@@ -265,7 +349,7 @@ public class PersonalUpdateCoreTest {
                         // 客户端拒绝证书、取消或关闭连接均可能使环回服务退出。
                         return;
                     }
-                } while (redirect && requests.get() < 2);
+                } while ((redirect || manifestThenApk) && requests.get() < 2);
             });
         }
 
