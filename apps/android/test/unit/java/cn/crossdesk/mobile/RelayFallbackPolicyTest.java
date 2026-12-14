@@ -64,6 +64,64 @@ public class RelayFallbackPolicyTest {
         assertFalse(established(true, TurnMode.DISABLED, Path.DIRECT).onTerminal(DISCONNECTED));
     }
 
+    @Test public void configuredFullProxyOrForcedRelayDisablesAutoForIdSessions() {
+        assertEquals(TurnMode.RELAY_ONLY, localTurnMode(true, false, true, "proxy:8080"));
+        assertEquals(TurnMode.RELAY_ONLY, localTurnMode(true, true, false, ""));
+        assertEquals(TurnMode.AUTO, localTurnMode(true, false, true, ""));
+        assertEquals(TurnMode.AUTO, localTurnMode(true, false, false, "proxy:8080"));
+        assertEquals(TurnMode.AUTO, localTurnMode(true, false, false, ""));
+        assertEquals(TurnMode.DISABLED, localTurnMode(false, false, false, ""));
+    }
+
+    @Test public void manualRelayAndRetryRejectionCannotStartAnotherJoin() {
+        TurnMode forced = localTurnMode(true, true, false, "");
+        RelayFallbackPolicy manual = established(true, forced, Path.DIRECT);
+        assertFalse(manual.eligible());
+        assertFalse(manual.onTerminal(DISCONNECTED));
+        RelayFallbackPolicy retry = new RelayFallbackPolicy(true, forced);
+        assertFalse(retry.onTerminal(FAILED));
+        assertFalse(retry.onTerminal(DISCONNECTED));
+    }
+
+    @Test public void connectFlagsKeepWindowsUnlockIndependentOfManualAndRetryRelay() {
+        boolean[] values = {false, true};
+        for (boolean manual : values) {
+            for (boolean retry : values) {
+                for (boolean unlock : values) {
+                    var options = new NativeSession.JoinOptions(manual, retry, unlock);
+                    assertEquals(manual || retry, options.forceRelay());
+                    assertEquals(unlock, options.windowsUnlock(false));
+                    assertFalse(options.windowsUnlock(true));
+                    TurnMode mode = localTurnMode(true, options.forceRelay(), false, "");
+                    assertEquals(!manual && !retry, established(true, mode, Path.DIRECT).onTerminal(FAILED));
+                }
+            }
+        }
+    }
+
+    @Test public void relayBeforeFirstSecureReportStillBlocksAnUpgradedDirectPath() {
+        RelayFallbackPolicy policy = new RelayFallbackPolicy(true, TurnMode.AUTO);
+        policy.observePath(Path.UNKNOWN, false, 1);
+        policy.observePath(Path.RELAY, false, 2);
+        policy.observePath(Path.DIRECT, true, 3);
+        policy.hostAdmitted();
+        policy.observePath(Path.UNKNOWN, false, 4);
+        assertFalse(policy.onTerminal(DISCONNECTED));
+    }
+
+    @Test public void cachedPathAndLoginNeedFreshSecureAdmission() {
+        RelayFallbackPolicy policy = new RelayFallbackPolicy(true, TurnMode.AUTO);
+        policy.observePath(Path.UNKNOWN, false, 1);
+        policy.observePath(Path.DIRECT, false, 2);
+        assertFalse(policy.onTerminal(FAILED));
+        RelayFallbackPolicy ready = new RelayFallbackPolicy(true, TurnMode.AUTO);
+        ready.observePath(Path.UNKNOWN, false, 1);
+        ready.observePath(Path.DIRECT, true, 2);
+        ready.hostAdmitted();
+        assertTrue(ready.onTerminal(FAILED));
+        assertFalse(ready.onTerminal(FAILED));
+    }
+
     @Test public void aNewManualConnectionHasItsOwnAllowance() {
         assertTrue(established(true, TurnMode.AUTO, Path.DIRECT).onTerminal(FAILED));
         assertTrue(established(true, TurnMode.AUTO, Path.DIRECT).onTerminal(FAILED));

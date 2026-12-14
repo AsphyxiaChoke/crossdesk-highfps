@@ -63,19 +63,24 @@ final class NativeSession implements AutoCloseable {
     static final String SESSION_PROXY_PREFERENCE = "proxyRemoteSession";
     static final String FORCE_RELAY_PREFERENCE = "forceRelay";
     final boolean proxyRemoteSession;
-    private final boolean forceRelay;
+    record JoinOptions(boolean manualRelay, boolean relayRetry, boolean windowsUnlockEnabled) {
+        boolean forceRelay() { return manualRelay || relayRetry; }
+        boolean windowsUnlock(boolean viewOnly) { return windowsUnlockEnabled && !viewOnly; }
+    }
+    private final JoinOptions joinOptions;
     private final String host, scope;
     private final boolean direct;
     private final String remote;
     private String password, identity = "";
     // 本次自动 ID 会话的内存凭据；仅交给一次新的 ID 登录，关闭后清除。
     private String retryPassword = "", joinedIdentity = "";
-    private final boolean relayRetry;
+    // 主线程记录身份信令依赖；提交本机 ID 后，控制 peer 使用自己的信令连接。
+    private SessionSignaling signalingRole;
     private final RelayFallbackPolicy relayFallback;
     private boolean retryPending;
     private RelayFallbackPolicy.Path loggedRetryPath = RelayFallbackPolicy.Path.UNKNOWN;
     String expectedKey = "", verifiedKey = "";
-    boolean savedCredential, windowsUnlockEnabled;
+    boolean savedCredential;
     private volatile String unlockTarget = "";
     private String unlockToSave = "";
     private String unlockDraft = "";
@@ -130,7 +135,7 @@ final class NativeSession implements AutoCloseable {
             if (target.equals(unlockTarget)) finishWindowsUnlock(state);
             return;
         }
-        if (!windowsUnlockEnabled || viewOnly || !unlockForeground) return;
+        if (!joinOptions.windowsUnlock(viewOnly) || !unlockForeground) return;
         unlockTarget = target;
         unlockAllowsBlank = event.optBoolean("blank");
         main.postDelayed(unlockTimeout, 120000);
@@ -346,14 +351,14 @@ final class NativeSession implements AutoCloseable {
     private final Runnable timeout;
 
     NativeSession(Context context, String host, int port, String remote, String password, Listener listener) {
-        this(context, host, port, remote, password, listener, null);
+        this(context, host, port, remote, password, listener, null, false);
     }
     NativeSession(Context context, String host, int port, String remote, String password, Listener listener,
-                  SharedPreferences privacyProfile) {
-        this(context, host, port, remote, password, listener, privacyProfile, null);
+                  SharedPreferences privacyProfile, boolean windowsUnlockEnabled) {
+        this(context, host, port, remote, password, listener, privacyProfile, windowsUnlockEnabled, null);
     }
     private NativeSession(Context context, String host, int port, String remote, String password, Listener listener,
-                          SharedPreferences privacyProfile, NativeSession previous) {
+                          SharedPreferences privacyProfile, boolean windowsUnlockEnabled, NativeSession previous) {
         this.privacyProfile = privacyProfile;
         this.context = context.getApplicationContext(); this.listener = listener;
         cacheDirectory = this.context.getCacheDir().getAbsolutePath();
@@ -364,20 +369,16 @@ final class NativeSession implements AutoCloseable {
         timeout = () -> fail(remote.isEmpty() ? L10n.tr("服务器连接超时，请检查服务器地址和网络")
                 : L10n.tr("连接超时，请检查设备 ID、服务器及远端在线状态"));
         direct = remote.contains(":");
-        relayRetry = previous != null;
-        forceRelay = settings.getBoolean(FORCE_RELAY_PREFERENCE, false) || relayRetry;
+        joinOptions = new JoinOptions(settings.getBoolean(FORCE_RELAY_PREFERENCE, false),
+                previous != null, windowsUnlockEnabled);
+        signalingRole = SessionSignaling.initial(remote.isEmpty(), direct, joinOptions.relayRetry());
         if (previous != null) {
             viewOnly = previous.viewOnly;
             files.pauseSending(viewOnly);
-            // 只继承是否允许请求解锁。新会话独立等待前台授权和主机报价。
-            windowsUnlockEnabled = previous.windowsUnlockEnabled;
         }
         boolean idSession = !direct && !remote.isEmpty();
-        var turnMode = RelayFallbackPolicy.TurnMode.DISABLED;
-        if (idSession) {
-            turnMode = forceRelay || (proxyRemoteSession && !signalingProxy.isEmpty())
-                    ? RelayFallbackPolicy.TurnMode.RELAY_ONLY : RelayFallbackPolicy.TurnMode.AUTO;
-        }
+        // 服务端按连接签发 ICE 配置；没有可用 TURN 时由 MiniRTC 在创建 ICE 前拒绝。
+        var turnMode = RelayFallbackPolicy.localTurnMode(idSession, joinOptions.forceRelay(), proxyRemoteSession, signalingProxy);
         relayFallback = new RelayFallbackPolicy(idSession, turnMode);
         scope = host.toLowerCase(java.util.Locale.ROOT) + ":" + port;
         secrets = new SecretStore(this.context);
@@ -403,12 +404,18 @@ final class NativeSession implements AutoCloseable {
             } catch (Exception error) { fail(L10n.tr("安全存储或证书初始化失败，请重试或清除应用数据")); }
         });
     }
-    void connectAs(String deviceId) {
-        if (!direct && !remote.isEmpty() && !deviceId.isEmpty()) execute(() -> join(deviceId));
+    boolean waitingForIdentity() {
+        return !closed && signalingRole.waitsForIdentity();
+    }
+    void supplyIdentity(String deviceId) {
+        if (closed) return;
+        SessionSignaling next = signalingRole.withIdentity(deviceId);
+        if (next == signalingRole) return;
+        signalingRole = next;
+        execute(() -> join(deviceId));
     }
     boolean isClosed() { return closed; }
-    boolean isRelayRetry() { return relayRetry; }
-    static String relayRetryMessage() { return L10n.tr("直连中断，正自动切换中继重连…"); }
+    boolean isRelayRetry() { return joinOptions.relayRetry(); }
     // Called only on RTC, shared by every foreground/background session and UI export.
     // This key belongs to the installation, not to a signaling server or login ID.
     private static String trustKey(Context context) throws Exception {
@@ -467,8 +474,7 @@ final class NativeSession implements AutoCloseable {
     private void ui(Runnable task) { main.post(() -> { if (!closed) task.run(); }); }
     private void fail(String reason) {
         ui(() -> {
-            if (remote.isEmpty()) listener.signalingEnded(reason);
-            else listener.ended(reason);
+            signalingRole.reportFailure(listener, reason);
             close();
         });
     }
@@ -476,7 +482,7 @@ final class NativeSession implements AutoCloseable {
         if (handle == 0 || joining) return;
         joining = true;
         if (!nConnect(handle, deviceId, remote, password, expectedKey, savedCredential,
-                forceRelay, windowsUnlockEnabled && !viewOnly)) {
+                joinOptions.forceRelay(), joinOptions.windowsUnlock(viewOnly))) {
             fail(L10n.tr("无法发起远程连接"));
         } else if (relayFallback.eligible()) {
             retryPassword = password;
@@ -498,8 +504,9 @@ final class NativeSession implements AutoCloseable {
                 close();
                 return;
             }
+            // 只沿用解锁选项，新会话重新等待前台授权和主机报价。
             NativeSession replacement = new NativeSession(context, host, port, remote, secret,
-                    current, privacyProfile, this);
+                    current, privacyProfile, joinOptions.windowsUnlockEnabled(), this);
             // 新对象不继承密钥校验结果、隐私屏确认和已按下的键。旧 peer 的析构先排入 RTC 队列。
             close();
             if (!current.reconnecting(this, replacement)) {
@@ -511,7 +518,7 @@ final class NativeSession implements AutoCloseable {
                     + (status == RelayFallbackPolicy.FAILED ? "failed" : "disconnected")
                     + " selected_ms=" + elapsed);
             replacement.start();
-            replacement.connectAs(deviceId);
+            replacement.execute(() -> replacement.join(deviceId));
         });
     }
     private void observePath(JSONObject event) {
@@ -521,7 +528,7 @@ final class NativeSession implements AutoCloseable {
             case 1 -> path = RelayFallbackPolicy.Path.RELAY;
         }
         relayFallback.observePath(path, event.optBoolean("srtp"), android.os.SystemClock.elapsedRealtime());
-        if (relayRetry && path != RelayFallbackPolicy.Path.UNKNOWN && path != loggedRetryPath) {
+        if (isRelayRetry() && path != RelayFallbackPolicy.Path.UNKNOWN && path != loggedRetryPath) {
             loggedRetryPath = path;
             String protocol = event.optString("relayProtocol");
             if (!protocol.equals("UDP") && !protocol.equals("TCP") && !protocol.equals("TLS"))

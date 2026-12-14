@@ -799,14 +799,13 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             ensureSignaling();
             if(signaling==null){pendingPassword="";toast(L10n.tr("请先完成联网授权"));return;}
         }
-        session=new NativeSession(this,host,port,id,secret,this,history.deviceProfile(serverKey(), id));
+        session=new NativeSession(this,host,port,id,secret,this,history.deviceProfile(serverKey(), id),rememberPassword);
         session.setViewOnly(viewOnly);
-        session.windowsUnlockEnabled = rememberPassword;
         session.setUnlockForeground(foreground && resumed);
         session.expectedKey=expectedHostKey;session.savedCredential=saved;
         showProgress();
         session.start();
-        if(signalState==1)session.connectAs(localIdentity);
+        if(signalState==1)session.supplyIdentity(localIdentity);
     }
     private void showProgress(){
         String message = connectedRemote.contains(":") ? L10n.tr("正在建立安全连接…") : L10n.tr("正在连接信令服务器…");
@@ -963,7 +962,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
     private void relayRetryScreen() {
-        String message = NativeSession.relayRetryMessage();
+        String message = L10n.relayRetryMessage();
         installRoot("relay-retry", true);
         root.setGravity(Gravity.CENTER);
         TextView label = text(message,16,false);
@@ -1660,7 +1659,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
     @Override public void signaling(int state,String deviceId){
         signalState=state;localIdentity=deviceId;signalError="";renderSignaling();
-        if(state==1&&session!=null&&!ready)session.connectAs(deviceId);
+        if(state==1&&session!=null)session.supplyIdentity(deviceId);
         long now=android.os.SystemClock.elapsedRealtime();recentPresence.watch(history.list(serverKey()),now);
         recentPresence.setConnected(foreground&&preferences.getBoolean("networkConsent",false)&&state==1&&!deviceId.isEmpty(),now);
         mainHandler.removeCallbacks(presenceTick);if(recentPresence.isConnected())mainHandler.postDelayed(presenceTick,1000);
@@ -1696,7 +1695,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
 
     @Override public void signalingEnded(String reason){
         stopSignaling();signalError=reason;renderSignaling();
-        if(session!=null&&!ready&&!connectedRemote.contains(":"))end(reason);
+        if(session!=null&&session.waitingForIdentity())end(reason);
     }
     @Override public void hostKeyChanged(String oldKey,String newKey){
         if(session==null)return;
@@ -2141,7 +2140,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         setPictureInPictureUi(active);
         if(!active&&video!=null)video.post(this::updatePictureInPicture);
         if(!active&&resumed&&!isFinishing()&&!ready&&session!=null&&session.isRelayRetry()&&progressDialog==null)
-            showProgress(NativeSession.relayRetryMessage());
+            showProgress(L10n.relayRetryMessage());
     }
     @android.annotation.TargetApi(31)
     @Override public void onPictureInPictureUiStateChanged(android.app.PictureInPictureUiState state){
