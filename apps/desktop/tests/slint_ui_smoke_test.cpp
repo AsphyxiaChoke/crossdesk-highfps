@@ -1079,6 +1079,24 @@ bool VerifyOtaUi() {
       if (!window->get_update_open() || window->get_latest_version().empty()) return false;
       window->set_update_open(false);
     }
+    // 法语便携操作需要换行。首行上半部可点，两行之间的空隙不应触发检查。
+    crossdesk::ui_localization::ApplyMainWindowStrings(window, 7);
+    window->set_update_primary_label(
+        slint::SharedString(std::string(crossdesk::localization::show_update_download[7])));
+    window->set_update_check_status(Status::Available);
+    window->set_about_open(true);
+    window->on_check_for_updates([&] { ++manual_checks; });
+    const auto before = manual_checks;
+    click(width / 2 + 160, height - 100);
+    if (manual_checks != before + 1) {
+      std::cerr << "OTA: wrapped check button is missing from the first row\n";
+      return false;
+    }
+    click(width / 2 + 160, height - 76);
+    if (manual_checks != before + 1) {
+      std::cerr << "OTA: wrapped check button overlaps the gap above the second row\n";
+      return false;
+    }
     return true;
   };
   bool passed = false;

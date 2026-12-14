@@ -4378,6 +4378,7 @@ export component MainWindow inherits Window {
                         visible: root.update-check-supported;
                         width: self.visible ? max(96px, self.label-width) : 0px;
                         x: (parent.stacked ? parent.width : update-action.x - 8px) - self.width;
+                        y: 0px;
                         text: root.update-check-failed ? UiStrings.retry-update-check : UiStrings.check-for-updates;
                         keyboard-focusable: about-focus.enabled && self.visible;
                         enabled: self.visible && root.update-check-status != UpdateCheckStatus.checking

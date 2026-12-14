@@ -377,3 +377,21 @@ NSIS 3.11 /PPO 通过；仓外隔离夹具直接提取安装器的条件分支�
 - `docs/Windows自用版同步与验收.md`：记录本轮使用与验收条件。
 - `progress.md`：追加修补、验证和回滚记录。
 - 回滚点：`0e3d88c146f3edb3387c5753b488e8d7de3df3ab`，可执行 `git switch -c rollback-0e3d88c14 0e3d88c146f3edb3387c5753b488e8d7de3df3ab` 新建回滚分支。
+
+## 2026-12-14 - Task: 校正关于页换行按钮的垂直位置
+
+### What was done
+
+在 640×472 窗口用法语、日语便携版按钮换行时，将检查按钮固定到上行起点，确保两行分开显示。
+
+### Testing
+
+软件渲染复现了检查按钮被垂直居中后与第二行重叠 12 像素。隔离重编译并执行 slint_ui_smoke_test 通过，新增法语首行上半部可点击、行间空白不响应的断言。全量双渠道像素实测见本轮仓外交付报告。
+
+### Notes
+
+- `apps/desktop/src/gui/ui/main_window.slint`：明确检查操作的上边界。
+- `apps/desktop/tests/slint_ui_smoke_test.cpp`：验证两行实际命中区域。
+- `docs/Windows自用版同步与验收.md`：记录最小窗口两行验收条件。
+- `progress.md`：追加本次验证和回滚记录。
+- 回滚点：`72cef8fda411c6be51c16777e98d6c62e139f99a`，可执行 `git switch -c rollback-wrap-72cef8f 72cef8fda411c6be51c16777e98d6c62e139f99a` 单独检出。
