@@ -13,8 +13,6 @@
     <string name="text_58b6df1059088699" formatted="false">" · Terminé"</string>
     <string name="text_53af552fb3af7f6e" formatted="false">" Échec du transfert"</string>
     <string name="text_23ebae95d26dfe5e" formatted="false">" appareils"</string>
-    <string name="text_a7f4dfd234a43b16" formatted="false">" Article · "</string>
-    <string name="text_2c894057fc526576" formatted="false">" éléments non lus"</string>
     <string name="text_0991c6fc1de4ffd6" formatted="false">"GNU GPL version 3"</string>
     <string name="text_5ae7dc4079223967" formatted="false">"Avis OpenFEC"</string>
     <string name="text_69ad29820a259526" formatted="false">"Licence et source OpenFEC"</string>
@@ -135,7 +133,6 @@
     <string name="text_09b1395f50589327" formatted="false">"Reviendra à la page d\'accueil après la déconnexion"</string>
     <string name="text_a73c0680db0d2e06" formatted="false">"Déconnecter la connexion à distance ?"</string>
     <string name="text_a33f3804768e68ee" formatted="false">"Déconnecter"</string>
-    <string name="text_78823e6cf1a8afe5" formatted="false">"Nouvelle version disponible : v"</string>
     <string name="text_615709dd3129313c" formatted="false">"Impossible d\'établir une connexion à distance"</string>
     <string name="text_a5c4f4ad79a640ae" formatted="false">"Impossible de lire la licence open source"</string>
     <string name="text_1a13ea5910a0c5e6" formatted="false">"Écran"</string>
@@ -170,7 +167,7 @@
     <string name="text_694186911ae3e4da" formatted="false">"Connexion"</string>
     <string name="text_c3ccc7f7d37533e3" formatted="false">"Connexion au serveur de signalisation..."</string>
     <string name="text_091933a315a4547e" formatted="false">"Connexion directe interrompue. Reconnexion via un relais…"</string>
-    <string name="text_32ac9ea949a7389d" formatted="false">"Passage au relais…"</string>
+    <string name="text_32ac9ea949a7389d" formatted="false">"Passe au relais"</string>
     <string name="text_4024d3c0f467a4f6" formatted="false">"Connexion au serveur..."</string>
     <string name="text_46fe1ef52ec3a10f" formatted="false">"Reconnexion au serveur..."</string>
     <string name="text_4e4fce649fc00238" formatted="false">"Aucun sélecteur de fichiers disponible pour cet appareil"</string>

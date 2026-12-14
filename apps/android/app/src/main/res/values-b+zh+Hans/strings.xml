@@ -13,8 +13,6 @@
     <string name="text_58b6df1059088699" formatted="false">" · 已完成"</string>
     <string name="text_53af552fb3af7f6e" formatted="false">" 传输失败"</string>
     <string name="text_23ebae95d26dfe5e" formatted="false">" 台设备"</string>
-    <string name="text_a7f4dfd234a43b16" formatted="false">" 条 · "</string>
-    <string name="text_2c894057fc526576" formatted="false">" 条未读"</string>
     <string name="text_0991c6fc1de4ffd6" formatted="false">"GNU GPL 第 3 版"</string>
     <string name="text_5ae7dc4079223967" formatted="false">"OpenFEC 告知"</string>
     <string name="text_69ad29820a259526" formatted="false">"OpenFEC 许可与源码"</string>
@@ -135,7 +133,6 @@
     <string name="text_09b1395f50589327" formatted="false">"断开后将返回首页"</string>
     <string name="text_a73c0680db0d2e06" formatted="false">"断开远程连接？"</string>
     <string name="text_a33f3804768e68ee" formatted="false">"断开连接"</string>
-    <string name="text_78823e6cf1a8afe5" formatted="false">"新版本可用：v"</string>
     <string name="text_615709dd3129313c" formatted="false">"无法发起远程连接"</string>
     <string name="text_a5c4f4ad79a640ae" formatted="false">"无法读取开源许可"</string>
     <string name="text_1a13ea5910a0c5e6" formatted="false">"显示器"</string>

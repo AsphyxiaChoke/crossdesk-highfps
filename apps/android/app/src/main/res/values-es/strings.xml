@@ -13,8 +13,6 @@
     <string name="text_58b6df1059088699" formatted="false">" · Completado"</string>
     <string name="text_53af552fb3af7f6e" formatted="false">" Transferencia fallida"</string>
     <string name="text_23ebae95d26dfe5e" formatted="false">" dispositivos"</string>
-    <string name="text_a7f4dfd234a43b16" formatted="false">" Artículo · "</string>
-    <string name="text_2c894057fc526576" formatted="false">" elementos no leídos"</string>
     <string name="text_0991c6fc1de4ffd6" formatted="false">"GNU GPL versión 3"</string>
     <string name="text_5ae7dc4079223967" formatted="false">"Aviso OpenFEC"</string>
     <string name="text_69ad29820a259526" formatted="false">"Licencia y fuente OpenFEC"</string>
@@ -135,7 +133,6 @@
     <string name="text_09b1395f50589327" formatted="false">"Volverá a la página de inicio después de desconectarse"</string>
     <string name="text_a73c0680db0d2e06" formatted="false">"¿Desconectar la conexión remota?"</string>
     <string name="text_a33f3804768e68ee" formatted="false">"Desconectar"</string>
-    <string name="text_78823e6cf1a8afe5" formatted="false">"Nueva versión disponible: v"</string>
     <string name="text_615709dd3129313c" formatted="false">"No se puede iniciar la conexión remota"</string>
     <string name="text_a5c4f4ad79a640ae" formatted="false">"No se puede leer la licencia de código abierto"</string>
     <string name="text_1a13ea5910a0c5e6" formatted="false">"Pantalla"</string>
@@ -170,7 +167,7 @@
     <string name="text_694186911ae3e4da" formatted="false">"Conexión"</string>
     <string name="text_c3ccc7f7d37533e3" formatted="false">"Conectándose al servidor de señalización..."</string>
     <string name="text_091933a315a4547e" formatted="false">"Se perdió la conexión directa. Reconectando mediante un servidor de retransmisión…"</string>
-    <string name="text_32ac9ea949a7389d" formatted="false">"Relé: reconectando…"</string>
+    <string name="text_32ac9ea949a7389d" formatted="false">"Cambio a relé"</string>
     <string name="text_4024d3c0f467a4f6" formatted="false">"Conectándose al servidor..."</string>
     <string name="text_46fe1ef52ec3a10f" formatted="false">"Reconectándose al servidor..."</string>
     <string name="text_4e4fce649fc00238" formatted="false">"No hay selector de archivos disponible para este dispositivo"</string>

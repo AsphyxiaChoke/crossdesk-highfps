@@ -13,8 +13,6 @@
     <string name="text_58b6df1059088699" formatted="false">" · Tamamlandı"</string>
     <string name="text_53af552fb3af7f6e" formatted="false">" aktarımı başarısız oldu"</string>
     <string name="text_23ebae95d26dfe5e" formatted="false">" cihaz"</string>
-    <string name="text_a7f4dfd234a43b16" formatted="false">" bildirim · "</string>
-    <string name="text_2c894057fc526576" formatted="false">" okunmamış"</string>
     <string name="text_0991c6fc1de4ffd6" formatted="false">"GNU GPL sürüm 3"</string>
     <string name="text_5ae7dc4079223967" formatted="false">"OpenFEC bildirimi"</string>
     <string name="text_69ad29820a259526" formatted="false">"OpenFEC lisansı ve kaynak kodu"</string>
@@ -135,7 +133,6 @@
     <string name="text_09b1395f50589327" formatted="false">"Bağlantı kesilince ana ekrana dönülür"</string>
     <string name="text_a73c0680db0d2e06" formatted="false">"Uzak bağlantı kesilsin mi?"</string>
     <string name="text_a33f3804768e68ee" formatted="false">"Bağlantıyı kes"</string>
-    <string name="text_78823e6cf1a8afe5" formatted="false">"Yeni sürüm mevcut: v"</string>
     <string name="text_615709dd3129313c" formatted="false">"Uzak bağlantı başlatılamadı"</string>
     <string name="text_a5c4f4ad79a640ae" formatted="false">"Açık kaynak lisansı okunamadı"</string>
     <string name="text_1a13ea5910a0c5e6" formatted="false">"Ekran"</string>
@@ -170,7 +167,7 @@
     <string name="text_694186911ae3e4da" formatted="false">"Bağlanılıyor"</string>
     <string name="text_c3ccc7f7d37533e3" formatted="false">"Sinyalleşme sunucusuna bağlanılıyor…"</string>
     <string name="text_091933a315a4547e" formatted="false">"Doğrudan bağlantı kesildi. Aktarma sunucusu üzerinden yeniden bağlanılıyor…"</string>
-    <string name="text_32ac9ea949a7389d" formatted="false">"Aktarmaya geçiliyor…"</string>
+    <string name="text_32ac9ea949a7389d" formatted="false">"Aktarma geçişi"</string>
     <string name="text_4024d3c0f467a4f6" formatted="false">"Sunucuya bağlanılıyor…"</string>
     <string name="text_46fe1ef52ec3a10f" formatted="false">"Sunucuya yeniden bağlanılıyor…"</string>
     <string name="text_4e4fce649fc00238" formatted="false">"Bu cihazda dosya seçici yok"</string>

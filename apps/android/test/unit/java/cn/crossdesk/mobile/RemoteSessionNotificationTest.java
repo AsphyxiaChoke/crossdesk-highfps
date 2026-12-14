@@ -2,6 +2,8 @@ package cn.crossdesk.mobile;
 
 import org.junit.Test;
 
+import java.awt.Font;
+import java.awt.font.FontRenderContext;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -32,7 +34,7 @@ public class RemoteSessionNotificationTest {
         assertNull(background.expanded());
     }
 
-    @Test public void allTwelveLocalesHaveDistinctShortAndExpandedRetryText() throws Exception {
+    @Test public void allTwelveLocalesFitCollapsedRetryAtLargeFontAndKeepExpandedText() throws Exception {
         File resources = new File("src/main/res");
         if (!resources.isDirectory()) resources = new File("apps/android/app/src/main/res");
         File[] locales = resources.listFiles(dir -> new File(dir, "strings.xml").isFile());
@@ -40,6 +42,8 @@ public class RemoteSessionNotificationTest {
         assertEquals(12, locales.length);
         var notice = RemoteSessionService.noticeText(true, true);
         var parser = DocumentBuilderFactory.newInstance().newDocumentBuilder();
+        Font font = new Font(Font.SANS_SERIF, Font.PLAIN, 1000);
+        FontRenderContext context = new FontRenderContext(null, true, true);
         for (File locale : locales) {
             var entries = parser.parse(new File(locale, "strings.xml")).getElementsByTagName("string");
             var strings = new HashMap<String, String>();
@@ -51,8 +55,20 @@ public class RemoteSessionNotificationTest {
             String expanded = strings.get(resourceKey(notice.expanded()));
             assertNotNull(locale.getName(), summary);
             assertNotNull(locale.getName(), expanded);
-            assertFalse(locale.getName(), summary.replace("\"", "").isBlank());
+            summary = summary.replace("\"", "");
+            assertFalse(locale.getName(), summary.isBlank());
             assertTrue(locale.getName(), summary.length() < expanded.length());
+            // 320dp 设备扣除通知边距、图标和展开按钮，折叠正文剩余 212dp。
+            // 用本机无衬线字形的实际前进宽度；缺少对应字库时按一个全角字计。
+            double width = 0;
+            for (int i = 0; i < summary.length(); i++) {
+                width += font.canDisplay(summary.charAt(i))
+                        ? font.getStringBounds(summary, i, i + 1, context).getWidth() : font.getSize();
+            }
+            for (int size : new int[]{22, 26}) {
+                double dp = width * size / font.getSize();
+                assertTrue(locale.getName() + " " + summary + ": " + dp + "dp", dp <= 212);
+            }
         }
     }
 

@@ -13,8 +13,6 @@
     <string name="text_58b6df1059088699" formatted="false">" ・完了"</string>
     <string name="text_53af552fb3af7f6e" formatted="false">" 転送に失敗しました"</string>
     <string name="text_23ebae95d26dfe5e" formatted="false">" 台のデバイス"</string>
-    <string name="text_a7f4dfd234a43b16" formatted="false">" 記事 ・ "</string>
-    <string name="text_2c894057fc526576" formatted="false">" 未読項目"</string>
     <string name="text_0991c6fc1de4ffd6" formatted="false">"GNU GPL バージョン 3"</string>
     <string name="text_5ae7dc4079223967" formatted="false">"OpenFEC通知"</string>
     <string name="text_69ad29820a259526" formatted="false">"OpenFECライセンスとソース"</string>
@@ -135,7 +133,6 @@
     <string name="text_09b1395f50589327" formatted="false">"切断後ホームページに戻ります"</string>
     <string name="text_a73c0680db0d2e06" formatted="false">"リモート接続を切断しますか?"</string>
     <string name="text_a33f3804768e68ee" formatted="false">"切断"</string>
-    <string name="text_78823e6cf1a8afe5" formatted="false">"利用可能な新しいバージョン: v"</string>
     <string name="text_615709dd3129313c" formatted="false">"リモート接続を開始できません"</string>
     <string name="text_a5c4f4ad79a640ae" formatted="false">"オープンソースライセンスを読み取れません"</string>
     <string name="text_1a13ea5910a0c5e6" formatted="false">"ディスプレイ"</string>
