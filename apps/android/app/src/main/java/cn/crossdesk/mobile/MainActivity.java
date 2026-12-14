@@ -797,7 +797,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             ensureSignaling();
             if(signaling==null){pendingPassword="";toast(L10n.tr("请先完成联网授权"));return;}
         }
-        session=new NativeSession(this,host,port,id,secret,this);
+        session=new NativeSession(this,host,port,id,secret,this,history.deviceProfile(serverKey(), id));
         session.setViewOnly(viewOnly);
         session.windowsUnlockEnabled = rememberPassword;
         session.setUnlockForeground(foreground && resumed);
@@ -836,7 +836,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             public boolean layoutTextEnabled(){return useLayoutText() && !physicalKeyboard.hasShortcutModifier();}
             public void releasePhysicalKeys(){ releaseKeys(); }
             public void toggleMicrophone(){MainActivity.this.toggleMicrophone();}
-            public void togglePrivacy(){if(ready&&session!=null)session.togglePrivacy();}
+            public void setPrivacyEnabled(boolean enabled){if(ready&&session!=null)session.setPrivacyEnabled(enabled);}
             public void key(int code){sendKeyChord(code);}
             public boolean textEdit(int count,String value){return sendTextEdit(count,value);}
             public void chord(int code,int[] modifiers){sendKeyChord(code,modifiers);}public void shortcut(int code){MainActivity.this.shortcut(code);}public void text(String value){sendText(value);}
@@ -988,18 +988,37 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         custom.setText(L10n.tr("使用设备专属设置"));
         custom.setChecked(profile.getBoolean("enabled", false));
         section(content, "").addView(custom);
+        Boolean choice = RecentConnections.privacyScreenChoice(profile);
+        LinearLayout privacy = section(content, L10n.tr("隐私屏"));
+        Switch restorePrivacy = new Switch(this);
+        restorePrivacy.setText(L10n.tr("连接后自动开启隐私屏"));
+        restorePrivacy.setChecked(Boolean.TRUE.equals(choice));
+        privacy.addView(restorePrivacy, ui.size(-1, 48));
+        LinearLayout clearChoice = link(privacy, L10n.tr("清除隐私屏记忆"), "", () -> {
+            RecentConnections.setPrivacyScreenChoice(profile, null);
+            deviceSettings(device);
+        });
+        clearChoice.setVisibility(choice == null ? View.GONE : View.VISIBLE);
+        restorePrivacy.setOnCheckedChangeListener((button, enabled) -> {
+            RecentConnections.setPrivacyScreenChoice(profile, enabled);
+            clearChoice.setVisibility(View.VISIBLE);
+        });
         if (custom.isChecked()) sessionSettings(content, profile);
         custom.setOnCheckedChangeListener((button, enabled) -> {
-            SharedPreferences.Editor edit = profile.edit().clear();
+            String[] switches = {"relativeMouse", VirtualMousePreference.KEY, VirtualMousePreference.FIXED_POINTER_KEY,
+                    VirtualMousePreference.INVERT_WHEEL_KEY, "gameMode", "nativeTouch", FIXED_PICTURE};
+            String[] selections = {"videoPreference", RemoteVideoSettings.DEFAULT_QUALITY,
+                    RemoteVideoSettings.DEFAULT_FRAME_RATE};
+            SharedPreferences.Editor edit = profile.edit().remove("enabled").remove(RemoteOrientation.AUTO_ROTATE);
+            for (String key : switches) edit.remove(key);
+            for (String key : selections) edit.remove(key);
             if (enabled) {
                 edit.putBoolean("enabled", true);
                 edit.putBoolean(RemoteOrientation.AUTO_ROTATE, RemoteOrientation.enabled(preferences, preferences));
-                for (String key : new String[]{"relativeMouse", VirtualMousePreference.KEY, VirtualMousePreference.FIXED_POINTER_KEY,
-                        VirtualMousePreference.INVERT_WHEEL_KEY, "gameMode", "nativeTouch", FIXED_PICTURE}) {
+                for (String key : switches) {
                     if (preferences.contains(key)) edit.putBoolean(key, preferences.getBoolean(key, false));
                 }
-                for (String key : new String[]{"videoPreference", RemoteVideoSettings.DEFAULT_QUALITY,
-                        RemoteVideoSettings.DEFAULT_FRAME_RATE}) {
+                for (String key : selections) {
                     if (preferences.contains(key)) edit.putInt(key, preferences.getInt(key, 0));
                 }
             }
