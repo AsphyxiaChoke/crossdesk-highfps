@@ -1055,6 +1055,13 @@ bool VerifyOtaUi() {
       ota::SyncUpdateOffer(*window, old);
       if (!FinishOtaCheck(old, *window) || window->get_update_check_status() != Status::Available)
         return false;
+      ota_check_fails = true;
+      old.Check(false);
+      ota::SyncUpdateOffer(*window, old);
+      if (!window->get_update_available() || window->get_update_check_status() != Status::Checking ||
+          !FinishOtaCheck(old, *window) || window->get_update_check_status() != Status::Failed ||
+          old.error().http_status != 503 || !window->get_update_available()) return false;
+      ota_check_fails = false;
       window->set_current_version("v1.7.9-1-20261210");
       window->set_host_presence(Host::Offline);
       window->set_signal_connected(false);

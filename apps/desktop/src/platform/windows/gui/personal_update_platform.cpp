@@ -334,18 +334,22 @@ bool InstallationBlocksAdmission(const wchar_t* name) {
   return result != WAIT_TIMEOUT;
 }
 
-bool HostServiceIsStopped() {
+HostServiceState QueryHostService() {
   SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
-  if (!scm) return false;
+  if (!scm) return HostServiceState::Unknown;
   SC_HANDLE service = OpenServiceW(scm, L"CrossDeskService", SERVICE_QUERY_STATUS);
-  bool stopped = !service && GetLastError() == ERROR_SERVICE_DOES_NOT_EXIST;
+  auto state = HostServiceState::Unknown;
+  if (!service && GetLastError() == ERROR_SERVICE_DOES_NOT_EXIST) state = HostServiceState::Stopped;
   if (service) {
     SERVICE_STATUS status{};
-    stopped = QueryServiceStatus(service, &status) && status.dwCurrentState == SERVICE_STOPPED;
+    if (QueryServiceStatus(service, &status)) {
+      if (status.dwCurrentState == SERVICE_STOPPED) state = HostServiceState::Stopped;
+      if (status.dwCurrentState == SERVICE_RUNNING) state = HostServiceState::Running;
+    }
     CloseServiceHandle(service);
   }
   CloseServiceHandle(scm);
-  return stopped;
+  return state;
 }
 
 InstallationGate::~InstallationGate() { Finish(false); }

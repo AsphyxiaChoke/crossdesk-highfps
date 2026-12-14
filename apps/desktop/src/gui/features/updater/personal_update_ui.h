@@ -15,10 +15,10 @@ inline void SyncUpdateOffer(const ui::MainWindow& window,
     window.set_update_check_status(Status::Checking);
   } else if (state == State::UpToDate) {
     window.set_update_check_status(Status::UpToDate);
+  } else if (updater.check_failed()) {
+    window.set_update_check_status(Status::Failed);
   } else if (available) {
     window.set_update_check_status(Status::Available);
-  } else if (state == State::Failed) {
-    window.set_update_check_status(Status::Failed);
   } else {
     window.set_update_check_status(Status::Idle);
   }

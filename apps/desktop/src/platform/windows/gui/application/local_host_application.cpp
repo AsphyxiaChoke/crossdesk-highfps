@@ -764,6 +764,7 @@ void GuiApplication::TickLocalHost() {
           local_reconnect_on_attach_ = !local_host_->Send(
               {{"op", "reconnect"}, {"request", local_reconnect_request_}});
       } else if (op == "detached") {
+        if (ota_host_deadline_) ota_host_unavailable_ = true;
         FinishPersonalUpdatePreparation(ota_host_request_, false);
         SharedDxgiCursorState().SetExternalCursorHidden(false);
         signal_connected_ = false;

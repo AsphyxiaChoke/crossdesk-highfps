@@ -845,6 +845,7 @@ inline constexpr TranslationRow kTranslationRows[] = {
   {"正在校验 SHA-256…", {"正在校验 SHA-256…", "Verifying SHA-256…", "Проверка SHA-256…", "正在驗證 SHA-256…", "SHA-256 を検証しています…", "SHA-256 확인 중…", "SHA-256 wird geprüft…", "Vérification du SHA-256…", "Verificando SHA-256…", "Verificando SHA-256…", "SHA-256 doğrulanıyor…", "מתבצע אימות SHA-256…"}},
   {"等待管理员授权…", {"等待管理员授权…", "Waiting for administrator approval…", "Ожидание подтверждения администратора…", "等待管理員授權…", "管理者の承認を待っています…", "관리자 승인 대기 중…", "Warten auf Administratorfreigabe…", "En attente de l’autorisation de l’administrateur…", "Esperando la autorización del administrador…", "Aguardando autorização do administrador…", "Yönetici onayı bekleniyor…", "ממתין לאישור מנהל מערכת…"}},
   {"更新未完成，请重试。", {"更新未完成，请重试。", "Update did not complete. Try again.", "Обновление не завершено. Повторите попытку.", "更新未完成，請重試。", "更新が完了しませんでした。再試行してください。", "업데이트가 완료되지 않았습니다. 다시 시도하세요.", "Das Update wurde nicht abgeschlossen. Versuchen Sie es erneut.", "La mise à jour a échoué. Réessayez.", "La actualización no se completó. Inténtalo de nuevo.", "A atualização não foi concluída. Tente novamente.", "Güncelleme tamamlanmadı. Tekrar deneyin.", "העדכון לא הושלם. נסו שוב."}},
+  {"无法确认被控端是否空闲。请检查 CrossDesk 服务后重试。", {"无法确认被控端是否空闲。请检查 CrossDesk 服务后重试。", "Could not confirm that the host is idle. Check the CrossDesk service and retry.", "Не удалось подтвердить, что хост свободен. Проверьте службу CrossDesk и повторите попытку.", "無法確認被控端是否閒置。請檢查 CrossDesk 服務後重試。", "接続先が使用中か確認できません。CrossDesk サービスを確認して再試行してください。", "호스트가 유휴 상태인지 확인할 수 없습니다. CrossDesk 서비스를 확인하고 다시 시도하세요.", "Der Leerlauf des Hosts konnte nicht bestätigt werden. Prüfen Sie den CrossDesk-Dienst und versuchen Sie es erneut.", "Impossible de confirmer que l’hôte est inactif. Vérifiez le service CrossDesk et réessayez.", "No se pudo confirmar que el equipo esté inactivo. Comprueba el servicio CrossDesk y vuelve a intentarlo.", "Não foi possível confirmar se o host está ocioso. Verifique o serviço CrossDesk e tente novamente.", "Ana makinenin boşta olduğu doğrulanamadı. CrossDesk hizmetini kontrol edip yeniden deneyin.", "לא ניתן לוודא שהמארח פנוי. בדקו את שירות CrossDesk ונסו שוב."}},
   {"下载已校验。请结束远控和传输后安装。", {"下载已校验。请结束远控和传输后安装。", "Download verified. End remote sessions and transfers before installing.", "Загрузка проверена. Перед установкой завершите удалённые сеансы и передачу файлов.", "下載已驗證。請結束遠端控制和傳輸後安裝。", "ダウンロードを検証済みです。インストール前にリモート接続と転送を終了してください。", "다운로드를 확인했습니다. 설치하기 전에 원격 세션과 전송을 종료하세요.", "Download geprüft. Beenden Sie vor der Installation Fernsitzungen und Übertragungen.", "Téléchargement vérifié. Terminez les sessions à distance et les transferts avant l’installation.", "Descarga verificada. Finaliza las sesiones remotas y las transferencias antes de instalar.", "Download verificado. Encerre as sessões remotas e as transferências antes de instalar.", "İndirme doğrulandı. Kurulumdan önce uzak oturumları ve aktarımları sonlandırın.", "ההורדה אומתה. סיימו את ההפעלות מרחוק ואת ההעברות לפני ההתקנה."}},
 };
 
@@ -1257,6 +1258,7 @@ inline constexpr NamedTranslation kNamedTranslations[] = {
   {"update_verifying", "正在校验 SHA-256…"},
   {"update_waiting_admin", "等待管理员授权…"},
   {"update_try_again", "更新未完成，请重试。"},
+  {"update_host_unavailable", "无法确认被控端是否空闲。请检查 CrossDesk 服务后重试。"},
   {"update_verified_waiting", "下载已校验。请结束远控和传输后安装。"},
 };
 inline constexpr const char* kSlintLiterals[] = {
@@ -1965,6 +1967,7 @@ inline constexpr const char* kSlintLiterals[] = {
   X(update_verifying) \
   X(update_waiting_admin) \
   X(update_try_again) \
+  X(update_host_unavailable) \
   X(update_verified_waiting)
 
 }  // namespace localization

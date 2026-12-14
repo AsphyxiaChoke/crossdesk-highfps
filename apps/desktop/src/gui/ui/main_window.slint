@@ -4369,28 +4369,37 @@ export component MainWindow inherits Window {
                         : root.update-check-status == UpdateCheckStatus.up-to-date ? WorkbenchStyle.success : WorkbenchStyle.muted-text;
                     font-size: 12px; wrap: word-wrap;
                 }
-                HorizontalLayout {
-                    alignment: end; spacing: 8px;
-                    if root.update-check-supported: SettingsButton {
-                        width: max(96px, self.label-width);
+                Rectangle {
+                    // 实测三个按钮的完整宽度；放不下时把检查操作移到上一行。
+                    private property <bool> stacked: check-update.width + update-action.width + about-ok.width
+                        + (check-update.visible ? 8px : 0px) + (update-action.visible ? 8px : 0px) > self.width;
+                    height: self.stacked ? 72px : 32px;
+                    check-update := SettingsButton {
+                        visible: root.update-check-supported;
+                        width: self.visible ? max(96px, self.label-width) : 0px;
+                        x: (parent.stacked ? parent.width : update-action.x - 8px) - self.width;
                         text: root.update-check-failed ? UiStrings.retry-update-check : UiStrings.check-for-updates;
-                        keyboard-focusable: about-focus.enabled;
-                        enabled: root.update-check-status != UpdateCheckStatus.checking
+                        keyboard-focusable: about-focus.enabled && self.visible;
+                        enabled: self.visible && root.update-check-status != UpdateCheckStatus.checking
                             && !root.update-install-busy && !root.update-download-verified;
                         clicked => { root.check-for-updates(); }
                     }
-                    if root.update-available: WorkbenchButton {
-                        width: max(80px, about-update-button-metrics.preferred-width + 24px);
+                    update-action := WorkbenchButton {
+                        visible: root.update-available;
+                        width: self.visible ? max(80px, self.content-width + 4px) : 0px;
                         height: 32px;
+                        x: about-ok.x - self.width - (self.visible ? 8px : 0px);
+                        y: parent.height - self.height;
                         primary: true;
                         text-size: 12px;
                         text: root.update-action-text;
-                        enabled: !root.update-install-busy;
+                        enabled: self.visible && !root.update-install-busy;
                         clicked => { root.open-download(); root.about-open = false; root.update-open = true; }
-                        about-update-button-metrics := Text { visible: false; text: root.update-action-text; font-size: 12px; }
                     }
-                    SettingsButton {
+                    about-ok := SettingsButton {
                         width: max(80px, self.label-width);
+                        x: parent.width - self.width;
+                        y: parent.height - self.height;
                         keyboard-focusable: about-focus.enabled;
                         primary: true; text: UiStrings.ok;
                         clicked => { root.about-open = false; }
@@ -4513,19 +4522,18 @@ export component MainWindow inherits Window {
                         alignment: end;
                         spacing: 8px;
                         WorkbenchButton {
-                            width: 88px;
+                            width: max(88px, self.content-width + 2px);
                             height: 34px;
                             text: UiStrings.later;
                             clicked => { root.cancel-update(); root.update-open = false; }
                         }
                         WorkbenchButton {
-                            width: max(110px, update-action-metrics.preferred-width + 24px);
+                            width: max(110px, self.content-width + 2px);
                             height: 34px;
                             primary: true;
                             enabled: !root.update-install-busy;
                             text: root.update-action-text;
                             clicked => { root.open-download(); focus-sink.focus(); }
-                            update-action-metrics := Text { visible: false; text: root.update-action-text; font-size: 12px; }
                         }
                     }
                 }

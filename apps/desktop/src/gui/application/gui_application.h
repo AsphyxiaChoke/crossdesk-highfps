@@ -83,6 +83,7 @@ private:
   void FinishPersonalUpdatePreparation(uint64_t request, bool idle);
   uint64_t ota_host_request_ = 0;
   uint64_t ota_host_deadline_ = 0;
+  bool ota_host_unavailable_ = false;
   bool stop_service_on_tray_exit_ = false;
   void TickLocalHost();
   // Host thread only. Preserve the original expiry across retries.

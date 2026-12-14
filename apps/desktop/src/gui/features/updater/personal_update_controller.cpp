@@ -13,7 +13,6 @@ Controller::~Controller() { Stop(); }
 void Controller::Check(bool silent) {
   if (work_.valid() || has_verified_download() || (silent && startup_checked_)) return;
   if (silent) startup_checked_ = true;
-  artifact_.reset();
   file_.clear();
   error_ = {};
   progress_.cancelled.store(false);

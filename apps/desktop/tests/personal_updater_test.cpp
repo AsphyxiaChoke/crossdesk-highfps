@@ -257,6 +257,18 @@ void TestVerifiedDownloadSurvivesCheck() {
     return;
   }
   const auto expected = *controller.artifact();
+  for (bool invalid : {false, true}) {
+    check_error = !invalid;
+    invalid_manifest = invalid;
+    controller.Check(false);
+    controller.Download();
+    Expect(controller.state() == ota::State::Checking && controller.artifact() && verified_path.empty(),
+           "复查期间保留候选但拒绝并发下载");
+    Expect(Finish(controller) && controller.check_failed() && controller.artifact() &&
+               controller.artifact()->key == expected.key && controller.artifact()->sha256 == expected.sha256,
+           "网络或解析失败保留上次有效清单");
+  }
+  invalid_manifest = false;
   controller.Download();
   const auto ready = ota::kCurrentChannel == ota::Channel::Portable ? ota::State::PortableReady :
                                                                      ota::State::ReadyToInstall;

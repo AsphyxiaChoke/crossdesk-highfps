@@ -326,3 +326,32 @@ NSIS 3.11 /PPO 通过；仓外隔离夹具直接提取安装器的条件分支�
 - `docs/Windows自用版同步与验收.md`：记录本轮使用与验收条件。
 - `progress.md`：追加修补、验证和回滚记录。
 - 回滚点：`afed8615614659872d87ba05ae3b380aebc1fb64`，可执行 `git switch -c rollback-afed86156 afed8615614659872d87ba05ae3b380aebc1fb64` 新建回滚分支。
+
+## 2026-12-14 - Task: 恢复手动辅助服务的升级接力并保留复查前的新版
+
+### What was done
+
+手动安装在 GUI 自持注册或未配置共享身份、无人值守关闭且本机空闲时，可在确认服务状态后接力。托管前端必须收到同机宿主的空闲确认。检查中禁用并发下载，失败保留已验证的版本、说明与三处标记，下一次有效清单决定替换或撤销。关于页按按钮实宽换行，更新窗口为主操作保留完整文字。
+
+### Testing
+
+隔离安装渠道个人更新器和 Slint 界面冒烟测试通过；加入网络失败、无效清单、503 后新版和三处实际红点的回归。提取生产接力函数，替身验证 13 种手动、托管、忙碌及未知状态。运行时新增 12 语种服务提示，本地化生成通过。
+
+### Notes
+
+- `apps/desktop/src/gui/application/gui_application.cpp`：区分辅助和托管服务、反馈异常并阻止复查中下载。
+- `apps/desktop/src/gui/application/gui_application.h`：保存接力反馈状态。
+- `apps/desktop/src/platform/windows/gui/application/local_host_application.cpp`：在接力时通道断开后报告宿主不可用。
+- `apps/desktop/src/platform/windows/gui/personal_update_platform.cpp`：区分 SCM 停止、运行与未知。
+- `apps/desktop/src/gui/features/updater/personal_update_platform.h`：声明服务状态查询。
+- `apps/desktop/src/gui/features/updater/personal_update_controller.cpp`：有效清单到达后才替换候选。
+- `apps/desktop/src/gui/features/updater/personal_update_controller.h`：区分检查与下载失败。
+- `apps/desktop/src/gui/features/updater/personal_update_ui.h`：复查失败独立于已发现更新的标志。
+- `apps/desktop/src/gui/ui/main_window.slint`：按钮按实测内容宽排版和换行。
+- `apps/desktop/tests/personal_updater_test.cpp`：检查并发下载、检查失败保留和后续下载。
+- `apps/desktop/tests/slint_ui_smoke_test.cpp`：检查复查 503 后的红点和新版入口。
+- `localization/catalog.json`：为无法确认宿主空闲增加 12 语种提示。
+- `apps/desktop/src/gui/assets/localization/localization_data.h`：生成桌面运行时翻译。
+- `docs/Windows自用版同步与验收.md`：记录本轮使用与验收条件。
+- `progress.md`：追加修补、验证和回滚记录。
+- 回滚点：`583ecdc75024479f0fc46cf72ac59fd61321faa0`，可执行 `git switch -c rollback-583ecdc75 583ecdc75024479f0fc46cf72ac59fd61321faa0` 新建回滚分支。

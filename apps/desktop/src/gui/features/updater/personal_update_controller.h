@@ -38,6 +38,7 @@ class Controller {
   void Stop();
 
   State state() const { return state_; }
+  bool check_failed() const { return operation_ == Operation::Check && state_ == State::Failed; }
   bool has_verified_download() const {
     return state_ == State::ReadyToInstall || state_ == State::PortableReady;
   }

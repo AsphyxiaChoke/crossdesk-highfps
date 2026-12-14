@@ -18998,6 +18998,20 @@
       "tr": "Güncelleme tamamlanmadı. Tekrar deneyin.",
       "he": "העדכון לא הושלם. נסו שוב."
     },
+    "无法确认被控端是否空闲。请检查 CrossDesk 服务后重试。": {
+      "zh-Hans": "无法确认被控端是否空闲。请检查 CrossDesk 服务后重试。",
+      "en": "Could not confirm that the host is idle. Check the CrossDesk service and retry.",
+      "ru": "Не удалось подтвердить, что хост свободен. Проверьте службу CrossDesk и повторите попытку.",
+      "zh-Hant": "無法確認被控端是否閒置。請檢查 CrossDesk 服務後重試。",
+      "ja": "接続先が使用中か確認できません。CrossDesk サービスを確認して再試行してください。",
+      "ko": "호스트가 유휴 상태인지 확인할 수 없습니다. CrossDesk 서비스를 확인하고 다시 시도하세요.",
+      "de": "Der Leerlauf des Hosts konnte nicht bestätigt werden. Prüfen Sie den CrossDesk-Dienst und versuchen Sie es erneut.",
+      "fr": "Impossible de confirmer que l’hôte est inactif. Vérifiez le service CrossDesk et réessayez.",
+      "es": "No se pudo confirmar que el equipo esté inactivo. Comprueba el servicio CrossDesk y vuelve a intentarlo.",
+      "pt-BR": "Não foi possível confirmar se o host está ocioso. Verifique o serviço CrossDesk e tente novamente.",
+      "tr": "Ana makinenin boşta olduğu doğrulanamadı. CrossDesk hizmetini kontrol edip yeniden deneyin.",
+      "he": "לא ניתן לוודא שהמארח פנוי. בדקו את שירות CrossDesk ונסו שוב."
+    },
     "下载已校验。请结束远控和传输后安装。": {
       "zh-Hans": "下载已校验。请结束远控和传输后安装。",
       "en": "Download verified. End remote sessions and transfers before installing.",
@@ -19421,6 +19435,7 @@
     "update_verifying": "正在校验 SHA-256…",
     "update_waiting_admin": "等待管理员授权…",
     "update_try_again": "更新未完成，请重试。",
+    "update_host_unavailable": "无法确认被控端是否空闲。请检查 CrossDesk 服务后重试。",
     "update_verified_waiting": "下载已校验。请结束远控和传输后安装。"
   },
   "slint": [
@@ -20553,6 +20568,7 @@
       "正在校验 SHA-256…",
       "等待管理员授权…",
       "更新未完成，请重试。",
+      "无法确认被控端是否空闲。请检查 CrossDesk 服务后重试。",
       "下载已校验。请结束远控和传输后安装。"
     ],
     "android": [

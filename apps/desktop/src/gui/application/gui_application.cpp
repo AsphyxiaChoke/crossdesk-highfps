@@ -88,6 +88,8 @@
 #include "platform/windows/gui/window_icons.h"
 #include "platform/windows/gui/window_taskbar.h"
 #include "platform/windows/runtime_daemon.h"
+#include "platform/windows/executable_path.h"
+#include "platform/windows/service/service_host.h"
 #include "platform/windows/service/autostart_control.h"
 #include "platform/windows/service/interactive_desktop.h"
 #include "platform/windows/service/unattended_config.h"
@@ -2253,21 +2255,37 @@ void GuiApplication::InstallPersonalUpdate() {
     personal_updater_->AbandonInstall();
     return;
   }
-  if (personal_update::HostServiceIsStopped()) {
-    personal_updater_->Install();
-    return;
+  using personal_update::HostServiceState;
+  ota_host_unavailable_ = false;
+  const auto service = personal_update::QueryHostService();
+  if (managed_host_frontend_) {
+    if (++ota_host_request_ == 0) ++ota_host_request_;
+    if (service == HostServiceState::Running && local_host_ && local_host_->Connected() &&
+        SendLocalHostCommand({{"op", "prepare_ota"}, {"request", ota_host_request_}})) {
+      ota_host_deadline_ = SDL_GetTicks() + 5000;
+      return;
+    }
+  } else if (!local_host_ && service != HostServiceState::Unknown) {
+    // 独占注册的手动 GUI 只使用锁屏辅助服务，不会建立托管宿主管道。
+    bool unattended = false;
+    const bool standalone = shared_identity_ ? shared_identity_->OwnsRegistration() :
+        !SharedHostIdentity::Configured() && !IsSharedIdentityServiceConfigured();
+    if (standalone && QueryUnattendedEnabled(unattended) && !unattended &&
+        (service == HostServiceState::Stopped || QueryCrossDeskServiceRegistration(
+            platform::SiblingExecutablePath(L"crossdesk_service.exe").wstring()) == ServiceRegistrationState::current)) {
+      if (IdleForPersonalUpdate() && !ui_->file_dialog_open) personal_updater_->Install();
+      else personal_updater_->AbandonInstall();
+      return;
+    }
   }
-  if (++ota_host_request_ == 0) ++ota_host_request_;
-  if (SendLocalHostCommand({{"op", "prepare_ota"}, {"request", ota_host_request_}}))
-    ota_host_deadline_ = SDL_GetTicks() + 5000;
-  else
-    personal_updater_->AbandonInstall();
+  ota_host_unavailable_ = true;
+  personal_updater_->AbandonInstall();
 }
 
 void GuiApplication::FinishPersonalUpdatePreparation(uint64_t request, bool idle) {
   if (request != ota_host_request_ || !ota_host_deadline_) return;
   ota_host_deadline_ = 0;
-  if (idle && IdleForPersonalUpdate() && !ui_->file_dialog_open)
+  if (idle && local_host_ && local_host_->Connected() && IdleForPersonalUpdate() && !ui_->file_dialog_open)
     personal_updater_->Install();
   else
     personal_updater_->AbandonInstall();
@@ -2275,8 +2293,10 @@ void GuiApplication::FinishPersonalUpdatePreparation(uint64_t request, bool idle
 
 void GuiApplication::PollPersonalUpdate() {
   if (!personal_updater_) return;
-  if (ota_host_deadline_ && SDL_GetTicks() >= ota_host_deadline_)
+  if (ota_host_deadline_ && SDL_GetTicks() >= ota_host_deadline_) {
+    ota_host_unavailable_ = true;
     FinishPersonalUpdatePreparation(ota_host_request_, false);
+  }
   using personal_update::State;
   const auto old = personal_updater_->state();
   const bool completed = personal_updater_->Poll();
@@ -2307,7 +2327,7 @@ void GuiApplication::PollPersonalUpdate() {
     state = personal_updater_->state();
   }
   const auto& artifact = personal_updater_->artifact();
-  main->set_update_install_busy(state == State::Downloading || state == State::Verifying ||
+  main->set_update_install_busy(state == State::Checking || state == State::Downloading || state == State::Verifying ||
                                 state == State::Launching || ota_host_deadline_ != 0);
   main->set_update_install_available(state == State::ReadyToInstall && !ota_host_deadline_);
   main->set_update_download_verified(personal_updater_->has_verified_download());
@@ -2317,9 +2337,10 @@ void GuiApplication::PollPersonalUpdate() {
   slint::SharedString primary_label;
   if (state == State::PortableReady) {
     primary_label = UiText(localization::show_update_download[language]);
-  } else if (state == State::Failed && artifact) {
+  } else if (state == State::Failed && artifact && !personal_updater_->check_failed()) {
     primary_label = UiText(localization::retry_update[language]);
-  } else if (state == State::Available && personal_update::kCurrentChannel == personal_update::Channel::Installer) {
+  } else if (artifact && (state == State::Available || personal_updater_->check_failed()) &&
+             personal_update::kCurrentChannel == personal_update::Channel::Installer) {
     primary_label = UiText(localization::update_now[language]);
   }
   main->set_update_primary_label(primary_label);
@@ -2330,7 +2351,10 @@ void GuiApplication::PollPersonalUpdate() {
     main->set_update_install_status(UiText(localization::update_verifying[language]));
   } else if (state == State::Launching) {
     main->set_update_install_status(UiText(localization::update_waiting_admin[language]));
-  } else if (artifact && personal_updater_->error().error != personal_update::Error::None) {
+  } else if (state == State::ReadyToInstall && ota_host_unavailable_) {
+    main->set_update_install_status(UiText(localization::update_host_unavailable[language]));
+  } else if (artifact && !personal_updater_->check_failed() &&
+             personal_updater_->error().error != personal_update::Error::None) {
     main->set_update_install_status(UiText(localization::update_try_again[language]));
   } else if (state == State::ReadyToInstall) {
     main->set_update_install_status(UiText(localization::update_verified_waiting[language]));
