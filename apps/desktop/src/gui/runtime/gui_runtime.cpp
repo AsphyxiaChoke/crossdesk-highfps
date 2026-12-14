@@ -569,8 +569,7 @@ int GuiRuntime::CreateConnectionPeer() {
 #ifdef _WIN32
   if (unattended_host_) {
     if (devices_.EnsureCaptureReady() != 0) return -1;
-    const auto cache = (path_manager_->GetCachePath() / "announcement_catalog").u8string();
-    const int result = StartDeviceRegistration(DiagnosticDirectory(), {cache.begin(), cache.end()});
+    const int result = StartDeviceRegistration(DiagnosticDirectory(), {});
     if (result == 0) AnnounceEndpoint();
     return result;
   }
@@ -616,9 +615,6 @@ int GuiRuntime::CreateConnectionPeer() {
     RegisterStreams(peer_, std::max<size_t>(1, devices_.display_info_list().size()));
     MiniRtcAddDataStream(peer_, web_clipboard::kStream, true);
     MiniRtcSetDiagnosticDirectory(peer_, DiagnosticDirectory().c_str());
-    const auto announcement_cache = path_manager_->GetCachePath() / "announcement_catalog";
-    const auto utf8 = announcement_cache.u8string();
-    MiniRtcSetAnnouncementCacheDirectory(peer_, std::string(utf8.begin(), utf8.end()).c_str());
     const int ret = MiniRtcInit(peer_);
     if (ret == 0) {
       LOG_INFO("Peer initialization finished");

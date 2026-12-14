@@ -108,23 +108,19 @@ struct FileTransferState {
 // connection, media, input, window and transfer data that share one lifetime.
 struct RemoteSession {
   struct StartMode {
-    bool background = false;
     bool view_only = false;
   };
 
   explicit RemoteSession(StartMode mode)
-      : wall_managed_(mode.background),
-        enable_mouse_control_(!mode.background && !mode.view_only),
-        audio_capture_button_pressed_(!mode.background),
+      : enable_mouse_control_(!mode.view_only),
+        audio_capture_button_pressed_(true),
         view_only_(mode.view_only),
-        control_mouse_(!mode.background && !mode.view_only),
-        stream_window_open_(!mode.background) {}
+        control_mouse_(!mode.view_only),
+        stream_window_open_(true) {}
 
   std::shared_ptr<Thumbnail> history_store_;
   uint64_t history_generation_ = 0;
   uint64_t history_password_revision_ = 0;
-  // Wall membership, stream-window visibility and input ownership are separate.
-  std::atomic<bool> wall_managed_{false};
   std::atomic<bool> preview_subscription_supported_{false};
   std::atomic<bool> preview_resolution_supported_{false};
   std::atomic<bool> high_frame_rate_supported_{false};
@@ -197,7 +193,6 @@ struct RemoteSession {
   std::mutex microphone_reply_mutex_;
   uint32_t microphone_request_id_ = 0;
   std::optional<MicrophoneState> microphone_reply_;
-  // Explicit viewer choice. DeskHub background previews also start without mouse focus.
   std::atomic<bool> view_only_{false};
   bool control_mouse_ = true;
   bool streaming_ = false;
@@ -205,7 +200,7 @@ struct RemoteSession {
   std::atomic<bool> remember_password_{false};
   unlock::Viewer unlock_;
   bool CanPromptForSessionUnlock() const {
-    return remember_password_ && stream_window_open_ && !view_only_ && !wall_managed_ && !closing_;
+    return remember_password_ && stream_window_open_ && !view_only_ && !closing_;
   }
   char remote_password_[10] = "";
   bool used_temporary_password_ = false;
@@ -223,10 +218,6 @@ struct RemoteSession {
   std::shared_ptr<std::vector<unsigned char>> back_frame_;
   // Retains the most recent background CPU frame across disconnect cleanup
   // so closing a background window can still update its recent-item thumbnail.
-  std::shared_ptr<std::vector<unsigned char>> thumbnail_frame_;
-  int thumbnail_width_ = 0;
-  int thumbnail_height_ = 0;
-  std::chrono::steady_clock::time_point background_snapshot_time_;
   bool render_rect_dirty_ = false;
   bool stream_cleanup_pending_ = false;
   int video_width_ = 0;

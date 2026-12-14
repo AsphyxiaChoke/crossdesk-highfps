@@ -154,6 +154,12 @@ int ConfigCenter::Load(LoadMode mode) {
       LOG_ERROR("Cannot read existing configuration; disabling ID connections and clipboard sync and restricting LAN access");
       return -1;
     }
+#ifdef _WIN32
+    // 只在确认配置文件不存在时设置首次启动的信令地址。
+    signal_server_host_ = kPersonalSignalHost;
+    signal_server_port_ = server_port_default_;
+    enable_self_hosted_ = true;
+#endif
     if (mode == LoadMode::RepairFile) Save();
     return -1;
   }
