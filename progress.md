@@ -279,3 +279,22 @@ NSIS 3.11 /PPO 通过；仓外隔离夹具直接提取安装器的条件分支�
 - `xmake.lua`：更新标准版与 CUDA 双渠道流水线相关的构建依赖。
 - `progress.md`：追加本轮实施与验证记录。
 - 回滚点：`bfb88f957779cd5d39911e6b9dc6ea1cc369dbb0`。可用 `git switch -c rollback-c8 bfb88f957779cd5d39911e6b9dc6ea1cc369dbb0` 在独立分支恢复本轮之前的状态。
+
+## 2026-12-14 - Task: 修复控制中心分窗 Win 键与仅观看麦克风
+
+### What was done
+
+控制中心按触发窗口的前台焦点发送 Win 键，失焦、仅观看或隐私阻断时不发送。主窗和分窗的标题栏麦克风在仅观看时均禁用，恢复控制后可重新点击。
+
+### Testing
+
+仓外 x64 Release 的 slint_popup_render_test 通过，主窗和分窗均实际点击禁用与恢复后的麦克风。提取生产菜单及焦点处理的 shortcut 探针通过：主窗和分窗各发两个按键边沿，失焦、仅观看和隐私阻断均为零。
+
+### Notes
+
+- `apps/desktop/src/gui/application/gui_application.cpp`：向输入归属检查传真实窗口编号并同步分窗仅观看状态。
+- `apps/desktop/src/gui/ui/stream_window.slint`：传递快捷键来源，两个标题栏按仅观看状态禁用麦克风。
+- `apps/desktop/tests/slint_popup_render_test.cpp`：验证两个窗口切换仅观看前后的麦克风点击结果。
+- `docs/Windows自用版同步与验收.md`：记录本轮使用与验收条件。
+- `progress.md`：追加修补、验证和回滚记录。
+- 回滚点：`57165332668dfaf0c3f94902f98fb0b440004e95`，可执行 `git switch -c rollback-571653326 57165332668dfaf0c3f94902f98fb0b440004e95` 新建回滚分支。

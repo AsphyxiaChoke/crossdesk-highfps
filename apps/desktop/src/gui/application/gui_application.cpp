@@ -3456,7 +3456,7 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     if (!SwitchStreamDisplay(view, slot)) return;
     view.pending_display_preference = slot;
   });
-  stream->on_send_shortcut([this, &view](slint::SharedString shortcut) {
+  stream->on_send_shortcut([this, &view](slint::SharedString shortcut, int slot) {
     const auto& props = view.session;
     if (!props->peer_ || props->closing_ || props->view_only_ || !props->control_mouse_ ||
         view.window->get_modal_visible() || props->connection_status_ != MiniRtcConnectionConnected)
@@ -3478,7 +3478,7 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     };
     RemoteAction action{};
     if (name == "Win") {
-      if (privacy_.Snapshot().input_blocked || !AcceptStreamInput(view)) return;
+      if (privacy_.Snapshot().input_blocked || !AcceptStreamInput(view, slot)) return;
       // This is an explicit remote Windows key, independent of local modifier swapping.
       action.type = ControlType::keyboard;
       action.k = {0x5B, 0x5B, true, KeyFlag::key_down};
@@ -6334,6 +6334,7 @@ void GuiApplication::SyncControlCenter(StreamView& view, bool immediate) {
   for (auto& [slot, display] : view.display_windows) {
     auto& window = display.window;
     window->set_center_label(stream->get_center_label());
+    window->set_view_only(stream->get_view_only());
     window->set_microphone_visible(stream->get_microphone_visible());
     window->set_microphone_active(stream->get_microphone_active());
     window->set_microphone_pending(stream->get_microphone_pending());
@@ -6448,7 +6449,7 @@ void GuiApplication::OnControlCenterCommand(StreamView& view, int slot, int acti
       static constexpr std::array shortcuts{"Ctrl+Alt+Del", "Win+L", "Win"};
       if (value < 0 || value >= static_cast<int>(shortcuts.size())) return;
       close();
-      stream->invoke_send_shortcut(shortcuts[value]);
+      stream->invoke_send_shortcut(shortcuts[value], slot);
       break;
     }
     case CenterAction::Modifiers: stream->invoke_save_swap_macos_ctrl_cmd(!stream->get_swap_macos_ctrl_cmd()); break;

@@ -959,6 +959,7 @@ export component DisplayWindow inherits Window {
     callback toggle-fullscreen();
     callback close-stream-window();
     in property <bool> control-enabled;
+    in property <bool> view-only;
     in property <bool> owns-pointer;
     in property <bool> suppress-local-cursor;
     in property <HostCursorPosition> host-cursor;
@@ -1034,7 +1035,7 @@ export component DisplayWindow inherits Window {
             center-label: root.center-label;
             microphone-visible: root.microphone-visible;
             microphone-active: root.microphone-active;
-            microphone-enabled: !root.microphone-pending && !root.session-modal-visible;
+            microphone-enabled: !root.view-only && !root.microphone-pending && !root.session-modal-visible;
             microphone-tooltip: root.microphone-tooltip;
             open-center => {
                 if root.control-center-open { root.close-control-center(); }
@@ -1518,7 +1519,7 @@ export component StreamWindow inherits Window {
     in property <bool> secure-attention-available;
     private property <bool> shortcuts-enabled: root.shortcuts-visible && root.mouse-control-enabled
         && !root.view-only && !root.modal-visible;
-    callback send-shortcut(string);
+    callback send-shortcut(string, int);
     callback toggle-mouse-control;
     callback toggle-privacy;
     callback toggle-audio;
@@ -2114,7 +2115,7 @@ export component StreamWindow inherits Window {
             center-label: root.center-label;
             microphone-visible: root.microphone-visible;
             microphone-active: root.microphone-active;
-            microphone-enabled: !root.microphone-pending;
+            microphone-enabled: !root.view-only && !root.microphone-pending;
             microphone-tooltip: root.microphone-tooltip;
             open-center => {
                 if root.control-center-open { root.close-control-center(); }
@@ -3048,7 +3049,7 @@ export component StreamWindow inherits Window {
                             if row.available {
                                 root.shortcut-menu-open = false;
                                 input-focus.focus();
-                                root.send-shortcut(shortcut);
+                                root.send-shortcut(shortcut, -1);
                             }
                         }
                         Text {
