@@ -116,7 +116,7 @@ LocalHostChannel::Packet LocalHostChannel::Describe(const nlohmann::json& messag
 
 void LocalHostChannel::EnableDataPipe(uint64_t attachment) {
   std::lock_guard lock(mutex_);
-  if (connected_ && !lane_key_) data_key_ = attachment;
+  if (Connected() && !lane_key_) data_key_ = attachment;
 }
 
 std::shared_ptr<LocalHostChannel> LocalHostChannel::StartDataLocked() {
@@ -129,7 +129,7 @@ std::shared_ptr<LocalHostChannel> LocalHostChannel::StartDataLocked() {
 
 void LocalHostChannel::OpenDataPipe(uint64_t attachment) {
   std::lock_guard lock(mutex_);
-  if (attachment && attachment == data_key_ && connected_) StartDataLocked();
+  if (attachment && attachment == data_key_ && Connected()) StartDataLocked();
 }
 
 bool LocalHostChannel::Send(const nlohmann::json& message, uint64_t expected_generation) {
@@ -139,8 +139,8 @@ bool LocalHostChannel::Send(const nlohmann::json& message, uint64_t expected_gen
   uint64_t attachment = 0;
   {
     std::lock_guard lock(mutex_);
-    if (!connected_ || (expected_generation && expected_generation != generation_)) return false;
-    expected_generation = generation_;
+    if (!Connected() || (expected_generation && expected_generation != Generation())) return false;
+    expected_generation = Generation();
     if ((packet.audio || packet.file) && data_key_) {
       announce = !data_pipe_;
       attachment = data_key_;
@@ -170,11 +170,11 @@ bool LocalHostChannel::Queue(Packet packet, uint64_t expected_generation) {
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
   const auto stopped = [&] {
     return retired_ || WaitForSingleObject(stop_, 0) != WAIT_TIMEOUT ||
-           (expected_generation && expected_generation != generation_);
+           (expected_generation && expected_generation != Generation());
   };
-  if (lane_key_ && packet.file && !connected_)
-    space_.wait_until(lock, deadline, [&] { return connected_ || stopped(); });
-  if (!connected_ || stopped()) return false;
+  if (lane_key_ && packet.file && !Connected())
+    space_.wait_until(lock, deadline, [&] { return Connected() || stopped(); });
+  if (!Connected() || stopped()) return false;
   if (packet.audio && lane_key_) {
     // Bound latency independently of the file queue. One slot per 10 ms frame.
     if (audio_.size() >= 8) audio_.pop_front();
@@ -182,7 +182,7 @@ bool LocalHostChannel::Queue(Packet packet, uint64_t expected_generation) {
   } else {
     const auto space = [&] { return outgoing_bytes_ + packet.bytes.size() <= kMaxQueue; };
     if (!space() && (!lane_key_ || !space_.wait_until(lock, deadline,
-        [&] { return !connected_ || stopped() || space(); }) || !connected_ || stopped())) return false;
+        [&] { return !Connected() || stopped() || space(); }) || !Connected() || stopped())) return false;
     outgoing_bytes_ += packet.bytes.size();
     outgoing_.push_back(std::move(packet));
   }
@@ -190,18 +190,26 @@ bool LocalHostChannel::Queue(Packet packet, uint64_t expected_generation) {
   return true;
 }
 
-void LocalHostChannel::Reconnect() {
+void LocalHostChannel::Reconnect(uint64_t expected_generation) {
   std::lock_guard lock(mutex_);
-  connected_ = false;
+  if (expected_generation && expected_generation != Generation()) return;
+  attachment_.Detach();
   SetEvent(wake_);
   space_.notify_all();
 }
 
-std::vector<nlohmann::json> LocalHostChannel::Receive() {
+bool LocalHostChannel::HasPendingInput() {
+  std::lock_guard lock(mutex_);
+  return !incoming_.empty();
+}
+
+std::vector<nlohmann::json> LocalHostChannel::Receive(uint64_t* generation) {
   std::vector<nlohmann::json> result;
   std::shared_ptr<LocalHostChannel> lane;
   {
     std::lock_guard lock(mutex_);
+    // 断开时同锁清空旧队列；在换出批次的临界区内取得它所属的控制管道代次。
+    if (generation) *generation = Generation();
     result.swap(incoming_);
     incoming_bytes_ = 0;
     if (read_paused_) SetEvent(wake_);
@@ -231,7 +239,7 @@ bool LocalHostChannel::QueueIncoming(nlohmann::json message, size_t size) {
     StartDataLocked();
     return true;
   }
-  if (incoming_bytes_ + size > kMaxQueue) return false;
+  if (!Connected() || incoming_bytes_ + size > kMaxQueue) return false;
   if (packet.audio || packet.file) {
     auto& totals = totals_[{packet.session, packet.epoch}];
     totals.audio_rx += packet.audio;
@@ -262,13 +270,11 @@ void LocalHostChannel::SetConnected(bool connected) {
   std::shared_ptr<LocalHostChannel> old;
   {
     std::lock_guard lock(mutex_);
-    connected_ = connected;
     if (connected) {
-      static std::atomic<uint64_t> next{
-          static_cast<uint64_t>(std::chrono::system_clock::now().time_since_epoch().count())};
-      generation_ = ++next;
+      attachment_.Attach();
       read_paused_ = false;
     } else {
+      attachment_.Detach();
       outgoing_.clear(); audio_.clear(); outgoing_bytes_ = 0;
       incoming_.clear(); incoming_bytes_ = 0;
       data_key_ = 0;
@@ -401,7 +407,7 @@ void LocalHostChannel::Pump(HANDLE pipe) {
     output = {};
     return true;
   };
-  while (connected_ && WaitForSingleObject(stop_, 0) == WAIT_TIMEOUT) {
+  while (Connected() && WaitForSingleObject(stop_, 0) == WAIT_TIMEOUT) {
     bool progress = false;
     DWORD count = 0;
     if (reading && GetOverlappedResult(pipe, &read, &count, FALSE)) {
@@ -413,6 +419,7 @@ void LocalHostChannel::Pump(HANDLE pipe) {
       // A partial frame plus one more read can complete multiple packets.
       // Reserve their entire byte count and keep pumping writes while paused.
       std::lock_guard lock(mutex_);
+      control_read_ = {};
       read_paused_ = incoming_bytes_ + input.size() + buffer.size() > kMaxQueue;
     }
     if (!reading && !read_paused_) {
@@ -420,8 +427,13 @@ void LocalHostChannel::Pump(HANDLE pipe) {
       if (ReadFile(pipe, buffer.data(), static_cast<DWORD>(buffer.size()), &count, &read)) {
         if (!received(count)) break;
         progress = true;
-      } else if (GetLastError() == ERROR_IO_PENDING) reading = true;
-      else break;
+      } else if (GetLastError() == ERROR_IO_PENDING) {
+        reading = true;
+        if (!lane_key_ && input.empty()) {
+          std::lock_guard lock(mutex_);
+          control_read_ = {pipe, read.hEvent};
+        }
+      } else break;
     }
     if (writing && GetOverlappedResult(pipe, &write, &count, FALSE)) {
       writing = false;
@@ -460,6 +472,10 @@ void LocalHostChannel::Pump(HANDLE pipe) {
     if (writing) waits[total++] = write.hEvent;
     const auto wait = WaitForMultipleObjects(total, waits, FALSE, writing ? 5000 : INFINITE);
     if (wait == WAIT_OBJECT_0 || wait == WAIT_FAILED) break;
+  }
+  {
+    std::lock_guard lock(mutex_);
+    control_read_ = {};
   }
   CancelIoEx(pipe, nullptr);
   DWORD unused = 0;

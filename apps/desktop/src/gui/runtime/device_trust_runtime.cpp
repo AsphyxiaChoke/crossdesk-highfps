@@ -34,7 +34,9 @@ bool GuiRuntime::TrustedControllerAllowed(const std::string& id) {
   return it != controller_trust_.end() && it->second.IsTrusted(trusted_devices_.get());
 }
 
-bool GuiRuntime::BeginControllerTrust(const std::string& id, PeerEventHandler* events) {
+bool GuiRuntime::BeginControllerTrust(const std::string& id, PeerEventHandler* events,
+                                      bool& initial_privacy) {
+  initial_privacy = config_center_->IsEnablePrivacyScreen();
   if (UsesHostMirror(id)) return TrustedControllerAllowed(id);
   const bool required = config_center_->IsTrustedDevicesOnly();
   std::lock_guard lock(controller_trust_mutex_);
@@ -43,6 +45,10 @@ bool GuiRuntime::BeginControllerTrust(const std::string& id, PeerEventHandler* e
   // in the same application session must not restart the challenge or timeout.
   if (previous != controller_trust_.end() && previous->second.events == events) {
     auto& state = previous->second;
+#ifdef _WIN32
+    // 仅可信模式重放同一传输的 Connected 时，沿用首次认证的默认值。
+    if (id.rfind("lan/", 0) == 0) initial_privacy = state.initial_lan_privacy;
+#endif
     const bool allowed = !required || state.IsTrusted(trusted_devices_.get());
     state.pending = !allowed;
     return allowed;
@@ -50,6 +56,7 @@ bool GuiRuntime::BeginControllerTrust(const std::string& id, PeerEventHandler* e
   ControllerTrust state;
   state.events = events;
 #ifdef _WIN32
+  state.initial_lan_privacy = initial_privacy;
   state.locked_on_connect = windows_unlock::ConsoleLocked();
 #elif defined(__linux__) && !defined(__OHOS__)
   state.locked_session = linux_unlock::CurrentLock().session;

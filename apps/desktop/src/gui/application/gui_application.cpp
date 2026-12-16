@@ -1383,6 +1383,11 @@ struct GuiApplication::StreamView {
     if (!props->peer_ || props->closing_ || props->view_only_ ||
         (!relock && !props->control_mouse_) ||
         props->connection_status_.load() != MiniRtcConnectionConnected) return;
+    if (request == PrivacyAction::Restore) {
+      std::lock_guard lock(props->remote_version_mutex_);
+      if (!props->remote_host_info_received_ || props->remote_platform_ == HostPlatform::Unknown ||
+          props->remote_platform_ == HostPlatform::Windows) return;
+    }
     RemoteAction action{};
     action.type = ControlType::privacy_command;
     {
@@ -3934,6 +3939,11 @@ void GuiApplication::Tick() {
   HandleConnectionStatusChange();
   HandlePendingPresenceProbe();
   HandlePresenceProbeTimeout();
+  HandleWindowsServiceIntegration();
+#ifdef _WIN32
+  // 隐私裁决前先处理上一轮界面更新期间到达的撤销、断开和能力变化。
+  if (local_host_ && local_host_->HasPendingInput()) TickLocalHost();
+#endif
   HandlePrivacy();
   if (privacy_settings_changed_) {
     for (const auto& window : {ui_->main})
@@ -3941,7 +3951,6 @@ void GuiApplication::Tick() {
     privacy_settings_changed_ = false;
   }
   HandleScreenLock();
-  HandleWindowsServiceIntegration();
 #if (defined(__linux__) && !defined(__OHOS__)) && !defined(__APPLE__)
   SyncXWaylandWindowActivation();
 #else
@@ -6181,8 +6190,10 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
     const bool connected =
         props->connection_status_.load() == MiniRtcConnectionConnected;
     // The host needs an active capture before it can accept an enable command.
-    if (props->view_only_) props->privacy_restore_pending_ = false;
-    restore_privacy = props->privacy_restore_pending_ && connected && controls.can_restore &&
+    // Windows 的首次自动开启由被控端裁决，控制端不能用显式开启覆盖本地急停。
+    if (props->view_only_ || windows_host) props->privacy_restore_pending_ = false;
+    restore_privacy = remote_platform != HostPlatform::Unknown &&
+        props->privacy_restore_pending_ && connected && controls.can_restore &&
         props->control_mouse_ && props->privacy_desktop_available_ && stream->get_has_frame();
     stream->set_privacy_unlock_visible(connected && props->privacy_unlock_notice_);
     stream->set_privacy_can_lock(connected && !props->view_only_ &&

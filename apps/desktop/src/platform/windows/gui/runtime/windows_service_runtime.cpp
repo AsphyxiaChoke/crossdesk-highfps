@@ -160,10 +160,6 @@ void GuiRuntime::HandleWindowsServiceIntegration() {
           result.response = QueryCrossDeskService(
               command, command == "sas" ? kWindowsServiceSasTimeoutMs
                                         : kWindowsServiceQueryTimeoutMs);
-          if (command == "status") {
-            // A successful service reply can still carry a pre-unlock sample.
-            result.user_desktop_recovered = IsCurrentSessionUserDesktopActive();
-          }
           return result;
         });
   }
@@ -212,28 +208,18 @@ void GuiRuntime::HandleWindowsServiceIntegration() {
   }
   if (!result) return;
 
-  // Use the worker's desktop sample. WTS can block across lock/unlock and the
-  // user-session GUI must keep pumping messages while privacy is recovering.
-  const auto& mirror = local_host_status_.values;
-  if (managed_host_frontend_ && mirror.contains("controllers") &&
-      !mirror.at("controllers").empty()) {
-    if (result->user_desktop_recovered) {
-      privacy_.CaptureChanged(mirror.value("capture", false));
-      privacy_.ResumeAfterDesktopRecovery();
-    } else {
-      privacy_.SuspendForDesktop();
-    }
-  }
+  // 旧锁屏采样不能覆盖当前已回到普通桌面的交互阶段。
+  const bool current_user_desktop = IsCurrentSessionUserDesktopActive();
 
   WindowsServiceInteractiveStatus status;
   const bool status_ok = ParseWindowsServiceInteractiveStatus(result->response, &status);
   const bool user_desktop_recovered = PreferUserDesktopInput(
-      result->user_desktop_recovered, status.consent_ui_visible);
+      current_user_desktop, status.consent_ui_visible);
+  if (unattended_host_ && !user_desktop_recovered) host_display_recovery_.SecureDesktop();
   if (status.available || status.session_mismatch) {
     windows_consent_ui_.store(status.available && status.consent_ui_visible);
   }
   if (user_desktop_recovered) status.interactive_stage = "user-desktop";
-  WindowsServiceInteractiveStatus broadcast_status = status;
   const bool previous_secure_desktop_interaction =
       IsSecureDesktopInteractionRequired(local_interactive_stage_);
   const bool optimistic_secure_desktop_active =
@@ -244,6 +230,10 @@ void GuiRuntime::HandleWindowsServiceIntegration() {
       !user_desktop_recovered && status_ok && status.available && optimistic_secure_desktop_active &&
       status.sas_secure_desktop_grace_active &&
       status.interactive_stage == "user-desktop";
+  // 查询在途时可能重新锁屏；等待服务确认具体界面，保留已有安全阶段。
+  if (!user_desktop_recovered && status.available && status.interactive_stage == "user-desktop")
+    status.interactive_stage = previous_secure_desktop_interaction ? local_interactive_stage_ : "secure-desktop";
+  WindowsServiceInteractiveStatus broadcast_status = status;
   local_service_status_received_ =
       status_ok || previous_secure_desktop_interaction;
   const bool service_was_available =

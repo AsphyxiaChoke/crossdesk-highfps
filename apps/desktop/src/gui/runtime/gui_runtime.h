@@ -39,6 +39,7 @@ namespace crossdesk::unlock { struct HostExchange; }
 #include "runtime/peer_transport.h"
 #include "runtime/roughtime.h"
 #include "runtime/privacy_session_policy.h"
+#include "runtime/privacy_preference_request.h"
 #include "runtime/trusted_devices.h"
 #ifdef __APPLE__
 #include "platform/macos/gui/runtime/mac_permission_migration.h"
@@ -239,7 +240,8 @@ class GuiRuntime : protected gui_detail::GuiState {
   bool SetGuiAutostart(bool enabled, std::string& error);
 #endif
   bool TrustedControllerAllowed(const std::string& remote_id);
-  bool BeginControllerTrust(const std::string& remote_id, PeerEventHandler* events);
+  bool BeginControllerTrust(const std::string& remote_id, PeerEventHandler* events,
+                            bool& initial_privacy);
   void ForgetControllerTrust(const std::string& remote_id, PeerEventHandler* events);
   static nlohmann::json ParseLargeHostInfo(const char* data, size_t size);
   bool HandleDeviceTrustMessage(const std::string& remote_id, PeerEventHandler* events,
@@ -267,6 +269,7 @@ class GuiRuntime : protected gui_detail::GuiState {
     std::chrono::steady_clock::time_point deadline{}, next_challenge{};
     std::optional<std::chrono::steady_clock::time_point> rejection_close_at;
     bool supports_rejection_notice = false;
+    bool initial_lan_privacy = false;
 #if defined(_WIN32) || (defined(__linux__) && !defined(__OHOS__))
     std::shared_ptr<unlock::HostExchange> unlock;
 #ifdef __linux__
@@ -285,9 +288,21 @@ class GuiRuntime : protected gui_detail::GuiState {
   std::mutex controller_trust_mutex_;
   std::map<std::string, ControllerTrust> controller_trust_;
   void SetControllerPrivacySupport(const std::string& remote_id, bool supported);
-  // Caller holds connection_status_mutex_ exclusively. Turns privacy off when
-  // any connected controller lacks support, or on for the first automatic one.
-  void ApplyPrivacyAdmission(bool automatic_enable);
+  // 调用方持有会话写锁；控制端不支持时关闭隐私屏。
+  void ApplyPrivacyAdmission();
+#ifdef _WIN32
+  std::string PrivacyPreferenceKey(const std::string& remote_id);
+  bool ShouldAutoEnablePrivacy(const std::string& remote_id);
+  bool PrivacyIdentityReady(const std::string& remote_id);
+  bool InitialPrivacyAllowed(const std::string& id, const std::string& key, bool identity_ready);
+  bool PendingInitialPrivacy();
+  void SyncLocalPrivacyUnlockLocked(const PrivacyStatus& status);
+  void TrackExplicitPrivacyPreference(const std::string& id, std::string key, uint64_t epoch,
+                                      const PrivacyStatus& before, bool enable);
+  bool AutomaticPrivacyAllowed(const std::string& remote_id);
+  void ForgetPrivacyConnection(const std::string& remote_id);
+  uint64_t PrivacyTransportEpoch(const std::string& remote_id) const;
+#endif
   void QueuePrivacyCommand(const std::string& remote_id, const PrivacyCommand& command);
   std::vector<DisplayResolutionInfo> QueryHostDisplayResolutions();
   void QueueDisplayResolutionChange(const std::string& id,
@@ -415,11 +430,14 @@ class GuiRuntime : protected gui_detail::GuiState {
 #endif
 #ifdef _WIN32
   bool WaitingForPrivacyDisplay();
-  bool DeferDisplayPublication();
+  bool DeferDisplayPublication(bool user_frame = false);
   std::atomic<bool> display_publication_pending_{false};
   std::atomic<bool> frontend_auto_display_off_{false};
   std::atomic<bool> frontend_preparing_display_off_{false};
   std::optional<bool> local_display_off_pending_sent_;
+  std::optional<bool> local_display_off_mode_sent_;
+  HostDisplayRecovery host_display_recovery_;
+  uint64_t local_display_recovery_sent_ = 0;
   // Accessed only by the serialized remote input worker.
   std::unordered_map<std::string, LockedMouseMotion> locked_mouse_motion_;
   std::shared_ptr<LocalHostChannel> local_host_;
@@ -435,8 +453,17 @@ class GuiRuntime : protected gui_detail::GuiState {
   std::map<std::string, uint64_t> mirrored_controllers_;
   std::map<std::string, uint64_t> retired_mirrors_;  // UI thread, current attachment only.
   std::map<std::string, std::pair<uint64_t, IncomingHistory>> detached_mirror_history_;
-  uint64_t next_controller_epoch_ = 0;
+  // 托管进程重启后也须生成与旧镜像不同的传输代次。
+  uint64_t next_controller_epoch_ = static_cast<uint64_t>(
+      std::chrono::steady_clock::now().time_since_epoch().count());
   uint64_t next_local_host_status_ = 0;
+  uint64_t next_local_controller_sequence_ = 0;
+  uint64_t local_controller_snapshot_attachment_ = 0;
+  std::atomic<uint64_t> host_display_barrier_sequence_{0};
+  std::atomic<uint64_t> host_display_barrier_deadline_{0};
+  std::atomic<uint64_t> frontend_applied_controller_sequence_{0};
+  std::atomic<bool> frontend_display_off_mode_{false};
+  uint64_t local_display_barrier_reported_sequence_ = 0;
   uint64_t local_reconnect_request_ = 0;
   uint64_t local_reconnect_deadline_ = 0;
   bool local_reconnect_on_attach_ = false;
@@ -459,6 +486,10 @@ class GuiRuntime : protected gui_detail::GuiState {
   void PublishLocalHostStatus();
   bool UpdateMaintenanceActive() const;
   void SendLocalHostHello();
+  // 调用方持有 local_host_state_mutex_，使采样、序号和入队顺序一致。
+  void PublishLocalHostControllersLocked();
+  nlohmann::json SampleLocalHostControllersLocked(uint64_t attachment);
+  void UpdateHostDisplayBarrierLocked(const nlohmann::json& controllers, uint64_t sequence);
   bool SendLocalHostCommand(nlohmann::json message);
 #endif
   bool UserSessionFeaturesAvailable() const {
@@ -479,7 +510,26 @@ class GuiRuntime : protected gui_detail::GuiState {
   std::optional<PendingDisconnectLock> pending_disconnect_lock_;  // connection_status_mutex_
   std::optional<std::pair<bool, bool>> advertised_disconnect_policy_;  // application thread
   std::mutex privacy_commands_mutex_;
-  std::deque<std::pair<std::string, PrivacyCommand>> privacy_commands_;
+  struct QueuedPrivacyCommand {
+    std::string remote_id;
+    PrivacyCommand command;
+    uint64_t epoch;
+  };
+  std::deque<QueuedPrivacyCommand> privacy_commands_;
+#ifdef _WIN32
+  // 与控制端能力和连接代次共同受 connection_status_mutex_ 保护。
+  uint64_t next_privacy_enable_ = 0;
+  struct DeferredPrivacyEnable {
+    QueuedPrivacyCommand request;
+    uint32_t unlock_revision;
+    uint64_t capture_deadline;
+    uint64_t revision;
+  };
+  std::optional<DeferredPrivacyEnable> deferred_privacy_enable_;
+  std::optional<PrivacyPreferenceRequest> pending_privacy_preference_;
+  std::optional<PrivacyPreferenceOwner> privacy_preference_owner_;
+  uint32_t privacy_preference_unlock_revision_ = 0;
+#endif
   struct PendingDisplayResolution {
     std::string remote_id;
     std::weak_ptr<PeerEventHandler> source;

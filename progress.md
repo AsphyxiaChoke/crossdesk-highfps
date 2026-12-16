@@ -92,3 +92,42 @@ dev GUI、windows_game_mouse_batch_test、windows_keyboard_capturer_test（80 �
 - `scripts/test_windows.ps1`：补充或适配沿用 Ctrl+Alt+Enter 退出游戏，独立 4 ms 捕获并在边沿前复核回归检查。
 - `progress.md`：追加本轮实施与验证记录。
 - 回滚点：`af19ec53da16787ee744caa58c5e1f1bae8697ed`。可用 `git switch -c rollback-c3 af19ec53da16787ee744caa58c5e1f1bae8697ed` 在独立分支恢复本轮之前的状态。
+
+## 2026-12-16 - Task: C5 锁屏隐私逐次回执、首帧门禁与多控分屏
+
+### What was done
+
+Windows 被控端按首次认证的默认值、设备历史与当次权限裁决自动开启。每个动作单独核对管道排空回执；安全桌面锁存隔离屏障，换代、断开和多控变动先结清原设备急停。主副屏按订阅分发，普通帧都受隔离门禁。Windows 及未识别目标不自动补发开启；仅控制端有旧开启记录时需手动开启一次。
+
+### Testing
+
+隔离 dev 中 crossdesk、crossdesk_service 构建及 remote_privacy_preferences_test 通过。p5 以本次源码抽取生产路径，cross、boundaries 两夹具均通过，覆盖重锁、LAN 首次快照、A/B 急停、主机首帧及命名管道半帧；最终 20 轮在干净候选复验。git diff --cached --check 通过。真实多机及 Android 互通未验。
+
+### Notes
+
+- `apps/desktop/src/gui/application/gui_application.cpp`：更新锁屏隐私逐次回执、首帧门禁与多控分屏相关的界面状态与交互。
+- `apps/desktop/src/gui/features/devices/display_window_capture.cpp`：接入锁屏隐私逐次回执、首帧门禁与多控分屏的display_window_capture逻辑。
+- `apps/desktop/src/gui/features/devices/session_device_manager.cpp`：更新锁屏隐私逐次回执、首帧门禁与多控分屏相关的按控制端分流与输入管理。
+- `apps/desktop/src/gui/runtime/connection_runtime.cpp`：更新锁屏隐私逐次回执、首帧门禁与多控分屏相关的会话建立与清理。
+- `apps/desktop/src/gui/runtime/device_trust_runtime.cpp`：接入锁屏隐私逐次回执、首帧门禁与多控分屏的device_trust_runtime逻辑。
+- `apps/desktop/src/gui/runtime/gui_runtime.h`：更新锁屏隐私逐次回执、首帧门禁与多控分屏相关的运行时状态与接线。
+- `apps/desktop/src/gui/runtime/local_host_status.h`：接入锁屏隐私逐次回执、首帧门禁与多控分屏的local_host_status逻辑。
+- `apps/desktop/src/gui/runtime/peer_event_handler.cpp`：更新锁屏隐私逐次回执、首帧门禁与多控分屏相关的连接事件处理。
+- `apps/desktop/src/gui/runtime/peer_event_handler.h`：更新锁屏隐私逐次回执、首帧门禁与多控分屏相关的连接事件处理。
+- `apps/desktop/src/gui/runtime/privacy_preference_request.h`：接入锁屏隐私逐次回执、首帧门禁与多控分屏的privacy_preference_request逻辑。
+- `apps/desktop/src/gui/runtime/privacy_runtime.cpp`：接入锁屏隐私逐次回执、首帧门禁与多控分屏的privacy_runtime逻辑。
+- `apps/desktop/src/gui/runtime/privacy_session_policy.h`：接入锁屏隐私逐次回执、首帧门禁与多控分屏的privacy_session_policy逻辑。
+- `apps/desktop/src/platform/windows/gui/application/local_host_application.cpp`：更新锁屏隐私逐次回执、首帧门禁与多控分屏相关的本机宿主消息。
+- `apps/desktop/src/platform/windows/gui/runtime/windows_service_runtime.cpp`：接入锁屏隐私逐次回执、首帧门禁与多控分屏的windows_service_runtime逻辑。
+- `apps/desktop/src/platform/windows/service/local_host_attachment.h`：接入锁屏隐私逐次回执、首帧门禁与多控分屏的local_host_attachment逻辑。
+- `apps/desktop/src/platform/windows/service/local_host_channel.cpp`：接入锁屏隐私逐次回执、首帧门禁与多控分屏的local_host_channel逻辑。
+- `apps/desktop/src/platform/windows/service/local_host_channel.h`：接入锁屏隐私逐次回执、首帧门禁与多控分屏的local_host_channel逻辑。
+- `apps/desktop/src/platform/windows/service/service_query_worker.h`：接入锁屏隐私逐次回执、首帧门禁与多控分屏的service_query_worker逻辑。
+- `apps/desktop/src/privacy/privacy_controller.cpp`：接入锁屏隐私逐次回执、首帧门禁与多控分屏的privacy_controller逻辑。
+- `apps/desktop/src/privacy/privacy_controller.h`：接入锁屏隐私逐次回执、首帧门禁与多控分屏的privacy_controller逻辑。
+- `apps/desktop/tests/remote_privacy_preferences_test.cpp`：补充或适配锁屏隐私逐次回执、首帧门禁与多控分屏回归检查。
+- `apps/desktop/xmake/targets.lua`：更新锁屏隐私逐次回执、首帧门禁与多控分屏相关的构建与测试目标。
+- `docs/Windows自用版同步与验收.md`：更新锁屏隐私逐次回执、首帧门禁与多控分屏相关的使用说明与验收条件。
+- `scripts/test_windows.ps1`：补充或适配锁屏隐私逐次回执、首帧门禁与多控分屏回归检查。
+- `progress.md`：追加本轮实施与验证记录。
+- 回滚点：`dcc8a4d7323d662de4b2e17d69fae5386c0743b6`。可用 `git switch -c rollback-c5 dcc8a4d7323d662de4b2e17d69fae5386c0743b6` 在独立分支恢复本轮之前的状态。

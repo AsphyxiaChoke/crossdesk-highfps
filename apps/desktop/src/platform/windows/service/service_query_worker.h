@@ -21,7 +21,6 @@ namespace crossdesk {
 struct ServiceQueryResult {
   std::string command;
   std::string response;
-  bool user_desktop_recovered = false;
 };
 
 // One bounded query at a time. Reset invalidates in-flight results without
