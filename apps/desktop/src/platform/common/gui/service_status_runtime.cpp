@@ -10,7 +10,7 @@ void GuiRuntime::ResetRemoteServiceStatus(RemoteSession& props) {
     props.privacy_desktop_available_ = true;
     props.privacy_request_ = {};
     props.privacy_restore_pending_ = props.connection_status_ == MiniRtcConnectionConnected &&
-        props.stream_window_open_ && !props.view_only_ && !props.wall_managed_ &&
+        props.stream_window_open_ && !props.view_only_ &&
         remote_display_settings_.GetToolbarPreferences(props.device_preference_key_).privacy_screen;
     props.privacy_status_tick_ = 0;
   }

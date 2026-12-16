@@ -109,23 +109,19 @@ struct FileTransferState {
 // connection, media, input, window and transfer data that share one lifetime.
 struct RemoteSession {
   struct StartMode {
-    bool background = false;
     bool view_only = false;
   };
 
   explicit RemoteSession(StartMode mode)
-      : wall_managed_(mode.background),
-        enable_mouse_control_(!mode.background && !mode.view_only),
-        audio_capture_button_pressed_(!mode.background),
+      : enable_mouse_control_(!mode.view_only),
+        audio_capture_button_pressed_(true),
         view_only_(mode.view_only),
-        control_mouse_(!mode.background && !mode.view_only),
-        stream_window_open_(!mode.background) {}
+        control_mouse_(!mode.view_only),
+        stream_window_open_(true) {}
 
   std::shared_ptr<Thumbnail> history_store_;
   uint64_t history_generation_ = 0;
   uint64_t history_password_revision_ = 0;
-  // Wall membership, stream-window visibility and input ownership are separate.
-  std::atomic<bool> wall_managed_{false};
   std::atomic<bool> preview_subscription_supported_{false};
   std::atomic<bool> preview_resolution_supported_{false};
   std::atomic<bool> high_frame_rate_supported_{false};
@@ -141,29 +137,13 @@ struct RemoteSession {
   bool CanSyncClipboard() const { return clipboard_sync_enabled_ && clipboard_focused_; }
   // One viewer can queue a local copy while the user is in another app.
   // Only a focused viewer may actually publish it to the remote clipboard.
-  enum class ClipboardTarget { Inactive, Stream, Gallery };
+  enum class ClipboardTarget { Inactive, Stream };
   std::atomic<ClipboardTarget> clipboard_target_{ClipboardTarget::Inactive};
   bool IsFileClipboardTarget() const {
-    const auto target = clipboard_target_.load();
-    return target == ClipboardTarget::Gallery ||
-           (target == ClipboardTarget::Stream && stream_window_open_);
+    return clipboard_target_ == ClipboardTarget::Stream && stream_window_open_;
   }
   std::atomic<uint64_t> input_generation_{0};
   std::atomic<bool> audio_allowed_{false};
-  std::atomic<int> gallery_preview_width_{0};
-  std::mutex gallery_frame_mutex_;
-  std::shared_ptr<std::vector<unsigned char>> gallery_rgba_;
-  int gallery_width_ = 0, gallery_height_ = 0;
-  int gallery_display_ = -1;
-  uint64_t gallery_sequence_ = 0;
-  std::chrono::steady_clock::time_point gallery_frame_at_{};
-  VideoLatencyFrame gallery_frame_timing_;
-  // Keep preview submission estimates separate from stream presentation times.
-  std::shared_ptr<VideoLatencyStats> gallery_video_latency_ =
-      std::make_shared<VideoLatencyStats>();
-  // Decoder-thread scratch memory, never shared with the UI.
-  std::mutex gallery_conversion_mutex_;
-  std::vector<unsigned char> gallery_nv12_, gallery_scaled_, gallery_scratch_;
   std::shared_ptr<lan::Session> lan_session_;
   MiniRtcParams params_;
   MiniRtcPeerPtr* peer_ = nullptr;
@@ -212,7 +192,6 @@ struct RemoteSession {
   std::mutex microphone_reply_mutex_;
   uint32_t microphone_request_id_ = 0;
   std::optional<MicrophoneState> microphone_reply_;
-  // Explicit viewer choice. DeskHub background previews also start without mouse focus.
   std::atomic<bool> view_only_{false};
   bool control_mouse_ = true;
   bool streaming_ = false;
@@ -220,7 +199,7 @@ struct RemoteSession {
   std::atomic<bool> remember_password_{false};
   unlock::Viewer unlock_;
   bool CanPromptForSessionUnlock() const {
-    return remember_password_ && stream_window_open_ && !view_only_ && !wall_managed_ && !closing_;
+    return remember_password_ && stream_window_open_ && !view_only_ && !closing_;
   }
   char remote_password_[10] = "";
   bool used_temporary_password_ = false;

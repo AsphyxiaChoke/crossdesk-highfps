@@ -136,10 +136,8 @@ void GuiRuntime::InitializeViewerPreferences(RemoteSession& session, std::string
   session.device_preference_key_ = std::move(device);
   session.clipboard_sync_enabled_ =
       config_center_->IsDeviceClipboardSyncEnabled(session.device_preference_key_);
-  // Apply mute before the first audio subscription. DeskHub starts muted independently.
-  if (!session.wall_managed_)
-    session.audio_capture_button_pressed_ =
-        remote_display_settings_.GetToolbarPreferences(session.device_preference_key_).audio;
+  session.audio_capture_button_pressed_ =
+      remote_display_settings_.GetToolbarPreferences(session.device_preference_key_).audio;
 }
 
 void GuiRuntime::SaveToolbarPreference(RemoteSession& session,
@@ -262,7 +260,7 @@ void GuiRuntime::HandlePendingRejoins() {
     // cache (for example, a newly added DeskHub device). A failed presence
     // probe has no auth callback and would leave the prompt validating forever.
     ConnectTo(props->remote_id_, props->remote_password_, props->remember_password_, true,
-              {props->wall_managed_.load(), props->view_only_.load()});
+              {.view_only = props->view_only_.load()});
   }
 }
 
@@ -742,7 +740,6 @@ void GuiRuntime::CloseServerController(const std::string& remote_id) {
 void GuiRuntime::CloseConnectionPeer() {
   signal_retry_at_ = {};
   if (!HasRegistration()) {
-    announcements_.Reset();
     return;
   }
   {
@@ -769,7 +766,6 @@ void GuiRuntime::CloseConnectionPeer() {
   }
 #endif
   transfers_.Cancel(peer_events_.get());
-  announcements_.Reset();
   std::vector<std::string> controllers;
   {
     std::shared_lock lock(connection_status_mutex_);
@@ -920,11 +916,6 @@ void GuiRuntime::ResetRemoteSessionResources(
   props->net_traffic_stats_.Reset();
   props->received_video_stats_.Reset();
   {
-    std::lock_guard lock(props->gallery_frame_mutex_);
-    props->gallery_video_latency_->Reset();
-    props->gallery_frame_timing_ = {};
-  }
-  {
     std::lock_guard<std::mutex> lock(props->video_frame_mutex_);
     LogVideoFrameDiagnostics(props->remote_id_, props->video_latency_->Reset());
     props->video_frame_timing_ = {};
@@ -970,20 +961,12 @@ std::shared_ptr<GuiRuntime::RemoteSession> GuiRuntime::FindRemoteSession(
 int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
                           bool remember_password, bool bypass_presence_check,
                           RemoteSession::StartMode mode) {
-  const bool background = mode.background;
   if (!IdConnectionsAllowed()) return -1;
   const auto stale = FindRemoteSession(remote_id);
-  if (background) {
-    // A wall request can create the shared peer while a foreground request
-    // is still checking presence. Honor its input mode from the first packet.
-    std::lock_guard lock(pending_presence_probe_mutex_);
-    mode.view_only = mode.view_only || (stale && stale->view_only_) ||
-        (pending_presence_probe_ && pending_presence_remote_id_ == remote_id && pending_presence_mode_.view_only);
-  }
   // Do not recreate a failed peer or send another probe during a server cooldown.
   if (stale && stale->connection_auth_.Get().retry_after > 0) {
-    if (!background) connection_dialog_target_ = remote_id;
-    if (!background) show_connection_status_window_ = true;
+    connection_dialog_target_ = remote_id;
+    show_connection_status_window_ = true;
     stale->rejoin_ = false;
     return 0;
   }
@@ -997,17 +980,13 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
   if (close || session_cleanup_tasks_.count(remote_id) || pending_reconnects_.count(remote_id)) {
     pending_reconnects_.try_emplace(remote_id, PendingReconnect{
         password ? password : "", remember_password, mode});
-    if (!background) {
-      pending_reconnects_.at(remote_id).mode = mode;
-      connection_dialog_target_ = remote_id;
-      show_connection_status_window_ = true;
-    }
+    pending_reconnects_.at(remote_id).mode = mode;
+    connection_dialog_target_ = remote_id;
+    show_connection_status_window_ = true;
     LOG_INFO("Reconnect queued until previous peer is destroyed");
     return 0;
   }
-  // Wall requests, including deferred reconnects, must not replace the single
-  // interactive presence probe. Join reports availability for each session.
-  if (!background && !bypass_presence_check && !DetachedHostFrontend() && (!password || !*password) &&
+  if (!bypass_presence_check && !DetachedHostFrontend() && (!password || !*password) &&
       !device_presence_cache_.IsOnline(remote_id)) {
     int ret = RequestSingleDevicePresence(remote_id, password,
                                           remember_password, mode);
@@ -1030,7 +1009,7 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
   if (!HasRegistration()) return -1;
   LOG_INFO("Connecting to remote device");
   LOG_DEBUG("Connect to [{}]", remote_id);
-  if (!background) connection_dialog_target_ = remote_id;
+  connection_dialog_target_ = remote_id;
 
   bool exists = stale != nullptr;
   if (stale) {
@@ -1096,7 +1075,7 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
         props->peer_ = config_center_->CreateIdPeer(&props->params_, dll_log_path_.c_str(), preferred_video_codec_);
 
         props->connection_status_.store(MiniRtcConnectionConnecting);
-        if (!background) show_connection_status_window_ = true;
+        show_connection_status_window_ = true;
 
         if (!props->peer_) {
           props->join_error_ = "对等连接失败";
@@ -1141,15 +1120,9 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
 
   auto props = FindRemoteSession(remote_id);
   if (!props || props->closing_) return -1;
-  if (background) {
-    // This also covers reusing a foreground connection that is awaiting auth.
-    props->wall_managed_ = true;
-    MuteRemoteAudio(props);
-  } else {
-    props->stream_window_open_ = true;
-  }
+  props->stream_window_open_ = true;
   if (!props->connection_established_) {
-    if (!background) show_connection_status_window_ = true;
+    show_connection_status_window_ = true;
 
     if (props->join_attempt_) return 0;  // A duplicate click shares the original deadline.
     props->remember_password_ = remember_password;

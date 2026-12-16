@@ -26,7 +26,6 @@
 
 namespace crossdesk {
 
-class UpdateChecker;
 class UnattendedPower;
 namespace updater { class Controller; }
 namespace feedback { enum class ExportError; }
@@ -100,11 +99,6 @@ private:
   bool service_host_restarting_ = false;
   bool service_host_in_other_session_ = false;
 #endif
-  void PollUpdateCheck();
-  bool SessionWorkPending();
-#if CROSSDESK_HAS_UPDATER
-  bool IdleForUpdate();
-#endif
   std::string DiagnosticReport(bool failure) const;
   void ExportDiagnosticLogs(bool gallery_window);
   void SaveDiagnosticLogs(std::string path);
@@ -119,19 +113,9 @@ private:
                     int uses = TemporaryPassword::unlimited);
   void SyncTemporaryPassword();
   bool invite_was_online_ = false;
-  void ShowGalleryWindow();
-  void CloseGalleryWindow();
-  void SyncWindowGeometry(bool gallery_window);
-  void ToggleGalleryFullscreen();
   void RestoreWindowGeometry(bool before_show = false,
                              bool gallery_window = false);
-  void SyncGallery();
-  bool SyncGalleryInputFocus();
-  void GalleryAction(const std::string& action, const std::string& value,
-                     bool gallery_window = true);
-  bool AddGalleryDevice(const std::string& id, const std::string& password,
-                        const std::string& group, bool remember_password, bool direct = false);
-  bool ImportGalleryRecent(const std::string& group);
+  void SyncInteractiveVideo();
   void DeviceGroupAction(const std::string& action, const std::string& value,
                          bool gallery_window);
   bool SaveDeviceGroups(const std::string& new_group, bool gallery_window);
@@ -142,11 +126,8 @@ private:
   void ReleasePressedMouseButtons(bool relative = false, int only_button = 0);
   void EndGameMouse(StreamView& view);
   bool FlushGameMouseMotion(StreamView& view);
-  void ReleaseInput(bool preserve_local_ui = false);
   void ReleaseControl(bool preserve_local_ui = false);
   void SyncAudioPlayback();
-  void SaveGalleryWindowState();
-  void SyncAnnouncements();
   void SyncConnectionDialog();
   void SyncPlatformDialogs();
   void SyncStreamWindows();
@@ -223,6 +204,7 @@ private:
   uint64_t next_switch_request_ = 0;
   bool legacy_check_done_ = false;
   bool ServerBusy();
+  bool SessionWorkPending();
   void SwitchServer(SignalServer target, SwitchAction action = SwitchAction::Select,
                     std::string expected_id = {}, uint64_t request = 0);
   void CancelServerSwitch();
@@ -279,10 +261,6 @@ private:
 
   std::unique_ptr<SlintUi> ui_;
   std::shared_ptr<std::function<void()>> drain_keyboard_;
-  std::unique_ptr<UpdateChecker> update_checker_;
-#if CROSSDESK_HAS_UPDATER
-  std::unique_ptr<updater::Controller> updater_;
-#endif
   CursorStateProvider cursor_state_provider_;
   std::unordered_map<std::string, CursorDeliveryState>
       cursor_delivery_states_;

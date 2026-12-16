@@ -1257,11 +1257,8 @@ void SessionDeviceManager::UpdateInteractions(bool window_shortcut_in_progress,
 
 #ifdef __APPLE__
 void SessionDeviceManager::UpdateMacRelayTarget(bool active) {
-  // DeskHub takes local keys from its window, but relayed keys already carry
-  // their original codes and can be sent without starting a native hook.
   std::string relay_target;
-  if (active && !owner_.privacy_.Snapshot().input_blocked &&
-      owner_.gallery_group_control_id_.empty()) {
+  if (active && !owner_.privacy_.Snapshot().input_blocked) {
     const auto target = owner_.FindRemoteSession(owner_.controlled_remote_id_);
     if (target && !target->view_only_ && target->control_mouse_ && !target->closing_ && target->peer_ &&
         target->connection_status_ ==

@@ -24,8 +24,7 @@ bool ConnectedViewer(const gui_detail::RemoteSession& session) {
 
 bool CanQueueViewerText(const gui_detail::RemoteSession& session) {
   return !session.closing_ && session.control_mouse_ && !session.view_only_ &&
-         (session.stream_window_open_ || session.clipboard_focused_ ||
-          session.clipboard_target_ == gui_detail::RemoteSession::ClipboardTarget::Gallery);
+         (session.stream_window_open_ || session.clipboard_focused_);
 }
 
 #if defined(__linux__) && !defined(__OHOS__)

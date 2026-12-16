@@ -216,7 +216,6 @@ void PeerEventHandler::OnSignalMessage(const char* message, size_t size,
 #ifdef _WIN32
   if (runtime->unattended_host_ && runtime->local_host_ &&
       (type == "presence" || type == "presence_update" ||
-       type == "announcements" || type == "announcements_changed" ||
        (type == "device_invite" && handler->viewer_target_.empty())))
     runtime->local_host_->Send({{"op", "signal"}, {"message", s}});
 #endif
@@ -242,10 +241,6 @@ void PeerEventHandler::OnSignalMessage(const char* message, size_t size,
     const auto props = runtime->FindRemoteSession(j["transmission_id"].get<std::string>());
     if (props && props->peer_events_.get() == handler && !props->closing_)
       props->connection_auth_.Rejected(j);
-  } else if (type == "announcements_changed") {
-    runtime->announcements_.Refresh(j.contains("reset_pages") && j["reset_pages"] == true);
-  } else if (type == "announcements") {
-    runtime->announcements_.Receive(j);
   } else if (type == "presence") {
     if (j.contains("devices") && j["devices"].is_array()) {
       for (auto& dev : j["devices"]) {
@@ -341,7 +336,6 @@ void PeerEventHandler::OnSignalStatus(MiniRtcSignalStatus status, const char* us
   if (runtime->managed_host_frontend_ && handler->viewer_target_.empty()) return;
   std::string client_id(user_id, user_id_size);
   if (handler->viewer_target_.empty() && client_id == runtime->client_id_) {
-    runtime->announcements_.SetConnected(status == MiniRtcSignalConnected);
     runtime->signal_status_ = status;
     runtime->device_presence_cache_.SetSignalConnected(
         status == MiniRtcSignalConnected);
@@ -581,11 +575,6 @@ void PeerEventHandler::ProcessConnectionStatus(MiniRtcConnectionStatus status,
         props->net_traffic_stats_.Reset();
         props->received_video_stats_.Reset();
         props->received_display_ = -1;
-        {
-          std::lock_guard lock(props->gallery_frame_mutex_);
-          props->gallery_video_latency_->Reset();
-          props->gallery_frame_timing_ = {};
-        }
         props->traversal_mode_ = MiniRtcTraversalUnknown;
         props->enable_mouse_control_ = false;
         props->display_windows_supported_ = false;
@@ -632,38 +621,12 @@ void PeerEventHandler::ProcessConnectionStatus(MiniRtcConnectionStatus status,
           props->cursor_presentation_ = {};
         }
 
-        std::shared_ptr<std::vector<unsigned char>> native_snapshot;
-        int native_snapshot_width = 0;
-        int native_snapshot_height = 0;
-        bool needs_native_snapshot = false;
-        {
-          std::lock_guard<std::mutex> lock(props->video_frame_mutex_);
-          needs_native_snapshot =
-              !props->thumbnail_frame_ || props->thumbnail_frame_->empty();
-        }
-        if (needs_native_snapshot &&
-            runtime->config_center_->IsSaveRemotePreviews()) {
-          auto native_renderer = props->GetVideoRenderer();
-          auto snapshot = std::make_shared<std::vector<unsigned char>>();
-          if (native_renderer &&
-              native_renderer->CopyLatestNv12(remote_id, snapshot.get(),
-                                              &native_snapshot_width,
-                                              &native_snapshot_height)) {
-            native_snapshot = std::move(snapshot);
-          }
-        }
         {
           std::lock_guard<std::mutex> lock(props->video_frame_mutex_);
           LogVideoFrameDiagnostics(props->remote_id_, props->video_latency_->Reset());
           props->video_frame_timing_ = {};
           props->front_frame_.reset();
           props->back_frame_.reset();
-          if (native_snapshot &&
-              (!props->thumbnail_frame_ || props->thumbnail_frame_->empty())) {
-            props->thumbnail_frame_ = std::move(native_snapshot);
-            props->thumbnail_width_ = native_snapshot_width;
-            props->thumbnail_height_ = native_snapshot_height;
-          }
           props->video_width_ = 0;
           props->video_height_ = 0;
           props->video_size_ = 0;

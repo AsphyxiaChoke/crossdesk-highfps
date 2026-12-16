@@ -103,8 +103,7 @@ void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta, bool pr
   if (!mouse && !keyboard && !text) return;
   const std::string& target_id = controlled_remote_id_;
   if (target_id.empty()) return;
-  const bool group = gallery_group_control_id_ == target_id;
-  if (!relay_target.empty() && (!text || group || relay_target != target_id)) return;
+  if (!relay_target.empty() && (!text || relay_target != target_id)) return;
   const bool releasing =
       (mouse && IsMouseButtonUp(action.m.flag)) ||
       (action.type == ControlType::keyboard && action.k.flag == KeyFlag::key_up) ||
@@ -114,13 +113,6 @@ void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta, bool pr
            props->connection_status_ == MiniRtcConnectionConnected;
   };
   std::shared_lock lock(remote_sessions_mutex_);
-  const auto source = remote_sessions_.find(target_id);
-  if (source != remote_sessions_.end() && source->second && source->second->view_only_) return;
-  // A lost leader must stop new input, but its followers still need key/button
-  // releases before group control is cleared by the UI.
-  if (!releasing &&
-      (source == remote_sessions_.end() || !available(source->second)))
-    return;
   const bool wheel = mouse && (action.m.flag == MouseFlag::wheel_vertical ||
                                action.m.flag == MouseFlag::wheel_horizontal);
   if (mouse && !wheel) action.pointer_sequence = ++pointer_sequence_;
@@ -129,7 +121,7 @@ void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta, bool pr
       MacosModifierSwap::kSupported && keyboard && config_center_ &&
       config_center_->IsSwapMacosCtrlCmd();
   for (const auto& [id, props] : remote_sessions_) {
-    if ((!group && id != target_id) || !available(props) || props->view_only_) continue;
+    if (id != target_id || !available(props) || props->view_only_) continue;
     if (!relay_target.empty()) {
       // A commit already resolved by the first controller can arrive after
       // requesting physical keys. Only the original Windows host may receive it.
@@ -190,9 +182,6 @@ void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta, bool pr
     // edges as well. Only absolute hover can be superseded by a later move.
     auto& legacy = props->legacy_display_input_;
     if (legacy.Target() >= 0 && !props->display_input_supported_) {
-      // DeskHub shows the main stream, including when a group follower
-      // previously had a detached window in the foreground.
-      if (!focus_on_stream_window_ && !releasing) legacy.Select(props->peer_, props->selected_display_);
       // Older X11 and macOS hosts scroll at the current pointer location.
       if (wheel && !action.m.relative) {
         RemoteAction position{};
@@ -592,8 +581,7 @@ int GuiRuntime::CreateConnectionPeer() {
 #ifdef _WIN32
   if (unattended_host_) {
     if (devices_.EnsureCaptureReady() != 0) return -1;
-    const auto cache = (path_manager_->GetCachePath() / "announcement_catalog").u8string();
-    const int result = StartDeviceRegistration(DiagnosticDirectory(), {cache.begin(), cache.end()});
+    const int result = StartDeviceRegistration(DiagnosticDirectory(), {});
     if (result == 0) AnnounceEndpoint();
     return result;
   }
@@ -639,9 +627,6 @@ int GuiRuntime::CreateConnectionPeer() {
     RegisterStreams(peer_, std::max<size_t>(1, devices_.display_info_list().size()));
     MiniRtcAddDataStream(peer_, web_clipboard::kStream, true);
     MiniRtcSetDiagnosticDirectory(peer_, DiagnosticDirectory().c_str());
-    const auto announcement_cache = path_manager_->GetCachePath() / "announcement_catalog";
-    const auto utf8 = announcement_cache.u8string();
-    MiniRtcSetAnnouncementCacheDirectory(peer_, std::string(utf8.begin(), utf8.end()).c_str());
     const int ret = MiniRtcInit(peer_);
     if (ret == 0) {
       LOG_INFO("Peer initialization finished");
