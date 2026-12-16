@@ -2,6 +2,8 @@ name: Check component versions
 
 on:
   push:
+    branches: ["**", "!AsphyxiaChoke/android-clean-apk"]
+    tags: ["**"]
   pull_request:
   workflow_dispatch:
 

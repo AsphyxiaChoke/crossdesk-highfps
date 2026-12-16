@@ -62,6 +62,39 @@ public class PersonalUpdateCoreTest {
         assertTrue(PersonalUpdateManifest.isNewer(10, parse(change("version_name", "0.0.1"))));
     }
 
+    @Test public void b12UpgradesToUnpatchedB13AndB13IsAlreadyCurrent() throws Exception {
+        JSONObject json = manifest(DEFAULT_ORIGIN);
+        JSONObject android = json.getJSONObject("android_arm64");
+        String oldName = "crossdesk-android-arm64-personal-v1.7.9-1-20261211-b12-66a6ba930f3d.apk";
+        android.put("version_name", "1.7.9-1").put("version_code", 12)
+                .put("file_name", oldName).put("url", DEFAULT_ORIGIN + RELEASE_PATH + oldName);
+        var installed = parse(json);
+        String newName = "crossdesk-android-arm64-personal-v1.7.10-20261214-b13-0123456789ab.apk";
+        android.put("version_name", "1.7.10").put("version_code", 13)
+                .put("file_name", newName).put("url", DEFAULT_ORIGIN + RELEASE_PATH + newName);
+        var release = parse(json);
+        assertEquals("1.7.10", release.versionName);
+        assertTrue(PersonalUpdateManifest.isNewer(installed.versionCode, release));
+        assertFalse(PersonalUpdateManifest.isNewer(release.versionCode, release));
+    }
+
+    @Test public void b13UpgradesToUnpatchedB14AndB14IsAlreadyCurrent() throws Exception {
+        JSONObject json = manifest(DEFAULT_ORIGIN);
+        JSONObject android = json.getJSONObject("android_arm64");
+        String oldName = "crossdesk-android-arm64-personal-v1.7.10-20261214-b13-b3a70f469372.apk";
+        android.put("version_name", "1.7.10").put("version_code", 13)
+                .put("file_name", oldName).put("url", DEFAULT_ORIGIN + RELEASE_PATH + oldName);
+        var installed = parse(json);
+        String newName = "crossdesk-android-arm64-personal-v1.7.12-20261216-b14-0123456789ab.apk";
+        android.put("version_name", "1.7.12").put("version_code", 14)
+                .put("file_name", newName).put("url", DEFAULT_ORIGIN + RELEASE_PATH + newName);
+        var release = parse(json);
+        assertEquals("1.7.12", release.versionName);
+        assertTrue(PersonalUpdateManifest.isNewer(installed.versionCode, release));
+        assertFalse(PersonalUpdateManifest.isNewer(release.versionCode, release));
+        assertFalse(PersonalUpdateManifest.isNewer(release.versionCode, installed));
+    }
+
     @Test public void ignoresWindowsAndAcceptsAbsentAndroidChannel() throws Exception {
         JSONObject json = manifest(DEFAULT_ORIGIN);
         json.put("windows_installer", new JSONObject().put("malformed_for_android", true));
