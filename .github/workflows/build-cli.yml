@@ -1,10 +1,12 @@
 name: CLI native builds and npm packages
 
 on:
-  push:
-    branches: ["**"]
-    tags-ignore: ["cli-v*", "mcp-v*"]
   pull_request:
+    paths:
+      - 'apps/cli/**'
+      - 'deps/**'
+      - 'libs/**'
+      - 'xmake.lua'
   workflow_dispatch:
   workflow_call:
 

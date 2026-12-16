@@ -878,7 +878,7 @@ bool VerifyOtaTranslations() {
       {loc::retry_update_check, "重试", "Try again"},
       {loc::update_now, "立即更新", "Update now"},
       {loc::show_update_download, "打开下载目录", "Show download folder"},
-      {loc::update_downloading, "正在下载：", "Downloading:"},
+      {loc::personal_update_downloading, "正在下载：", "Downloading:"},
       {loc::update_verifying, "正在校验 SHA-256…", "Verifying SHA-256…"},
       {loc::update_waiting_admin, "等待管理员授权…", "Waiting for administrator approval…"},
       {loc::update_try_again, "更新未完成，请重试。", "Update did not complete. Try again."},

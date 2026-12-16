@@ -209,3 +209,40 @@ dev 安装版客户端编译、personal_updater_test、Slint smoke/popup 和 rep
 - `scripts/test_publish_ota_release.py`：补充或适配原位安装事务、独立卸载与离线发布校验回归检查。
 - `progress.md`：追加本轮实施与验证记录。
 - 回滚点：`715cd9de7a1642d55c69a4f154c4fbf04a117976`。可用 `git switch -c rollback-c7 715cd9de7a1642d55c69a4f154c4fbf04a117976` 在独立分支恢复本轮之前的状态。
+
+## 2026-12-16 - Task: C8 固定 1.7.12 与 MiniRTC 的标准和 CUDA 双渠道工作流
+
+### What was done
+
+工作流锁定 1.7.12、MiniRTC ff248d3724b8、指定 AMF 和 CUDA 12.6.3。标准与 CUDA 两个任务分别构建安装和便携，独立目录与缓存，核验 nsProcess 哈希和 WGC 七项导出，附版本来源、SHA-256 与离线预演。仅实施分支、multi-monitor-tabs 和手动入口触发自用 Windows 构建；官方发布手动触发。
+
+### Testing
+
+隔离 dev 的 TURN 测试编译和运行、版本及翻译检查通过；解析四份 YAML、四个内嵌 PowerShell 块和四个脚本均通过，git diff --cached --check 688143996 通过。双渠道标准版在本提交落定后从独立干净副本验收，结果记录在阶段 2A 报告。未运行远端工作流或 CUDA 实编。
+
+### Notes
+
+- `.github/workflows/build-cli.yml`：调整固定 1.7.12 与 MiniRTC 的标准和 CUDA 双渠道工作流构建触发和发布范围。
+- `.github/workflows/build-mcp.yml`：调整固定 1.7.12 与 MiniRTC 的标准和 CUDA 双渠道工作流构建触发和发布范围。
+- `.github/workflows/build-windows.yml`：调整固定 1.7.12 与 MiniRTC 的标准和 CUDA 双渠道工作流构建触发和发布范围。
+- `.github/workflows/build.yml`：调整固定 1.7.12 与 MiniRTC 的标准和 CUDA 双渠道工作流构建触发和发布范围。
+- `docs/Windows自用版同步与验收.md`：更新固定 1.7.12 与 MiniRTC 的标准和 CUDA 双渠道工作流相关的使用说明与验收条件。
+- `xmake.lua`：更新固定 1.7.12 与 MiniRTC 的标准和 CUDA 双渠道工作流相关的构建依赖。
+- `progress.md`：追加本轮实施与验证记录。
+- 回滚点：`5a88ce09a7e27805467b74ead649e24aa390ad85`。可用 `git switch -c rollback-c8 5a88ce09a7e27805467b74ead649e24aa390ad85` 在独立分支恢复本轮之前的状态。
+
+## 2026-12-16 - Task: C8 双渠道冒烟门禁复核
+
+### What was done
+
+将双渠道冒烟中的下载进度校验绑定到 C6 自建更新实际使用的独立翻译键，保留中英文精确文本和十二种语言非空断言。
+
+### Testing
+
+首轮干净便携副本成功复现下载文案键不符，隔离 dev 重新编译及运行 slint_ui_smoke_test 通过（fix6.results）。最终安装版及便携版从含本次校验的同一干净提交重建，结果归入阶段 2A 报告。
+
+### Notes
+
+- `apps/desktop/tests/slint_ui_smoke_test.cpp`：校验自建下载进度键。
+- `progress.md`：追加双渠道门禁复核记录。
+- 回滚点：C8 之前的 `5a88ce09a7e27805467b74ead649e24aa390ad85`，执行 `git switch -c rollback-c8-check 5a88ce09a7e27805467b74ead649e24aa390ad85`。
