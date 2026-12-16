@@ -354,3 +354,20 @@ Windows 等待粘贴回执时，Ctrl+Alt+Enter 按当前已按键及队列中的
 - `docs/Windows自用版同步与验收.md`：补充 C8-M01 的使用与验收条件。
 - `progress.md`：追加本轮复验与回滚记录。
 - 回滚点：`182d913d0136a4cd7c167d593f22d01dfe299a0a`，可执行 `git switch -c rollback-c8-m01 182d913d0136a4cd7c167d593f22d01dfe299a0a` 查看本次修补前的状态。
+
+## 2026-12-16 - Task: 3AB-03b 覆盖空闲检查途中末次断开的恢复交接
+
+### What was done
+
+空闲检查与末次断开交错时，以取得显示锁后的恢复状态为准；延迟期间断开代次仍可立即重试。
+
+### Testing
+
+在 r1/final/final-probes/interleave/run.log 固定末次断开发生于查询空闲控制者时，先复现 mode_writes=1、record_empty=1。修补后 r1/probe/final-probes 的 interleave 与 modes 均为恢复中 0 写、记录保留，强制路径 0 写；稳定后恢复 1 次并清记录。
+
+### Notes
+
+- `apps/desktop/src/gui/runtime/display_resolution_runtime.cpp`：取得原生显示锁后判断恢复状态，再消费断开代次并安排重试。
+- `docs/Windows自用版同步与验收.md`：补充 3AB-03b 的使用与验收条件。
+- `progress.md`：追加本轮复验与回滚记录。
+- 回滚点：`13d7c66cc85b6349228987133829ca9dbb3cfe80`，可执行 `git switch -c rollback-3ab-03b 13d7c66cc85b6349228987133829ca9dbb3cfe80` 查看本次修补前的状态。

@@ -125,14 +125,11 @@ bool GuiRuntime::ApplyHostDisplayResolution(const DisplayResolutionChange &chang
 
 void GuiRuntime::RestoreHostDisplayResolutions(bool force) {
   const auto epoch = display_resolution_epoch_.load();
-#ifdef _WIN32
-  // 后端完成拓扑恢复前，强制恢复也不能消费断开代次或清掉模式记录。
-  if (privacy_.RecoveryPending()) return;
-#endif
   const bool disconnected = epoch != handled_display_resolution_epoch_;
-  handled_display_resolution_epoch_ = epoch;
-  if (display_resolution_restoration_.Empty())
+  if (display_resolution_restoration_.Empty()) {
+    handled_display_resolution_epoch_ = epoch;
     return;
+  }
   const auto now = SDL_GetTicks();
   // A disconnect boundary must survive a rapid reconnect. Otherwise retry
   // failed restoration only while idle, without disrupting an active session.
@@ -140,8 +137,13 @@ void GuiRuntime::RestoreHostDisplayResolutions(bool force) {
       (now < next_display_resolution_restore_ ||
        !ConnectedControllers().empty()))
     return;
-  next_display_resolution_restore_ = now + 2000;
   std::lock_guard lock(native_display_resolution_mutex);
+#ifdef _WIN32
+  // 查询空闲控制者时也可能发生末次断开。取得显示锁后再交接，挂起时保留代次和记录。
+  if (privacy_.RecoveryPending()) return;
+#endif
+  handled_display_resolution_epoch_ = epoch;
+  next_display_resolution_restore_ = now + 2000;
 #ifdef _WIN32
   if (!IsCurrentSessionUserDesktopActive())
     return;
