@@ -169,6 +169,41 @@ bool CheckEmergencyOwner(bool mirrored) {
          attempts == 1 && stopped.local_unlock_revision == 1;
 }
 
+// 同一条管道上交替验证空读可撤销、完整关闭已写入时不能提交，以及后续可再读。
+bool CheckOverlappedDrain() {
+  using namespace crossdesk;
+  const auto name = LR"(\\.\pipe\CrossDesk.PrivacyDrain.)" + std::to_wstring(GetCurrentProcessId());
+  HANDLE reader = CreateNamedPipeW(name.c_str(), PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED,
+      PIPE_TYPE_BYTE | PIPE_REJECT_REMOTE_CLIENTS, 1, 4096, 4096, 0, nullptr);
+  if (reader == INVALID_HANDLE_VALUE) return false;
+  HANDLE writer = CreateFileW(name.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+  OVERLAPPED op{};
+  op.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  LocalHostControlRead drain{reader, op.hEvent, &op};
+  bool ok = writer != INVALID_HANDLE_VALUE && op.hEvent;
+  uint8_t packet[134]{}, data[134]{};
+  for (int i = 0; ok && i < 32; ++i) {
+    DWORD count = 0;
+    ResetEvent(op.hEvent);
+    ok = !ReadFile(reader, data, sizeof(data), &count, &op) && GetLastError() == ERROR_IO_PENDING;
+    if (!ok) break;
+    if (i % 2 == 0) {
+      ok = drain();
+    } else {
+      ok = WriteFile(writer, packet, sizeof(packet), &count, nullptr) && count == sizeof(packet) &&
+           !drain() && GetOverlappedResult(reader, &op, &count, TRUE) && count == sizeof(packet);
+    }
+    if (!ok) {
+      CancelIoEx(reader, &op);
+      GetOverlappedResult(reader, &op, &count, TRUE);
+    }
+  }
+  if (op.hEvent) CloseHandle(op.hEvent);
+  if (writer != INVALID_HANDLE_VALUE) CloseHandle(writer);
+  CloseHandle(reader);
+  return ok;
+}
+
 // 收件箱为空时，内核未读字节和已完成但未解包的读取都必须阻止开启。
 bool CheckControlPipe() {
   using namespace crossdesk;
@@ -590,7 +625,7 @@ int main() {
   }
 #ifdef _WIN32
   if (!CheckCaptureRecovery(false) || !CheckCaptureRecovery(true)) return 62;
-  if (!CheckControlPipe()) return 63;
+  if (!CheckControlPipe() || !CheckOverlappedDrain()) return 63;
   if (!CheckRecoveryRequest()) return 70;
   if (!CheckEmergencyOwner(false) || !CheckEmergencyOwner(true)) return 77;
 #endif

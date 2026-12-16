@@ -29,12 +29,21 @@ namespace crossdesk {
 struct LocalHostControlRead {
   HANDLE pipe = nullptr;
   HANDLE completion = nullptr;
+  OVERLAPPED* pending = nullptr;
 
   bool operator()() const {
+    if (!pipe || !completion) return false;
+    if (pending) {
+      // 写入可直接交给挂起的读，早于完成事件置位。只有撤读胜出才能判空；
+      // 若读已取得数据，交给管道线程解包，下次再裁决。收件锁阻止它重挂读。
+      DWORD count = 0;
+      if (!CancelIoEx(pipe, pending) || GetOverlappedResult(pipe, pending, &count, TRUE) ||
+          GetLastError() != ERROR_OPERATION_ABORTED) return false;
+    } else if (WaitForSingleObject(completion, 0) != WAIT_TIMEOUT) {
+      return false;
+    }
     DWORD available = 0;
-    // 先查管道，再查读完成事件，覆盖数据已转入缓冲区但尚未解包的窗口。
-    return pipe && completion && PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr) &&
-           !available && WaitForSingleObject(completion, 0) == WAIT_TIMEOUT;
+    return PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr) && !available;
   }
 };
 

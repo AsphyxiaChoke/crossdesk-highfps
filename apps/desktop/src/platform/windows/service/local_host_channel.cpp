@@ -414,7 +414,13 @@ void LocalHostChannel::Pump(HANDLE pipe) {
       reading = false;
       if (!received(count)) break;
       progress = true;
-    } else if (reading && GetLastError() != ERROR_IO_INCOMPLETE) break;
+    } else if (reading) {
+      const auto error = GetLastError();
+      if (error == ERROR_OPERATION_ABORTED) {
+        // 隐私提交撤销了空读，等提交释放收件锁后再挂下一次读。
+        reading = false;
+      } else if (error != ERROR_IO_INCOMPLETE) break;
+    }
     if (!reading) {
       // A partial frame plus one more read can complete multiple packets.
       // Reserve their entire byte count and keep pumping writes while paused.
@@ -431,7 +437,7 @@ void LocalHostChannel::Pump(HANDLE pipe) {
         reading = true;
         if (!lane_key_ && input.empty()) {
           std::lock_guard lock(mutex_);
-          control_read_ = {pipe, read.hEvent};
+          control_read_ = {pipe, read.hEvent, &read};
         }
       } else break;
     }

@@ -246,3 +246,22 @@ dev 安装版客户端编译、personal_updater_test、Slint smoke/popup 和 rep
 - `apps/desktop/tests/slint_ui_smoke_test.cpp`：校验自建下载进度键。
 - `progress.md`：追加双渠道门禁复核记录。
 - 回滚点：C8 之前的 `5a88ce09a7e27805467b74ead649e24aa390ad85`，执行 `git switch -c rollback-c8-check 5a88ce09a7e27805467b74ead649e24aa390ad85`。
+
+## 2026-12-16 - Task: 3AB-01 以挂起读取的实际结果裁决隐私开启
+
+### What was done
+
+本轮回执有效后，开启前先在收件锁内撤销挂起的控制管道读取。只有确认空读已撤销且管道无未读数据才能提交；已完成的读取和半帧继续等解包。
+
+### Testing
+
+隔离 r1/probe：X1off 完整关闭 7 立即裁决 0/120 次启动、等入箱 0/20；不关闭 20/20 各启动一次。遮盖 X1 四种调度各 120 次均零启动。boundaries 与新增交替撤读/完整写入的 remote_privacy_preferences_test 编译运行通过。
+
+### Notes
+
+- `apps/desktop/src/platform/windows/service/local_host_channel.h`：按实际异步读结果与未读字节判定排空。
+- `apps/desktop/src/platform/windows/service/local_host_channel.cpp`：公布当前读操作，撤销后按原连接重挂。
+- `apps/desktop/tests/remote_privacy_preferences_test.cpp`：真管道交替验证撤读与写入先行。
+- `docs/Windows自用版同步与验收.md`：补充 3AB-01 的使用与验收条件。
+- `progress.md`：追加本轮复验与回滚记录。
+- 回滚点：`2fe9916857ca89e980079d7ceec0d9eb0e6c2e78`，可执行 `git switch -c rollback-3ab-01 2fe9916857ca89e980079d7ceec0d9eb0e6c2e78` 查看本次修补前的状态。
