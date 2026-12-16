@@ -25,7 +25,7 @@ final class SessionControls extends FrameLayout {
         default boolean textEdit(int deletions,String value){return false;}
         void videoSettings(int field,int value);
         void retryVideoSettings();
-        default void displayResolution(RemoteDisplayResolutions.Mode mode) { }
+        void displayResolution(SessionTarget target, RemoteDisplayResolutions.Mode mode);
         void sendFile(); void saveFile(File file); void secureAttention();
         default void releasePhysicalKeys() { }
         default void toggleMicrophone() { }
@@ -67,9 +67,7 @@ final class SessionControls extends FrameLayout {
     private SessionFileList fileList;
     private RemoteFileList remoteList;
 
-    void closeFileBrowser() {
-        if (remoteList != null) closeMenu();
-    }
+    boolean ownsActions(Actions source) { return actions == source; }
 
     void fileBrowserChanged(org.json.JSONObject event) {
         if (remoteList != null) remoteList.receive(event);
@@ -367,7 +365,7 @@ final class SessionControls extends FrameLayout {
         label.setVisibility(status.isEmpty() ? GONE : VISIBLE);
     }
 
-    private void closeMenu(){closeMenu(true);}
+    void closeMenu(){closeMenu(true);}
     private void closeMenu(boolean restoreMouse){
         if (remoteList != null) { remoteList.close(); remoteList = null; }
         if (resolutionDialog != null) { resolutionDialog.dismiss(); resolutionDialog = null; }
@@ -602,15 +600,20 @@ final class SessionControls extends FrameLayout {
     }
     private void chooseResolution(){
         RemoteDisplayResolutions.Display display=resolutions.display(resolutionDisplay);
-        if(display==null||resolutions.pending||display.modes.isEmpty())return;
+        if (!isAttachedToWindow() || display == null || resolutions.pending || display.modes.isEmpty() || resolutionDialog != null) return;
+        SessionTarget target = new SessionTarget(gameSession, this, display.id, display.key);
         String[] labels=new String[display.modes.size()];int selected=-1;
         for(int i=0;i<labels.length;i++){labels[i]=display.modes.get(i).label();if(display.current.same(display.modes.get(i)))selected=i;}
         resolutionDialog=new android.app.AlertDialog.Builder(getContext()).setTitle(L10n.tr("被控端分辨率"))
             .setSingleChoiceItems(labels,selected,(dialog,index)->{
-                dialog.dismiss();resolutionDialog=null;
-                RemoteDisplayResolutions.Display current=resolutions.display(resolutionDisplay);
-                if(current!=null&&current.id==display.id&&current.key.equals(display.key))actions.displayResolution(display.modes.get(index));
+                if (resolutionDialog != dialog || !resolutionDialog.isShowing()) return;
+                resolutionDialog = null;
+                dialog.dismiss();
+                actions.displayResolution(target, display.modes.get(index));
             }).setNegativeButton(L10n.tr("取消"),null).show();
+        resolutionDialog.setOnDismissListener(dialog -> {
+            if (resolutionDialog == dialog) resolutionDialog = null;
+        });
     }
     private void renderVideoSettings(){
         if (videoFeedback != null) {

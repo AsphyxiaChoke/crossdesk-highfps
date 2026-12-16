@@ -12,6 +12,7 @@ final class L10n {
         Integer id = LocalizationKeys.IDS.get(key);
         return context == null || id == null ? key : context.getString(id);
     }
+    static String relayRetryMessage() { return tr("直连中断，正自动切换中继重连…"); }
     static String format(String key, Object... args) {
         java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("\\{(\\d+)\\}").matcher(tr(key));
         StringBuffer result = new StringBuffer();
