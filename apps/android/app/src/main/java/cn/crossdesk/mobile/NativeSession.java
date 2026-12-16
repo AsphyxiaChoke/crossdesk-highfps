@@ -20,6 +20,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509TrustManager;
@@ -574,6 +576,8 @@ final class NativeSession implements AutoCloseable {
         enqueueNativeEvent(type, bytes, null, null);
     }
     private void enqueueNativeEvent(int type, byte[] bytes, JSONObject control, PrivacyScreenMemory.Report report) {
+        // 仍在原生回调线程：入队前固定自动回写权限，不能借用稍后开启的授权。
+        BooleanSupplier autoCopy = type == 6 ? clipboardSync.automatic.capture() : null;
         execute(() -> {
             if (retryPending) return;
             if (type == 14) {
@@ -590,7 +594,11 @@ final class NativeSession implements AutoCloseable {
                     publishSignaling(); return;
                 }
                 if (type == 6) {
-                    if (!viewOnly) ui(() -> { if (!viewOnly) listener.clipboard(value); });
+                    if (!viewOnly) ui(() -> {
+                        if (viewOnly) return;
+                        listener.clipboard(value);
+                        if (autoCopy.getAsBoolean()) clipboardSync.receive(value);
+                    });
                     return;
                 }
                 JSONObject event = control == null ? new JSONObject(value) : control;
@@ -929,18 +937,24 @@ final class NativeSession implements AutoCloseable {
         });
     }
     private void sendAutomaticClipboard(String value) {
-        sendClipboard(value, error -> {
-            if (!error.isEmpty() && clipboardSync.enabled()) listener.controlFeedback(error);
+        BooleanSupplier active = clipboardSync.automatic.capture();
+        sendClipboard(value, active, error -> {
+            if (!error.isEmpty() && active.getAsBoolean()) listener.controlFeedback(error);
         });
     }
 
-    void sendClipboard(String value, java.util.function.Consumer<String> completion) {
+    void sendClipboard(String value, Consumer<String> completion) {
+        sendClipboard(value, () -> true, completion);
+    }
+
+    private void sendClipboard(String value, BooleanSupplier allowed, Consumer<String> completion) {
         if (viewOnly || closed) return;
         if (value.isEmpty()) { completion.accept(L10n.tr("剪贴板中没有文本")); return; }
         if (value.indexOf(0) >= 0) { completion.accept(L10n.tr("指令发送失败，请重试")); return; }
         byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
         if (bytes.length > MAX_CLIPBOARD_BYTES) { completion.accept(L10n.tr("剪贴板文本超过 128 KiB")); return; }
         execute(() -> {
+            if (!allowed.getAsBoolean()) return;
             boolean sent = !viewOnly && connected && nClipboard(handle, bytes);
             ui(() -> completion.accept(sent ? "" : L10n.tr("指令发送失败，请重试")));
         });

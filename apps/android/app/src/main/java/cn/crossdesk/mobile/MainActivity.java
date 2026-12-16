@@ -91,6 +91,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private TextView clearPreviewsButton,previewCleanupError;
     private AlertDialog previewDialog;
     private AlertDialog clipboardDialog;
+    private SessionTarget clipboardTarget;
     private final java.util.List<Runnable> previewCards=new java.util.ArrayList<>();
     private final Runnable previewChanged=this::renderPreviews;
     private NativeSession session, signaling;
@@ -966,7 +967,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private void closeSessionPanels() {
         if (controls != null) controls.closeMenu();
         if (displayDialog != null) { displayDialog.dismiss(); displayDialog = null; }
-        if (clipboardDialog != null) { clipboardDialog.dismiss(); clipboardDialog = null; }
+        dismissClipboardDialog();
         if (disconnectDialog != null) disconnectDialog.dismiss();
     }
     private void clearSessionScreen() {
@@ -1554,6 +1555,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                     index >= displays.length() || !keys[index].equals(displayKey(index))) return;
             if (index != selectedDisplay && video != null) video.resetViewport();
             selectedDisplay = index;
+            dismissStaleClipboardDialog();
             session.control(4, index);
             controls.displayResolutions(displayResolutions, selectedDisplay);
             controls.resetVideoStatistics();
@@ -1642,6 +1644,19 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     @Override public void controlFeedback(String message){
         toast(message);
     }
+    private void dismissStaleClipboardDialog() {
+        if (clipboardDialog != null && !activeTarget(clipboardTarget)) dismissClipboardDialog();
+    }
+
+    private void dismissClipboardDialog() {
+        if (clipboardDialog == null) return;
+        AlertDialog dialog = clipboardDialog;
+        clipboardDialog = null;
+        clipboardTarget = null;
+        dialog.dismiss();
+        updateClipboardFocus();
+    }
+
     private void updateClipboardFocus() {
         if (session == null) return;
         boolean focused = hasWindowFocus() || (clipboardDialog != null &&
@@ -1671,7 +1686,10 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         sync.setSwitchPadding(dp(8));
         sync.setChecked(target.clipboardSync.enabled());
         sync.setOnCheckedChangeListener((button, checked) -> {
-            if (!active.getAsBoolean()) return;
+            if (!active.getAsBoolean()) {
+                button.setChecked(target.clipboardSync.enabled());
+                return;
+            }
             if (checked) updateClipboardFocus();
             target.clipboardSync.setEnabled(checked);
             button.setChecked(target.clipboardSync.enabled());
@@ -1725,9 +1743,12 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             }
         });
         clipboardDialog = dialog;
+        clipboardTarget = source;
         scroll.getViewTreeObserver().addOnWindowFocusChangeListener(focused -> updateClipboardFocus());
         dialog.setOnDismissListener(d -> {
-            if (clipboardDialog == dialog) clipboardDialog = null;
+            if (clipboardDialog != dialog) return;
+            clipboardDialog = null;
+            clipboardTarget = null;
             updateClipboardFocus();
         });
         dialog.show();
@@ -1888,13 +1909,17 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             if(confirmed!=null&&session!=null)session.rememberDisplayResolution(confirmed);
             if(!displayResolutions.pending)cancelDisplayResolutionTimeout();
             if(controls!=null)controls.displayResolutions(displayResolutions,selectedDisplay);
-            if(message.optInt("type",-1)==16)return;
+            if (message.optInt("type", -1) == 16) {
+                dismissStaleClipboardDialog();
+                return;
+            }
         }
         if(message.optInt("type",-1)==5){JSONObject service=message.optJSONObject("service_status");remoteServiceAvailable=service!=null&&service.optBoolean("available",false);return;}
         if(message.optInt("type",-1)==12){if(!ready)return;videoSettings.receive(message);if(!videoSettings.pending)cancelVideoSettingsTimeout();if(controls!=null)controls.videoSettings(videoSettings);return;}
         JSONObject info=message.optJSONObject("host_info");
         if(info!=null){
             hostPlatform=info.optString("platform","");JSONArray list=info.optJSONArray("displays");if(list!=null)displays=list;history.metadata(serverKey(),connectedRemote,info.optString("host_name"),hostPlatform);
+            dismissStaleClipboardDialog();
             if(controls!=null)controls.setHostPlatform(hostPlatform);
             syncKeyboardCapture();
             if(video!=null)video.refreshCursorVisibility();
@@ -2039,7 +2064,6 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
     @Override public void clipboard(String value) {
         remoteClipboard = value;
-        if (session != null) session.clipboardSync.receive(value);
     }
     @Override public void statistics(RemoteNetworkStatistics.Snapshot value){if(controls!=null)controls.statistics(value);if(value.fps>0)capturePreviewIfNeeded();}
     @Override public boolean onGenericMotionEvent(MotionEvent event) {
@@ -2304,6 +2328,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     @Override protected void onPause(){updateUiResumed=false;resumed=false;updateClipboardFocus();dismissWindowsUnlock();if(session!=null)session.setUnlockForeground(false);syncKeyboardCapture();releaseKeys();if(controls!=null)controls.cancelMouseInput();if(video!=null)video.releaseMouse();super.onPause();}
     @Override protected void onStart(){super.onStart();foreground=true;restoreBackgroundSession();if(!skipThemeConsent&&!hasNetworkConsent())consent(this::renderSignaling);else if(personalUpdates!=null&&hasNetworkConsent())personalUpdates.checkOnStartupIfNeeded();skipThemeConsent=false;ensureSignaling();showConnectionMessage();}
     @Override protected void onStop(){if(session!=null)session.stopMicrophone();dismissPrivacyUnlockDialog();if(controls!=null)controls.closeKeyboard();foreground=false;if(privacyDialog!=null)privacyDialog.dismiss();pageHost.finish();
+        updateClipboardFocus();
         markSignalingBackgrounded();
         if(connectionDialog!=null)connectionDialog.dismiss();
         // Closing native PiP is an explicit end, not a request for invisible

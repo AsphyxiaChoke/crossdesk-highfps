@@ -518,3 +518,25 @@
 - `docs/安卓自用版构建与交付.md`：更新 b14 交付、缓存覆盖与设备验收。
 - `localization/catalog.json`：合并自用词条、德语修正和 Android 孤立项清理。
 - `progress.md`：保留 b13 全部记录并追加本轮验证及回滚点。
+
+## 2026-12-16 - Task: Android 1.7.12 b14 第 1 轮剪贴板同步修补（A38-M01、A38-M02）
+
+### What was done
+
+- 换屏或首份显示信息使弹窗归属失效时，立即关闭旧窗口并重算焦点；被拒绝的开关操作恢复实际值，新窗口继续支持开关和四项手动操作。
+- 自动收发仅在同一段连续授权和有效焦点内生效。关闭、失焦、暂停、进入画中画后丢弃旧排队发送；未获授权或已过期的入站文本只供手动操作。保留重新聚焦时补发新复制文本的行为。
+
+### Testing
+
+- 在 `D:\CrossDesk-stage2-verify\sync1712-android-r1-fix` 双配置复现旧版两项反例。修补后以 SDK 36.1、`javac --limit-modules java.base,java.xml,java.logging` 各编译 62 份生产源码、7 份单测和 12 份设备测试，JVM 各 59/59 通过。
+- 两版 EdgeProbe 中 B→B 保持、B→C 和空标识→A 关闭旧窗；有效窗口关闭开关后 JNI 增量均为 0，本机内容未被覆盖。QueueProbe 四种边界各 +0，未开启时入站保留 `local`；直接和保活会话恢复后旧任务不回放，手动发送、前台补发和新入站回写通过。
+- SurfaceProbe 失效开启合计 0/40，AgingProbe 超过 5 秒开启 0 次，PrivacyProbe、InboxProbe、UiProbe 均通过。版本、本地化及官方基线差异空白检查通过。以上为离线 JVM 与 JNI 计数替身验证，设备测试仅编译。
+
+### Notes
+
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/MainActivity.java`：清理失效弹窗和焦点，保留远端文本供手动复制。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/ClipboardSync.java`：按连接发布和撤销每段自动同步的有效授权。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/NativeSession.java`：区分手动和自动发送，在入站回调和实际执行点核对授权。
+- `apps/android/test/unit/java/cn/crossdesk/mobile/ClipboardSyncTest.java`：覆盖显示标识更新、重新授权和跨线程排队失效。
+- `progress.md`：追加本轮修补、验证与回滚依据。
+- 回滚点：`205c3399a3e0c12b703cb01d89a2c41b47355640`；本轮为单个本地提交，可在该提交为分支顶端且工作区干净时执行 `git revert --no-edit HEAD`。
