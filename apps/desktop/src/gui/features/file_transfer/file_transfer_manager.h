@@ -62,6 +62,10 @@ class FileTransferManager {
   bool CopyToPoint(const std::string& remote, std::vector<std::string> paths,
                    int x, int y, FileBrowser::DropError error);
   std::vector<FileTransferState::FileTransferInfo> TransferTasks(const std::string& remote = {});
+  bool HasPendingWrites() {
+    std::lock_guard lock(incoming_mutex_);
+    return writing_ || !incoming_.empty();
+  }
   void CancelBrowserTransfer(const std::string& remote, uint32_t file_id);
 
  private:
@@ -134,6 +138,7 @@ class FileTransferManager {
   std::condition_variable incoming_ready_;
   std::deque<IncomingChunk> incoming_;
   size_t incoming_bytes_ = 0;
+  bool writing_ = false;
   std::thread writer_;
 };
 

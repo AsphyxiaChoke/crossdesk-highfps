@@ -131,3 +131,50 @@ Windows 被控端按首次认证的默认值、设备历史与当次权限裁决
 - `scripts/test_windows.ps1`：补充或适配锁屏隐私逐次回执、首帧门禁与多控分屏回归检查。
 - `progress.md`：追加本轮实施与验证记录。
 - 回滚点：`dcc8a4d7323d662de4b2e17d69fae5386c0743b6`。可用 `git switch -c rollback-c5 dcc8a4d7323d662de4b2e17d69fae5386c0743b6` 在独立分支恢复本轮之前的状态。
+
+## 2026-12-16 - Task: C6 自建更新常驻入口、复查保留与安装接力
+
+### What was done
+
+主菜单的关于页可用键盘检查与重试，启动静默检查独立于信令。复查失败保留已核实的新版与三处红点；已验证的下载不被复查替换。安装前核对会话和传输、服务状态、注册归属及托管宿主回执，便携版打开下载目录。关于页按实宽换行，更新主按钮按实际字体留宽。
+
+### Testing
+
+dev 安装版客户端编译、personal_updater_test、Slint smoke/popup 和 repository_structure_test 通过，翻译资源 1354 条校验通过。隔离夹具使用本地模拟清单与下载，13 组接力、HTTP 503 与坏 JSON 保留、已下载复查、12 语言浅深两页 48 帧像素检查和间隙点击通过。双渠道在最终副本复验。
+
+### Notes
+
+- `apps/desktop/src/gui/application/application_state.h`：接入自建更新常驻入口、复查保留与安装接力的application_state逻辑。
+- `apps/desktop/src/gui/application/gui_application.cpp`：更新自建更新常驻入口、复查保留与安装接力相关的界面状态与交互。
+- `apps/desktop/src/gui/application/gui_application.h`：更新自建更新常驻入口、复查保留与安装接力相关的界面状态与交互。
+- `apps/desktop/src/gui/assets/localization/localization_data.h`：更新自建更新常驻入口、复查保留与安装接力相关的桌面翻译数据。
+- `apps/desktop/src/gui/features/file_transfer/file_transfer_manager.cpp`：接入自建更新常驻入口、复查保留与安装接力的file_transfer_manager逻辑。
+- `apps/desktop/src/gui/features/file_transfer/file_transfer_manager.h`：接入自建更新常驻入口、复查保留与安装接力的file_transfer_manager逻辑。
+- `apps/desktop/src/gui/features/updater/personal_update_controller.cpp`：接入自建更新常驻入口、复查保留与安装接力的personal_update_controller逻辑。
+- `apps/desktop/src/gui/features/updater/personal_update_controller.h`：接入自建更新常驻入口、复查保留与安装接力的personal_update_controller逻辑。
+- `apps/desktop/src/gui/features/updater/personal_update_core.cpp`：更新自建更新常驻入口、复查保留与安装接力相关的自建更新状态机。
+- `apps/desktop/src/gui/features/updater/personal_update_core.h`：更新自建更新常驻入口、复查保留与安装接力相关的自建更新状态机。
+- `apps/desktop/src/gui/features/updater/personal_update_platform.h`：接入自建更新常驻入口、复查保留与安装接力的personal_update_platform逻辑。
+- `apps/desktop/src/gui/features/updater/personal_update_ui.h`：接入自建更新常驻入口、复查保留与安装接力的personal_update_ui逻辑。
+- `apps/desktop/src/gui/runtime/connection_runtime.cpp`：更新自建更新常驻入口、复查保留与安装接力相关的会话建立与清理。
+- `apps/desktop/src/gui/runtime/gui_runtime.h`：更新自建更新常驻入口、复查保留与安装接力相关的运行时状态与接线。
+- `apps/desktop/src/gui/runtime/lan_runtime.cpp`：更新自建更新常驻入口、复查保留与安装接力相关的直连会话。
+- `apps/desktop/src/gui/runtime/peer_event_handler.cpp`：更新自建更新常驻入口、复查保留与安装接力相关的连接事件处理。
+- `apps/desktop/src/gui/ui/crossdesk_ui.slint`：更新自建更新常驻入口、复查保留与安装接力相关的界面组件导出。
+- `apps/desktop/src/gui/ui/main_window.slint`：更新自建更新常驻入口、复查保留与安装接力相关的主窗口入口和提示。
+- `apps/desktop/src/gui/ui/settings_controls.slint`：接入自建更新常驻入口、复查保留与安装接力的settings_controls逻辑。
+- `apps/desktop/src/gui/ui/ui_localization.h`：更新自建更新常驻入口、复查保留与安装接力相关的界面文本绑定。
+- `apps/desktop/src/platform/windows/gui/application/id_session_router.cpp`：接入自建更新常驻入口、复查保留与安装接力的id_session_router逻辑。
+- `apps/desktop/src/platform/windows/gui/application/local_host_application.cpp`：更新自建更新常驻入口、复查保留与安装接力相关的本机宿主消息。
+- `apps/desktop/src/platform/windows/gui/personal_update_platform.cpp`：接入自建更新常驻入口、复查保留与安装接力的personal_update_platform逻辑。
+- `apps/desktop/tests/personal_updater_test.cpp`：补充或适配自建更新常驻入口、复查保留与安装接力回归检查。
+- `apps/desktop/tests/repository_structure_test.cpp`：补充或适配自建更新常驻入口、复查保留与安装接力回归检查。
+- `apps/desktop/tests/slint_popup_render_test.cpp`：补充或适配自建更新常驻入口、复查保留与安装接力回归检查。
+- `apps/desktop/tests/slint_ui_smoke_test.cpp`：补充或适配自建更新常驻入口、复查保留与安装接力回归检查。
+- `apps/desktop/xmake/options.lua`：更新自建更新常驻入口、复查保留与安装接力相关的构建参数。
+- `apps/desktop/xmake/targets.lua`：更新自建更新常驻入口、复查保留与安装接力相关的构建与测试目标。
+- `docs/Windows自用版同步与验收.md`：更新自建更新常驻入口、复查保留与安装接力相关的使用说明与验收条件。
+- `localization/catalog.json`：更新自建更新常驻入口、复查保留与安装接力相关的翻译目录与平台映射。
+- `scripts/test_windows.ps1`：补充或适配自建更新常驻入口、复查保留与安装接力回归检查。
+- `progress.md`：追加本轮实施与验证记录。
+- 回滚点：`a27ee46761e60ab2673af476658c6b17bce441ab`。可用 `git switch -c rollback-c6 a27ee46761e60ab2673af476658c6b17bce441ab` 在独立分支恢复本轮之前的状态。

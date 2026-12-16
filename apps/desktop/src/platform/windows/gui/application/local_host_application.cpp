@@ -512,6 +512,11 @@ void GuiApplication::TickLocalHost() {
           continue;
         }
         if (!local_gui_ready_) continue;
+        if (op == "prepare_ota") {
+          const bool idle = personal_update::InstallationBlocksAdmission() && IdleForPersonalUpdate();
+          local_host_->Send({{"op", "prepare_ota_result"}, {"request", message.at("request")}, {"idle", idle}});
+          continue;
+        }
         if (op == "clipboard_sync") {
           const bool enabled = message.at("enabled").get<bool>();
           if (frontend_clipboard_sync_.exchange(enabled) != enabled)
@@ -790,6 +795,8 @@ void GuiApplication::TickLocalHost() {
           local_reconnect_on_attach_ = !local_host_->Send(
               {{"op", "reconnect"}, {"request", local_reconnect_request_}});
       } else if (op == "detached") {
+        if (ota_host_deadline_) ota_host_unavailable_ = true;
+        FinishPersonalUpdatePreparation(ota_host_request_, false);
         SharedDxgiCursorState().SetExternalCursorHidden(false);
         signal_connected_ = false;
         device_presence_cache_.SetSignalConnected(false);
@@ -824,6 +831,8 @@ void GuiApplication::TickLocalHost() {
       } else if (op == "privacy_drained") {
         if (!local_host_status_.ReceivePrivacyDrain(attachment, message.at("request"), message.at("through")))
           local_host_->Reconnect(attachment);
+      } else if (op == "prepare_ota_result") {
+        FinishPersonalUpdatePreparation(message.at("request").get<uint64_t>(), message.at("idle").get<bool>());
       } else if (op == "controllers") {
         local_host_status_.Merge(message);
         reconcile_controllers(attachment);

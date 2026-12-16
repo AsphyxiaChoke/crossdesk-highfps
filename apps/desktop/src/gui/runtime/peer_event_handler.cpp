@@ -453,6 +453,23 @@ void PeerEventHandler::ProcessConnectionStatus(MiniRtcConnectionStatus status,
                             status == MiniRtcConnectionFailed ||
                             status == MiniRtcConnectionClosed;
 
+#ifdef _WIN32
+  std::optional<personal_update::AdmissionAttempt> admission;
+  if (!transport_epoch && !disconnected) {
+    admission.emplace(runtime->ota_admissions_);
+    if (!*admission) {
+      if (runtime->FindRemoteSession(remote_id)) return;
+      std::unique_lock lock(runtime->connection_status_mutex_);
+      const auto existing = runtime->connection_status_.find(remote_id);
+      if (existing == runtime->connection_status_.end())
+        runtime->ota_rejected_controllers_[remote_id] = handler;
+      return;
+    }
+  } else if (disconnected) {
+    std::unique_lock lock(runtime->connection_status_mutex_);
+    runtime->ota_rejected_controllers_.erase(remote_id);
+  }
+#endif
   std::shared_ptr<GuiRuntime::RemoteSession> props;
   {
     std::shared_lock lock(runtime->remote_sessions_mutex_);

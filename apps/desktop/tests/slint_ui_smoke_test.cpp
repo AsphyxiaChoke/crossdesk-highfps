@@ -5,6 +5,10 @@
 #include "ui/release_notes_text.h"
 #include "ui/ui_localization.h"
 
+#ifdef _WIN32
+#include "features/updater/personal_update_ui.h"
+#endif
+
 #include <slint-platform.h>
 
 #include <algorithm>
@@ -813,6 +817,300 @@ bool VerifyWorkbenchActions() {
   return true;
 }
 
+#ifdef _WIN32
+namespace ota = crossdesk::personal_update;
+
+bool ota_check_fails = false;
+
+ota::Result TestOtaManifest(std::string& body, const std::atomic<bool>&) {
+  if (ota_check_fails) return {ota::Error::Network, 0, 503};
+  body = R"({"schema_version":1,"published_at":"2026-12-10T23:11:50+08:00",
+    "windows_installer":{"version":"1.7.9-1","build_id":"20261210.30",
+      "file_name":"test.exe","url":"https://8.138.201.116/crossdesk-releases/test.exe",
+      "sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","size":3,"notes":"OTA test"},
+    "windows_portable":{"version":"1.7.9-1","build_id":"20261210.30",
+      "file_name":"test.zip","url":"https://8.138.201.116/crossdesk-releases/test.zip",
+      "sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","size":3,"notes":"OTA test"}})";
+  return {ota::Error::None, 0, 200};
+}
+
+bool FinishOtaCheck(ota::Controller& controller, const crossdesk::ui::MainWindow& window) {
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (std::chrono::steady_clock::now() < deadline) {
+    if (controller.Poll()) {
+      ota::SyncUpdateOffer(window, controller);
+      return true;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
+  return false;
+}
+
+// 从真实软件渲染帧找到角标，避免用状态属性冒充显示断言。
+std::optional<slint::Point<float>> FindOtaMark(const slint::Window& window,
+    int left, int top, int right, int bottom, uint8_t red, uint8_t green, uint8_t blue,
+    int tolerance = 0) {
+  const auto frame = window.take_snapshot();
+  if (!frame) return std::nullopt;
+  const float scale = window.scale_factor();
+  const auto* pixels = frame->begin();
+  const auto width = static_cast<int>(frame->width());
+  const auto height = static_cast<int>(frame->height());
+  for (int y = std::max(0, int(top * scale)); y < std::min(height, int(bottom * scale)); ++y) {
+    for (int x = std::max(0, int(left * scale)); x < std::min(width, int(right * scale)); ++x) {
+      const auto& pixel = pixels[y * width + x];
+      if (std::abs(pixel.r - red) <= tolerance && std::abs(pixel.g - green) <= tolerance &&
+          std::abs(pixel.b - blue) <= tolerance)
+        return slint::Point<float>{(x + 0.5f) / scale, (y + 0.5f) / scale};
+    }
+  }
+  return std::nullopt;
+}
+
+bool VerifyOtaTranslations() {
+  namespace loc = crossdesk::localization;
+  struct Translation {
+    loc::LocalizedString key;
+    const char* chinese;
+    const char* english;
+  };
+  const Translation translations[] = {
+      {loc::retry_update_check, "重试", "Try again"},
+      {loc::update_now, "立即更新", "Update now"},
+      {loc::show_update_download, "打开下载目录", "Show download folder"},
+      {loc::update_downloading, "正在下载：", "Downloading:"},
+      {loc::update_verifying, "正在校验 SHA-256…", "Verifying SHA-256…"},
+      {loc::update_waiting_admin, "等待管理员授权…", "Waiting for administrator approval…"},
+      {loc::update_try_again, "更新未完成，请重试。", "Update did not complete. Try again."},
+      {loc::update_verified_waiting, "下载已校验。请结束远控和传输后安装。",
+       "Download verified. End remote sessions and transfers before installing."},
+  };
+  const auto& languages = loc::GetSupportedLanguages();
+  if (languages.size() != 12) return false;
+  for (const auto& translation : translations) {
+    for (size_t language = 0; language < languages.size(); ++language) {
+      if (translation.key[static_cast<int>(language)].empty()) {
+        std::cerr << "OTA: missing runtime translation " << translation.english << " for "
+                  << languages[language].code << '\n';
+        return false;
+      }
+    }
+    if (translation.key[0] != translation.chinese || translation.key[1] != translation.english) {
+      std::cerr << "OTA: unexpected runtime translation for " << translation.english << '\n';
+      return false;
+    }
+  }
+  return true;
+}
+
+bool VerifyOtaKeyboard() {
+  using Status = crossdesk::ui::UpdateCheckStatus;
+  auto window = crossdesk::ui::MainWindow::create();
+  window->global<crossdesk::ui::UiTheme>().set_color_scheme(slint::language::ColorScheme::Dark);
+  crossdesk::ui_localization::ApplyMainWindowStrings(window, 1);
+  window->set_update_check_supported(true);
+  const int width = static_cast<int>(window->get_minimum_window_width());
+  const int height = static_cast<int>(window->get_minimum_window_height());
+  window->window().set_size(slint::LogicalSize(slint::Size<float>{float(width), float(height)}));
+  int checks = 0;
+  window->on_check_for_updates([&] {
+    ++checks;
+    window->set_update_check_status(Status::Checking);
+  });
+  const auto key = [&](const slint::SharedString& text) {
+    window->window().dispatch_key_press_event(text);
+    window->window().dispatch_key_release_event(text);
+  };
+  const auto enter = slint::platform::key_codes::Return;
+  const auto escape = slint::platform::key_codes::Escape;
+  const auto focused = [&](int left, int top, int right, int bottom) {
+    return FindOtaMark(window->window(), left, top, right, bottom, 0x82, 0xad, 0xff).has_value();
+  };
+  const auto open_about = [&](const slint::SharedString& activation) {
+    const slint::LogicalPosition menu(slint::Point<float>{float(width - 38), 28.0f});
+    window->window().dispatch_pointer_press_event(menu, slint::PointerEventButton::Left);
+    window->window().dispatch_pointer_release_event(menu, slint::PointerEventButton::Left);
+    key("\t");
+    if (!focused(width - 65, 96, width - 24, 130)) {
+      std::cerr << "OTA keyboard: Tab cannot focus the About menu item\n";
+      return false;
+    }
+    key(activation);
+    return window->get_about_open();
+  };
+  const auto exercise = [&](const slint::SharedString& activation, int expected) {
+    key("\t");
+    if (!focused(width / 2 + 40, height - 74, width / 2 + 132, height - 40)) {
+      std::cerr << "OTA keyboard: About action has no visible focus\n";
+      return false;
+    }
+    key(activation);
+    key(enter);
+    key(" ");
+    if (checks != expected || window->get_update_check_status() != Status::Checking) {
+      std::cerr << "OTA keyboard: wrong callback count while checking: " << checks << '\n';
+      return false;
+    }
+    return true;
+  };
+  bool passed = false;
+  const auto delay = std::chrono::milliseconds(80);
+  window->show();
+  slint::Timer::single_shot(delay, [&] {
+    window->set_update_check_status(Status::Idle);
+    if (!open_about(enter)) { slint::quit_event_loop(); return; }
+    slint::Timer::single_shot(delay, [&] {
+      if (!exercise(enter, 1)) { slint::quit_event_loop(); return; }
+      key(escape);
+      window->set_update_check_status(Status::Failed);
+      if (window->get_about_open() || !open_about(" ")) { slint::quit_event_loop(); return; }
+      slint::Timer::single_shot(delay, [&] {
+        passed = exercise(" ", 2);
+        slint::quit_event_loop();
+      });
+    });
+  });
+  slint::run_event_loop();
+  window->hide();
+  return passed;
+}
+
+bool VerifyOtaUi() {
+  using Status = crossdesk::ui::UpdateCheckStatus;
+  using Host = crossdesk::ui::HostPresence;
+  auto window = crossdesk::ui::MainWindow::create();
+  window->global<crossdesk::ui::UiTheme>().set_color_scheme(slint::language::ColorScheme::Light);
+  const int width = static_cast<int>(window->get_minimum_window_width());
+  const int height = static_cast<int>(window->get_minimum_window_height());
+  window->set_update_check_supported(true);
+  window->set_current_version("v1.7.9-1-20261210");
+  window->set_current_build_id("20261210.30");
+  ota::Controller current(ota::LocalVersion("v1.7.9-1-20261210", "20261210.30"), TestOtaManifest);
+  int manual_checks = 0;
+  window->on_check_for_updates([&] {
+    ++manual_checks;
+    current.Check(false);
+    ota::SyncUpdateOffer(*window, current);
+  });
+  const auto click = [&](float x, float y) {
+    const slint::LogicalPosition point(slint::Point<float>{x, y});
+    window->window().dispatch_pointer_press_event(point, slint::PointerEventButton::Left);
+    window->window().dispatch_pointer_release_event(point, slint::PointerEventButton::Left);
+  };
+  const auto dot = [&](int left, int top, int right, int bottom) {
+    return FindOtaMark(window->window(), left, top, right, bottom, 0xc9, 0x2b, 0x36);
+  };
+  const auto exercise = [&] {
+    current.Check(false);
+    if (!FinishOtaCheck(current, *window) || window->get_update_check_status() != Status::UpToDate ||
+        dot(width - 30, 14, width, 40) || dot(width / 2, height - 28, width, height)) return false;
+    click(width - 38, 28);
+    click(width - 50, 113);
+    if (!window->get_about_open()) return false;
+
+    const float check_x = width / 2 + 100;
+    const float check_y = height - 56;
+    ota_check_fails = true;
+    click(check_x, check_y);
+    click(check_x, check_y);
+    if (manual_checks != 1 || window->get_update_check_status() != Status::Checking) {
+      std::cerr << "OTA: manual checks=" << manual_checks << " after two About clicks\n";
+      return false;
+    }
+    const auto failure_visible = [&] {
+      return FindOtaMark(window->window(), 80, height - 125, width - 80, height - 55,
+                         0xb3, 0x26, 0x1e, 30).has_value();
+    };
+    if (!FinishOtaCheck(current, *window) || window->get_update_check_status() != Status::Failed ||
+        !failure_visible()) {
+      std::cerr << "OTA: About must render the failed check\n";
+      return false;
+    }
+    ota_check_fails = false;
+    click(check_x, check_y);
+    if (manual_checks != 2 || !FinishOtaCheck(current, *window) ||
+        window->get_update_check_status() != Status::UpToDate ||
+        failure_visible()) {
+      std::cerr << "OTA: clicking Retry must recover from failure\n";
+      return false;
+    }
+    // 在最小窗口验证确认按钮为较长译文预留了额外宽度。
+    for (const int language : {2, 6}) {
+      crossdesk::ui_localization::ApplyMainWindowStrings(window, language);
+      const auto label = window->global<crossdesk::ui::UiStrings>().get_ok();
+      if (label != (language == 2 ? "Подтвердить" : "Bestätigen")) return false;
+      const auto left = FindOtaMark(window->window(), width / 2 + 105, height - 71,
+                                    width / 2 + 136, height - 42, 0x32, 0x75, 0xdc);
+      if (!left) {
+        std::cerr << "OTA: translated About confirmation must expand past its former 80 px width\n";
+        return false;
+      }
+    }
+    crossdesk::ui_localization::ApplyMainWindowStrings(window, 1);
+    window->set_about_open(false);
+
+    for (const char* build : {"20261210.28", "20261210.29"}) {
+      ota::Controller old(ota::LocalVersion("v1.7.9-1-20261210", build), TestOtaManifest);
+      old.Check(false);
+      ota::SyncUpdateOffer(*window, old);
+      if (!FinishOtaCheck(old, *window) || window->get_update_check_status() != Status::Available)
+        return false;
+      ota_check_fails = true;
+      old.Check(false);
+      ota::SyncUpdateOffer(*window, old);
+      if (!window->get_update_available() || window->get_update_check_status() != Status::Checking ||
+          !FinishOtaCheck(old, *window) || window->get_update_check_status() != Status::Failed ||
+          old.error().http_status != 503 || !window->get_update_available()) return false;
+      ota_check_fails = false;
+      window->set_current_version("v1.7.9-1-20261210");
+      window->set_host_presence(Host::Offline);
+      window->set_signal_connected(false);
+      window->set_signal_tls_error(true);
+      if (window->get_latest_version() != "1.7.9-1 · 20261210.30" || window->get_update_open() ||
+          !dot(width - 30, 14, width, 40)) return false;
+      click(width - 38, 28);
+      if (!dot(width - 45, 98, width, 128)) return false;
+      click(width - 50, 113);
+      if (!window->get_about_open()) return false;
+      window->set_about_open(false);
+      const auto badge = dot(width / 2, height - 28, width, height);
+      if (!badge) return false;
+      click(badge->x, badge->y);
+      if (!window->get_update_open() || window->get_latest_version().empty()) return false;
+      window->set_update_open(false);
+    }
+    // 法语便携操作需要换行。首行上半部可点，两行之间的空隙不应触发检查。
+    crossdesk::ui_localization::ApplyMainWindowStrings(window, 7);
+    window->set_update_primary_label(
+        slint::SharedString(std::string(crossdesk::localization::show_update_download[7])));
+    window->set_update_check_status(Status::Available);
+    window->set_about_open(true);
+    window->on_check_for_updates([&] { ++manual_checks; });
+    const auto before = manual_checks;
+    click(width / 2 + 160, height - 100);
+    if (manual_checks != before + 1) {
+      std::cerr << "OTA: wrapped check button is missing from the first row\n";
+      return false;
+    }
+    click(width / 2 + 160, height - 76);
+    if (manual_checks != before + 1) {
+      std::cerr << "OTA: wrapped check button overlaps the gap above the second row\n";
+      return false;
+    }
+    return true;
+  };
+  bool passed = false;
+  window->show();
+  slint::Timer::single_shot(std::chrono::milliseconds(80), [&] {
+    passed = exercise();
+    slint::quit_event_loop();
+  });
+  slint::run_event_loop();
+  window->hide();
+  return passed;
+}
+#endif
+
 bool VerifyRemoteIdEditing() {
   auto window = crossdesk::ui::MainWindow::create();
   window->window().set_size(slint::LogicalSize(slint::Size<float>{
@@ -847,6 +1145,12 @@ bool VerifyRemoteIdEditing() {
 } // namespace
 
 int main() {
+#ifdef _WIN32
+  if (!VerifyOtaTranslations() || !VerifyOtaKeyboard() || !VerifyOtaUi()) {
+    std::cerr << "OTA: update offer, badges, or About click path failed\n";
+    return 13;
+  }
+#endif
   if (!VerifyRemoteIdEditing()) {
     std::cerr << "Remote ID editor must preserve Ctrl+A selection after formatting\n";
     return 12;
@@ -921,17 +1225,6 @@ int main() {
   window->set_update_available(true);
   if (window->get_update_open() || !window->get_update_available()) {
     std::cerr << "Repeated checks must preserve dismissal and the update badge\n";
-    return 8;
-  }
-  bool update_check_requested = false;
-  window->on_check_for_updates([&] {
-    update_check_requested = true;
-    window->set_update_check_status(crossdesk::ui::UpdateCheckStatus::Checking);
-  });
-  window->invoke_check_for_updates();
-  if (!update_check_requested || window->get_update_check_status() !=
-                                     crossdesk::ui::UpdateCheckStatus::Checking) {
-    std::cerr << "Manual update check must expose the checking state\n";
     return 8;
   }
   window->set_update_available(false);

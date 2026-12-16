@@ -1,8 +1,13 @@
 function setup_targets()
     local crossdesk_version = get_config("CROSSDESK_VERSION") or "0.0.0"
     local version_define = "CROSSDESK_VERSION=\"" .. crossdesk_version .. "\""
+    local build_id = get_config("CROSSDESK_BUILD_ID") or ""
+    if build_id ~= "" and not build_id:match("^%d%d%d%d%d%d%d%d%.%d+$") then
+        raise("CROSSDESK_BUILD_ID must be YYYYMMDD.sequence")
+    end
     local windows_resource_defines = {
-        "CROSSDESK_VERSION_STRING=\"" .. crossdesk_version .. "\""
+        "CROSSDESK_VERSION_STRING=\"" .. crossdesk_version .. "\"",
+        "CROSSDESK_BUILD_ID_STRING=\"" .. build_id .. "\""
     }
     local version_base = crossdesk_version:gsub("^v", ""):match("^(%d[%d%.]*)") or "0.0.0"
     local version_parts = {}
@@ -265,6 +270,20 @@ function setup_targets()
         add_files("apps/desktop/tests/windows_mouse_controller_safety_test.cpp")
 
     if is_os("windows") then
+        target("personal_updater_test")
+            set_kind("binary")
+            set_default(false)
+            set_languages("c++20")
+            add_includedirs("apps/desktop/src")
+            add_packages("nlohmann_json", "openssl3")
+            add_files("apps/desktop/tests/personal_updater_test.cpp",
+                "apps/desktop/src/gui/features/updater/*.cpp",
+                "apps/desktop/src/platform/windows/gui/personal_update_platform.cpp")
+            if is_config("CROSSDESK_PORTABLE", true) then
+                add_defines("CROSSDESK_PORTABLE=1")
+            end
+            add_syslinks("winhttp", "crypt32", "bcrypt", "shell32", "ole32", "advapi32")
+
         target("windows_keyboard_capturer_test")
             set_kind("binary")
             set_default(false)
@@ -315,6 +334,14 @@ function setup_targets()
         set_default(false)
         if is_os("windows") then
             add_cxxflags("/bigobj")
+            add_includedirs("apps/desktop/src")
+            add_packages("nlohmann_json", "openssl3")
+            add_files("apps/desktop/src/gui/features/updater/*.cpp",
+                "apps/desktop/src/platform/windows/gui/personal_update_platform.cpp")
+            if is_config("CROSSDESK_PORTABLE", true) then
+                add_defines("CROSSDESK_PORTABLE=1")
+            end
+            add_syslinks("winhttp", "crypt32", "bcrypt", "shell32", "ole32", "advapi32")
         end
         add_packages("slint")
         add_deps("crossdesk_ui")
@@ -823,6 +850,10 @@ function setup_targets()
         add_includedirs("apps/desktop/src/platform/common/input")
         if is_os("windows") then
             add_cxxflags("/bigobj")
+            add_defines("CROSSDESK_BUILD_ID=\"" .. build_id .. "\"")
+            add_files("apps/desktop/src/gui/features/updater/*.cpp",
+                "apps/desktop/src/platform/windows/gui/personal_update_platform.cpp")
+            add_syslinks("winhttp", "bcrypt")
             add_deps("windows_unattended_config")
             add_files("apps/desktop/src/platform/windows/gui/application/unattended_application.cpp")
             add_files("apps/desktop/src/platform/windows/gui/application/host_endpoint.cpp",
