@@ -12,6 +12,7 @@
 #include <mutex>
 #include <optional>
 
+#include <nlohmann/json.hpp>
 #include <remote_action.h>
 
 namespace crossdesk {
@@ -36,19 +37,22 @@ public:
   ToolbarPreferences GetToolbarPreferences(const std::string &device) const;
   bool RememberToolbarSetting(const std::string &device,
                               bool ToolbarPreferences::*setting, bool enabled);
+  nlohmann::json GetSessionPreferences(const std::string &device) const;
+  bool RememberSessionPreference(const std::string &device, const char *field,
+                                 const nlohmann::json &value);
+  bool MigrateLegacy(const nlohmann::json &legacy);
 
 private:
   using Resolutions = std::map<std::string, std::vector<DisplayResolutionPreference>>;
   using VideoPreferences = std::map<std::string, VideoSettings>;
-  using Toolbars = std::map<std::string, ToolbarPreferences>;
-  bool Save(const Resolutions &resolutions, const VideoPreferences &video,
-            const Toolbars &toolbars) const;
+  bool Save(nlohmann::json document);
 
   mutable std::mutex mutex_;
   std::filesystem::path path_;
   Resolutions resolutions_;
   VideoPreferences video_;
-  Toolbars toolbars_;
+  nlohmann::json document_ = nlohmann::json::object();
+  bool writable_ = false;
 };
 
 } // namespace crossdesk
