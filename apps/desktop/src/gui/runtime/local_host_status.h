@@ -54,8 +54,41 @@ class HostDisplayRecovery {
     return secure_ || pending_;
   }
 
+  // 仅支持拓扑回报的前端需要交接。空列表发出后，上一轮的稳定状态不能放行模式恢复。
+  void AwaitFrontendRecovery(uint64_t sequence) {
+    std::lock_guard lock(mutex_);
+    if (!frontend_recovery_.has_value()) return;
+    frontend_sequence_ = sequence;
+    frontend_recovery_ = true;
+  }
+
+  void ReportFrontendRecovery(const nlohmann::json& message) {
+    const auto pending = message.find("privacy_recovery_pending");
+    const auto sequence = message.find("controller_sequence");
+    if (pending == message.end() || !pending->is_boolean() ||
+        (sequence != message.end() && !sequence->is_number_unsigned())) return;
+    const auto applied = message.value("controller_sequence", uint64_t{0});
+    std::lock_guard lock(mutex_);
+    if (applied < frontend_sequence_) return;
+    frontend_sequence_ = applied;
+    frontend_recovery_ = pending->get<bool>();
+  }
+
+  void ResetFrontendRecovery() {
+    std::lock_guard lock(mutex_);
+    frontend_sequence_ = 0;
+    frontend_recovery_.reset();
+  }
+
+  bool FrontendRecoveryPending() const {
+    std::lock_guard lock(mutex_);
+    return frontend_recovery_.value_or(false);
+  }
+
  private:
   mutable std::mutex mutex_;
+  uint64_t frontend_sequence_ = 0;
+  std::optional<bool> frontend_recovery_;
   bool protect_ = false, secure_ = false;
   uint64_t baseline_ = 0, next_ = 0, pending_ = 0;
 };

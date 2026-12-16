@@ -371,3 +371,24 @@ Windows 等待粘贴回执时，Ctrl+Alt+Enter 按当前已按键及队列中的
 - `docs/Windows自用版同步与验收.md`：补充 3AB-03b 的使用与验收条件。
 - `progress.md`：追加本轮复验与回滚记录。
 - 回滚点：`13d7c66cc85b6349228987133829ca9dbb3cfe80`，可执行 `git switch -c rollback-3ab-03b 13d7c66cc85b6349228987133829ca9dbb3cfe80` 查看本次修补前的状态。
+
+## 2026-12-16 - Task: 3AB-03 托管宿主等待前端隐私拓扑恢复
+
+### What was done
+
+前端在附着和隐私恢复状态变化时上报。宿主以空控制者列表序号等候当前前端确认；本机或前端尚未恢复时，普通和强制路径均保留断开代次与记录。拆离清除等待，旧前端不要求新回报。
+
+### Testing
+
+隔离根 `D:\CrossDesk-stage2-verify\sync-v1712-win\r2-fix`。原 `mirrored` 探针先复现 1 写并清账（退出 2）；重新抽取源码、编译后 5/5 通过。旧序号回报和前端停止中，普通与强制恢复均 0 写、0 次设备复核、内存记录及磁盘原文保留。稳定后两路径分别恢复 1920×1080 恰 1 次并清账；拆离无最终回报也结清，换屏保留至原屏返回，用户改为 1600×900 后不覆盖。`modes`、`interleave`、`cross`、`boundaries` 通过。Windows x64 Release `gui` 编译通过，隐私偏好及真实管道、托管策略、服务鼠标 IPC、服务生命周期、连接状态、远端流偏好 6/6 编译运行通过。详见 `mirror.log`、`proof/final-probes` 和 `unit-results.log`。双实例为进程内双控制器、模拟显示设备及真实恢复文件。
+
+### Notes
+
+- `apps/desktop/src/gui/runtime/local_host_status.h`：独立记录当前前端的拓扑挂起和控制者序号，拒收旧序号和无效字段。
+- `apps/desktop/src/gui/runtime/gui_runtime.h`：缓存前端上次成功发送的恢复状态。
+- `apps/desktop/src/platform/windows/gui/application/local_host_application.cpp`：在现有握手、状态消息和末次断开间交接，按附着代次发送并在拆离时清理。
+- `apps/desktop/src/gui/runtime/display_resolution_runtime.cpp`：首次处理和取得显示锁后均核对本机与前端的恢复状态。
+- `apps/desktop/tests/remote_privacy_preferences_test.cpp`：覆盖旧前端、过期序号、错误字段、同序号稳定回报及拆离。
+- `docs/Windows自用版同步与验收.md`：补充 Windows 托管场景的恢复和兼容条件。
+- `progress.md`：追加本轮修补、复验与回滚记录。
+- 回滚点：`94ec44a260dcd74073d0988ba1de6f72b5d4c5c2`；可执行 `git switch -c rollback-3ab03-managed 94ec44a260dcd74073d0988ba1de6f72b5d4c5c2` 查看修补前状态。

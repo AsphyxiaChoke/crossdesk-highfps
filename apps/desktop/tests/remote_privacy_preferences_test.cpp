@@ -569,6 +569,30 @@ int main() {
     if (recovery.Pending()) return 76;
   }
 
+  // 托管前端的拓扑恢复和首帧屏障分别确认；旧版、旧序号与异常字段不能误改交接状态。
+  {
+    HostDisplayRecovery host;
+    host.ReportFrontendRecovery({{"op", "hello"}});
+    host.AwaitFrontendRecovery(5);
+    if (host.FrontendRecoveryPending()) return 78;
+    host.ReportFrontendRecovery({{"privacy_recovery_pending", false}, {"controller_sequence", 6u}});
+    host.AwaitFrontendRecovery(7);
+    host.ReportFrontendRecovery({{"privacy_recovery_pending", false}, {"controller_sequence", 6u}});
+    if (!host.FrontendRecoveryPending() || host.Pending()) return 79;
+    host.ReportFrontendRecovery({{"privacy_recovery_pending", true}, {"controller_sequence", 7u}});
+    host.ReportFrontendRecovery({{"controller_sequence", 7u}});
+    host.ReportFrontendRecovery({{"privacy_recovery_pending", "false"}, {"controller_sequence", 7u}});
+    host.ReportFrontendRecovery({{"privacy_recovery_pending", false}, {"controller_sequence", -1}});
+    if (!host.FrontendRecoveryPending()) return 80;
+    host.ReportFrontendRecovery({{"privacy_recovery_pending", false}, {"controller_sequence", 7u}});
+    if (host.FrontendRecoveryPending()) return 81;
+    host.ReportFrontendRecovery({{"privacy_recovery_pending", true}, {"controller_sequence", 7u}});
+    if (!host.FrontendRecoveryPending()) return 82;
+    host.ResetFrontendRecovery();
+    host.AwaitFrontendRecovery(8);
+    if (host.FrontendRecoveryPending()) return 83;
+  }
+
   // 回执 5 不能覆盖新开启 6；关闭 7 排在新回执前时不得提交。
   {
     using Action = LocalHostStatus::PrivacyAction;

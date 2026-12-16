@@ -79,6 +79,7 @@ void GuiRuntime::SendLocalHostHello() {
           {"lan_controller", lan_controller}, {"clipboard_sync", clipboard_sync},
           {"privacy_on_connect", config_center_->IsEnablePrivacyScreen()},
           {"privacy_display_off", config_center_->GetPrivacyScreenMode() == PrivacyScreenMode::display_off},
+          {"privacy_recovery_pending", privacy_.RecoveryPending()},
           {"privacy_requested", privacy_.Requested() || config_center_->IsEnablePrivacyScreen()}})) {
     reported_lan_controller_ = lan_controller;
     reported_clipboard_sync_ = clipboard_sync;
@@ -191,6 +192,7 @@ void GuiRuntime::PublishLocalHostControllersLocked() {
   auto controllers = SampleLocalHostControllersLocked(attachment);
   const auto sequence = ++next_local_controller_sequence_;
   UpdateHostDisplayBarrierLocked(controllers, sequence);
+  if (controllers.empty()) host_display_recovery_.AwaitFrontendRecovery(sequence);
   if (local_host_->Send({{"op", "controllers"}, {"controllers", std::move(controllers)},
                          {"controller_sequence", sequence}}, attachment)) {
     local_controller_snapshot_attachment_ = attachment;
@@ -472,6 +474,7 @@ void GuiApplication::TickLocalHost() {
       if (unattended_host_) {
         if (op == "attached" || op == "hello" || op == "detached") {
           frontend_clipboard_sync_ = op == "hello" && message.value("clipboard_sync", false);
+          if (op != "hello") host_display_recovery_.ResetFrontendRecovery();
           if (op == "attached") frontend_display_off_mode_ = true;
           local_gui_ready_ = op != "detached";
           // Wait for the frontend to report whether it already owns a LAN session.
@@ -495,6 +498,7 @@ void GuiApplication::TickLocalHost() {
             devices_.SetNativeCursorPolicy(true, true);
           }
           if (op == "hello") {
+            host_display_recovery_.ReportFrontendRecovery(message);
             frontend_display_off_mode_ = message.value("privacy_display_off", false);
             frontend_auto_display_off_ = frontend_display_off_mode_.load() &&
                                          message.value("privacy_on_connect", false);
@@ -539,6 +543,7 @@ void GuiApplication::TickLocalHost() {
           const bool protect = message.value("display_off_requested", false);
           host_display_recovery_.Apply(protect, message.value("confirmed_recovery", uint64_t{0}),
                                        protect && !IsCurrentSessionUserDesktopActive());
+          host_display_recovery_.ReportFrontendRecovery(message);
           frontend_preparing_display_off_ = message.value("preparing_display_off", false);
           frontend_applied_controller_sequence_ = message.value("controller_sequence", uint64_t{0});
           frontend_display_off_mode_ = message.value("display_off_mode", false);
@@ -783,6 +788,7 @@ void GuiApplication::TickLocalHost() {
         local_cursor_hidden_sent_.reset();
         local_cursor_request_sent_.reset();
         local_display_off_pending_sent_.reset();
+        local_privacy_recovery_sent_.reset();
         local_display_recovery_sent_ = 0;
         local_display_off_mode_sent_.reset();
         local_display_barrier_reported_sequence_ = 0;
@@ -1031,6 +1037,7 @@ void GuiApplication::TickLocalHost() {
     const bool requested = privacy_.Requested();
     const bool display_off = config_center_->GetPrivacyScreenMode() == PrivacyScreenMode::display_off;
     const auto privacy_status = privacy_.Snapshot();
+    const bool recovery_pending = privacy_.RecoveryPending();
     const bool preparing_display_off = display_off &&
         (PendingInitialPrivacy() || privacy_.PreparingDisplayOff() ||
          privacy_status.state == PrivacyState::starting);
@@ -1040,20 +1047,23 @@ void GuiApplication::TickLocalHost() {
         ? local_display_barrier_reported_sequence_ : local_host_status_.controller_sequence;
     if (requested || !config_center_->IsEnablePrivacyScreen()) local_cursor_policy_ready_ = true;
     if (local_cursor_hidden_sent_ != hidden || local_display_off_pending_sent_ != preparing_display_off ||
+        local_privacy_recovery_sent_ != recovery_pending ||
         local_display_recovery_sent_ != confirmed_recovery ||
         local_display_off_mode_sent_ != display_off ||
         local_display_barrier_reported_sequence_ != applied_sequence ||
         (local_cursor_policy_ready_ && local_cursor_request_sent_ != requested)) {
       Json command{{"op", "privacy_cursor"}, {"hidden", hidden}};
       command["preparing_display_off"] = preparing_display_off;
+      command["privacy_recovery_pending"] = recovery_pending;
       command["display_off_requested"] = privacy_status.physical_displays_off || (display_off && requested);
       command["confirmed_recovery"] = confirmed_recovery;
       command["controller_sequence"] = applied_sequence;
       command["display_off_mode"] = display_off;
       if (local_cursor_policy_ready_) command["requested"] = requested;
-      if (local_host_->Send(command)) {
+      if (generation && local_host_->Send(command, generation)) {
         local_cursor_hidden_sent_ = hidden;
         local_display_off_pending_sent_ = preparing_display_off;
+        local_privacy_recovery_sent_ = recovery_pending;
         local_display_recovery_sent_ = confirmed_recovery;
         local_display_off_mode_sent_ = display_off;
         local_display_barrier_reported_sequence_ = applied_sequence;

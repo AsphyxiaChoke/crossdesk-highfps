@@ -441,6 +441,7 @@ class GuiRuntime : protected gui_detail::GuiState {
   std::atomic<bool> frontend_auto_display_off_{false};
   std::atomic<bool> frontend_preparing_display_off_{false};
   std::optional<bool> local_display_off_pending_sent_;
+  std::optional<bool> local_privacy_recovery_sent_;
   std::optional<bool> local_display_off_mode_sent_;
   HostDisplayRecovery host_display_recovery_;
   uint64_t local_display_recovery_sent_ = 0;
