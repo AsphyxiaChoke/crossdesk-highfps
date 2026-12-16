@@ -343,6 +343,17 @@ function setup_targets()
                 "apps/desktop/src/platform/linux/gui/cuda_graphics.cpp")
     end
 
+    if is_os("windows") then
+        target("windows_game_mouse_batch_test")
+            set_kind("binary")
+            set_languages("c++20")
+            set_default(false)
+            add_includedirs("apps/desktop/src", "apps/desktop/src/platform/common/input",
+                "libs/controller/include", "libs/wire/include")
+            add_files("apps/desktop/tests/windows_game_mouse_batch_test.cpp")
+            add_syslinks("winmm")
+    end
+
     target("slint_stream_render_test")
         set_kind("binary")
         set_languages("c++20")
@@ -809,7 +820,7 @@ function setup_targets()
                 "apps/desktop/src/platform/windows/gui/application/local_host_application.cpp",
                 "apps/desktop/src/platform/windows/service/local_host_channel.cpp")
             add_files("apps/desktop/src/platform/windows/unlock/windows_unlock.cpp")
-            add_syslinks("Credui", "Crypt32", "Cfgmgr32", {public = true})
+            add_syslinks("Credui", "Crypt32", "Cfgmgr32", "winmm", {public = true})
             add_syslinks("Wtsapi32", "Shell32", "Ole32")
             add_links("opengl32")
             add_syslinks("Comctl32", "Iphlpapi", "Ws2_32", "Advapi32", {public = true})

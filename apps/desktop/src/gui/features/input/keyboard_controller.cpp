@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "game_mode_enter.h"
 #include "minirtc.h"
 #if defined(__linux__) && !defined(__OHOS__)
 #include "platform.h"
@@ -371,7 +372,7 @@ int KeyboardController::SendKeyCommand(int key_code, bool is_down,
     if (!is_down) suppressed_paste_key_ = 0;
     return 0;
   }
-  if (key_code == kVkReturn && !preserve_metadata && HandleGameModeEnter(is_down, extended))
+  if (HandleGameModeEnter(input, consumed_game_enter_, pressed_keys_, pressed_keys_mutex_, exit_game_mode_))
     return 0;
   if (is_down && IsPasteShortcut(key_code)) {
     const auto sample = owner_.clipboard_.PreparePaste();
@@ -405,27 +406,6 @@ int KeyboardController::SendKeyCommand(int key_code, bool is_down,
 #endif
   ForwardKey(input);
   return 0;
-}
-
-bool KeyboardController::HandleGameModeEnter(bool down, bool extended) {
-  // Keep repeats and the matching release local even after game mode ends.
-  if (consumed_game_enter_[extended]) {
-    if (!down) consumed_game_enter_[extended] = false;
-    return true;
-  }
-  if (!down || !exit_game_mode_) return false;
-  {
-    std::lock_guard lock(pressed_keys_mutex_);
-    const auto held = [&](int vk) { return pressed_keys_.count({vk, false}) != 0; };
-    const bool ctrl = held(0x11) || held(0xA2) || held(0xA3);
-    const bool alt = held(0x12) || held(0xA4) || held(0xA5);
-    const bool shift = held(0x10) || held(0xA0) || held(0xA1);
-    if (!ctrl || !alt || shift || held(0x5B) || held(0x5C) ||
-        pressed_keys_.count({kVkReturn, extended})) return false;
-  }
-  if (!exit_game_mode_()) return false;
-  consumed_game_enter_[extended] = true;
-  return true;
 }
 
 bool KeyboardController::IsPasteShortcut(int key_code) {

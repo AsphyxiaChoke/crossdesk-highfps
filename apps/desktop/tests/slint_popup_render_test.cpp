@@ -153,14 +153,10 @@ bool VerifyWorkbenchPopups(RenderTestPlatform& platform) {
   screen.Click(width - 78, 56, 4);
   if (!Check(main->get_settings_open(), "Application menu must open settings on click")) return false;
   const float settings_y = (height - 446) / 2;
-  screen.Click(width / 2 + 87, settings_y + 76, 4);
-  if (!Check(main->get_settings_tab() == 1, "Settings tabs must switch without pointer movement")) return false;
-  screen.Click(width / 2 - 87, settings_y + 76, 4);
-  if (!Check(main->get_settings_tab() == 0, "Settings tabs must switch back immediately")) return false;
-  // The first row uses the same CompactComboBox as codec/capture settings.
+  // 原生设置页使用滚动分组；语言与编码下拉框仍须处理按住和取消。
   const int combo_x = int(width / 2 + 100);
-  const int combo_y = int(settings_y + 150);
-  const int popup_y = int(settings_y + 164);
+  const int combo_y = int(settings_y + 104);
+  const int popup_y = int(settings_y + 120);
   const auto combo_closed = screen.Region(combo_x - 35, popup_y + 2, 60, 60);
   screen.Click(combo_x, combo_y);
   if (!Check(screen.Region(combo_x - 35, popup_y + 2, 60, 60) != combo_closed,
@@ -173,7 +169,7 @@ bool VerifyWorkbenchPopups(RenderTestPlatform& platform) {
   if (!Check(main->get_language_index() == 1, "Settings dropdown must apply a selected row")) return false;
   // A session starting while a codec menu is open disables the setting.
   // Existing popup rows must not remain actionable after that transition.
-  const int codec_y = int(settings_y + 224);
+  const int codec_y = int(settings_y + 178);
   screen.Click(combo_x, codec_y);
   main->set_settings_session_active(true);
   screen.Settle();
@@ -184,13 +180,9 @@ bool VerifyWorkbenchPopups(RenderTestPlatform& platform) {
   screen.Click(width / 2 + 32, settings_y + 412);
   if (!Check(!main->get_settings_open(), "Settings Cancel must close the dialog immediately")) return false;
   screen.Click(width - 38, 20);
-  screen.Click(width - 78, 86, 4);
-  if (!Check(main->get_messages_open(), "Messages must open directly from the application menu")) return false;
-  screen.Key(slint::platform::key_codes::Escape);
-  if (!Check(!main->get_messages_open(), "Escape must dismiss Messages")) return false;
-  screen.Click(width - 38, 20);
-  screen.Click(width - 78, 132, 4);
-  if (!Check(main->get_about_open(), "About must open directly from the application menu")) return false;
+  screen.Click(width - 78, 101, 4);
+  if (!Check(main->get_about_open() && !main->get_messages_open(),
+             "The personal application menu must open About without an announcements entry")) return false;
   screen.Key(slint::platform::key_codes::Escape);
   return Check(!main->get_about_open(), "Escape must dismiss About");
 }
@@ -327,6 +319,7 @@ bool VerifyUpdateRecovery(RenderTestPlatform& platform) {
   main->window().set_size(slint::LogicalSize({width, height}));
   main->set_update_available(true);
   main->set_update_install_available(true);
+  main->set_update_open(true);
   main->set_latest_version("v2.0.0");
   int install_requests = 0, manual_downloads = 0;
   main->on_open_download([&] { ++install_requests; main->set_update_confirm_open(true); });

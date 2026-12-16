@@ -63,3 +63,32 @@ Windows 仅在配置不存在时初始化自建信令 8.138.201.116:9099，保�
 - `docs/Windows自用版同步与验收.md`：更新融合原生工具栏与单文件设备偏好，按已确认身份和画面恢复设置相关的使用说明与验收条件。
 - `progress.md`：追加本轮实施与验证记录。
 - 回滚点：`8a3d6a6bb65f3df9306eb9914013bb3d040d392e`。可用 `git switch -c rollback-c2 8a3d6a6bb65f3df9306eb9914013bb3d040d392e` 在独立分支恢复本轮之前的状态。
+
+## 2026-12-16 - Task: C3 沿用 Ctrl+Alt+Enter 退出游戏，独立 4 ms 捕获并在边沿前复核
+
+### What was done
+
+Esc 按下和抬起透传。Ctrl+Alt+Enter 或工具栏显式退出会关闭模式并保存；切窗、失焦、阻断和断线只释放捕获。每个 Windows 活跃窗口独立申请 1 ms 时钟精度，以 4 ms 合并位移，边沿前冲刷并检查键盘退出。C4 验收沿用原生标题栏及工具栏，画面设置只增加 C2 自适应勾选。
+
+### Testing
+
+dev GUI、windows_game_mouse_batch_test、windows_keyboard_capturer_test（80 场景）、Slint stream/popup 通过。真实按键队列和共用判定覆盖 Esc、普通/扩展 Enter、重复、溢出恢复、阻断及点击/滚轮边沿。Slint 相对量补丁 SHA-256 362c338d4bccc388cc96810c0b54e635bc12ba6a183dfecec92572da51cba776，包清单启用释放清理。标题栏、工作区适配、原生快捷键与上游一致。实际硬件时延、Win10/11 多屏交互待实机。
+
+### Notes
+
+- `apps/desktop/src/gui/application/gui_application.cpp`：更新沿用 Ctrl+Alt+Enter 退出游戏，独立 4 ms 捕获并在边沿前复核相关的界面状态与交互。
+- `apps/desktop/src/gui/application/gui_application.h`：更新沿用 Ctrl+Alt+Enter 退出游戏，独立 4 ms 捕获并在边沿前复核相关的界面状态与交互。
+- `apps/desktop/src/gui/features/input/game_mode_enter.h`：接入沿用 Ctrl+Alt+Enter 退出游戏，独立 4 ms 捕获并在边沿前复核的game_mode_enter逻辑。
+- `apps/desktop/src/gui/features/input/game_mouse_motion_batch.h`：接入沿用 Ctrl+Alt+Enter 退出游戏，独立 4 ms 捕获并在边沿前复核的game_mouse_motion_batch逻辑。
+- `apps/desktop/src/gui/features/input/keyboard_controller.cpp`：接入沿用 Ctrl+Alt+Enter 退出游戏，独立 4 ms 捕获并在边沿前复核的keyboard_controller逻辑。
+- `apps/desktop/src/gui/features/input/keyboard_controller.h`：接入沿用 Ctrl+Alt+Enter 退出游戏，独立 4 ms 捕获并在边沿前复核的keyboard_controller逻辑。
+- `apps/desktop/src/platform/windows/gui/scoped_high_res_timer_period.h`：接入沿用 Ctrl+Alt+Enter 退出游戏，独立 4 ms 捕获并在边沿前复核的scoped_high_res_timer_period逻辑。
+- `apps/desktop/tests/slint_popup_render_test.cpp`：补充或适配沿用 Ctrl+Alt+Enter 退出游戏，独立 4 ms 捕获并在边沿前复核回归检查。
+- `apps/desktop/tests/windows_game_mouse_batch_test.cpp`：补充或适配沿用 Ctrl+Alt+Enter 退出游戏，独立 4 ms 捕获并在边沿前复核回归检查。
+- `apps/desktop/xmake/targets.lua`：更新沿用 Ctrl+Alt+Enter 退出游戏，独立 4 ms 捕获并在边沿前复核相关的构建与测试目标。
+- `deps/thirdparty/slint/patches/1.19.1-relative-mouse-handoff.patch`：调整释放捕获时的相对位移清理。
+- `deps/thirdparty/slint/xmake.lua`：更新沿用 Ctrl+Alt+Enter 退出游戏，独立 4 ms 捕获并在边沿前复核相关的构建依赖。
+- `docs/Windows自用版同步与验收.md`：更新沿用 Ctrl+Alt+Enter 退出游戏，独立 4 ms 捕获并在边沿前复核相关的使用说明与验收条件。
+- `scripts/test_windows.ps1`：补充或适配沿用 Ctrl+Alt+Enter 退出游戏，独立 4 ms 捕获并在边沿前复核回归检查。
+- `progress.md`：追加本轮实施与验证记录。
+- 回滚点：`af19ec53da16787ee744caa58c5e1f1bae8697ed`。可用 `git switch -c rollback-c3 af19ec53da16787ee744caa58c5e1f1bae8697ed` 在独立分支恢复本轮之前的状态。
