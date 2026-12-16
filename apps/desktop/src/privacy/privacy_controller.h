@@ -41,6 +41,10 @@ class PrivacyController {
   void Shutdown();
   void Fail(const std::string& reason);
   bool Engaged() const { return engaged_.load(); }
+  bool RecoveryPending() const {
+    std::lock_guard lock(mutex_);
+    return disable_pending_;
+  }
   // Includes automatic privacy suspended until the user desktop recovers.
   bool Requested() const;
   bool PreparingDisplayOff() const;

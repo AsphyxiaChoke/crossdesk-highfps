@@ -125,6 +125,10 @@ bool GuiRuntime::ApplyHostDisplayResolution(const DisplayResolutionChange &chang
 
 void GuiRuntime::RestoreHostDisplayResolutions(bool force) {
   const auto epoch = display_resolution_epoch_.load();
+#ifdef _WIN32
+  // 后端完成拓扑恢复前，强制恢复也不能消费断开代次或清掉模式记录。
+  if (privacy_.RecoveryPending()) return;
+#endif
   const bool disconnected = epoch != handled_display_resolution_epoch_;
   handled_display_resolution_epoch_ = epoch;
   if (display_resolution_restoration_.Empty())
@@ -150,6 +154,10 @@ void GuiRuntime::RestoreHostDisplayResolutions(bool force) {
 }
 
 void GuiRuntime::HandleDisplayResolutionChanges() {
+#ifdef _WIN32
+  // 推迟首次恢复和新会话的模式应用，等物理屏稳定后再解析设备与当前模式。
+  if (privacy_.RecoveryPending()) return;
+#endif
   // Recover before a fast reconnect can establish a new baseline. The
   // unattended host uses its own cache and may start on the lock screen.
   bool startup_recovery = false;

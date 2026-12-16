@@ -282,3 +282,22 @@ dev 安装版客户端编译、personal_updater_test、Slint smoke/popup 和 rep
 - `docs/Windows自用版同步与验收.md`：补充 3AB-02 的使用与验收条件。
 - `progress.md`：追加本轮复验与回滚记录。
 - 回滚点：`e124b6551ab77646bd57960278990a5c30a4717b`，可执行 `git switch -c rollback-3ab-02 e124b6551ab77646bd57960278990a5c30a4717b` 查看本次修补前的状态。
+
+## 2026-12-16 - Task: 3AB-03 隐私拓扑恢复结束后再处理原显示模式
+
+### What was done
+
+最后断开先登记隐私恢复。拓扑恢复挂起时保留模式记录和断开代次，普通与强制恢复都推迟到稳定后，再核验实际设备和当前模式。
+
+### Testing
+
+隔离 r1/probe/final-probes/modes/run.log：R2c 后端 stopping 和 recovery_pending 同时为 1，常规及强制恢复写入均为 0，文件与内存记录保留；稳定后一次恢复至 1920×1080 并结清。R2a/b 锁屏、拔屏、换屏延迟，原屏恢复；用户改为 1600×900 时写入 0。
+
+### Notes
+
+- `apps/desktop/src/privacy/privacy_controller.h`：同锁读取后端恢复待办状态，覆盖清理重试。
+- `apps/desktop/src/gui/runtime/connection_runtime.cpp`：登记隐私恢复后才发布末次断开代次。
+- `apps/desktop/src/gui/runtime/display_resolution_runtime.cpp`：恢复交接前保留记录及初始设置。
+- `docs/Windows自用版同步与验收.md`：补充 3AB-03 的使用与验收条件。
+- `progress.md`：追加本轮复验与回滚记录。
+- 回滚点：`55fe1086976435790cc256d88d6e11e650b0a870`，可执行 `git switch -c rollback-3ab-03 55fe1086976435790cc256d88d6e11e650b0a870` 查看本次修补前的状态。

@@ -428,9 +428,9 @@ void GuiRuntime::HandleServerControllerDisconnected(
                                           std::memory_order_relaxed);
 #endif
     if (!has_connected_controller) {
-      ++display_resolution_epoch_;
-      // Serialize recovery with privacy admission on a concurrent reconnect.
+      // 先登记异步隐私恢复，再发布断开代次，快速重连也不能越过交接。
       privacy_.Disconnected();
+      ++display_resolution_epoch_;
       if (managed_host_frontend_) privacy_.CaptureChanged(false);
     }
   }
