@@ -178,3 +178,34 @@ dev 安装版客户端编译、personal_updater_test、Slint smoke/popup 和 rep
 - `scripts/test_windows.ps1`：补充或适配自建更新常驻入口、复查保留与安装接力回归检查。
 - `progress.md`：追加本轮实施与验证记录。
 - 回滚点：`a27ee46761e60ab2673af476658c6b17bce441ab`。可用 `git switch -c rollback-c6 a27ee46761e60ab2673af476658c6b17bce441ab` 在独立分支恢复本轮之前的状态。
+
+## 2026-12-16 - Task: C7 原位安装事务、独立卸载与离线发布校验
+
+### What was done
+
+安装助手独占程序目录，修复脚本和卸载器纳入同一次替换；系统解锁 DLL 先独占检查和同卷备份，程序失败时恢复。服务查询异常中止，保留原禁用状态，恢复不完整时禁止重启。卸载由服务程序处理。发布器核对实包完整路径、内外版本及渠道，拒绝官方更新器。自用接力错误码 43 为初始化失败、44 为停服或等待失败、45 为文件失败；42 需修复服务，46 需手动启动 GUI。
+
+### Testing
+
+隔离 dev 编译助手、服务和客户端；NSIS 3.11 /PPO 和实包通过，7-Zip l/t 实测 $PLUGINSDIR/payload 布局。离线发布器单测 18/18 及开发安装包 dry-run 通过。nsis-dev 17 个隔离案例通过：真实文件操作，服务及系统路径替身，首次 SCM 异常零停服，禁用 4→4，六类文件故障旧 SHA 全等，无临时残留；额外 C++ 注册探针核错路径和策略。未操作真实系统服务或 DLL。
+
+### Notes
+
+- `apps/desktop/resources/windows/version_info.rcinc`：接入原位安装事务、独立卸载与离线发布校验的version_info逻辑。
+- `apps/desktop/scripts/windows/installer_languages.nsh`：接入原位安装事务、独立卸载与离线发布校验的installer_languages逻辑。
+- `apps/desktop/scripts/windows/nsis_script.nsi`：更新原位安装事务、独立卸载与离线发布校验相关的安装接力与回退。
+- `apps/desktop/scripts/windows/pkg.ps1`：更新原位安装事务、独立卸载与离线发布校验相关的安装清单与版本校验。
+- `apps/desktop/scripts/windows/pkg_x64.ps1`：接入原位安装事务、独立卸载与离线发布校验的pkg_x64逻辑。
+- `apps/desktop/src/platform/windows/installer/install_files.cpp`：更新原位安装事务、独立卸载与离线发布校验相关的安装目录事务。
+- `apps/desktop/src/platform/windows/service/main.cpp`：接入原位安装事务、独立卸载与离线发布校验的main逻辑。
+- `apps/desktop/src/platform/windows/service/service_host.cpp`：接入原位安装事务、独立卸载与离线发布校验的service_host逻辑。
+- `apps/desktop/src/platform/windows/service/service_host.h`：接入原位安装事务、独立卸载与离线发布校验的service_host逻辑。
+- `apps/desktop/src/platform/windows/service/session_helper_shared.h`：接入原位安装事务、独立卸载与离线发布校验的session_helper_shared逻辑。
+- `docs/UPDATER.md`：接入原位安装事务、独立卸载与离线发布校验的UPDATER逻辑。
+- `docs/Windows自用版同步与验收.md`：更新原位安装事务、独立卸载与离线发布校验相关的使用说明与验收条件。
+- `localization/catalog.json`：更新原位安装事务、独立卸载与离线发布校验相关的翻译目录与平台映射。
+- `scripts/publish_ota_release.ps1`：更新原位安装事务、独立卸载与离线发布校验相关的安装包清单与版本门禁。
+- `scripts/publish_ota_release.py`：更新原位安装事务、独立卸载与离线发布校验相关的安装包清单与版本门禁。
+- `scripts/test_publish_ota_release.py`：补充或适配原位安装事务、独立卸载与离线发布校验回归检查。
+- `progress.md`：追加本轮实施与验证记录。
+- 回滚点：`715cd9de7a1642d55c69a4f154c4fbf04a117976`。可用 `git switch -c rollback-c7 715cd9de7a1642d55c69a4f154c4fbf04a117976` 在独立分支恢复本轮之前的状态。

@@ -213,7 +213,7 @@ ServiceRegistrationState QueryCrossDeskServiceRegistration(
     DWORD* start_type = nullptr, bool* matches_binary = nullptr);
 // Shared by the installer and CrossDesk.exe --service-install. Returns a
 // Win32 exit code, including failures before the SCM is reached.
-int RunServiceInstallCommand(const std::wstring& binary_path);
+int RunServiceInstallCommand(const std::wstring& binary_path, bool preserve_disabled = false);
 // Both CLI entry points must hold the service and GUI leases during cleanup.
 int RunServicePurgeCommand(bool include_app_data);
 bool InstallCrossDeskService(const std::wstring& binary_path);

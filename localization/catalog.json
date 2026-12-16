@@ -18074,19 +18074,19 @@
       "tr": "Sırada",
       "he": "ממתין לשליחה"
     },
-    "安装程序将安装 CrossDesk，并准备 Amyuni 虚拟显示驱动和 VB-Audio 的 VB-CABLE 虚拟声卡。已有驱动将直接复用。\n\nVB-CABLE 是捐赠软件，欢迎在 www.vb-cable.com 支持作者或购买许可。": {
-      "zh-Hans": "安装程序将安装 CrossDesk，并准备 Amyuni 虚拟显示驱动和 VB-Audio 的 VB-CABLE 虚拟声卡。已有驱动将直接复用。\n\nVB-CABLE 是捐赠软件，欢迎在 www.vb-cable.com 支持作者或购买许可。",
-      "en": "Setup will install CrossDesk and prepare the Amyuni virtual display driver and VB-Audio’s VB-CABLE virtual audio device. Existing drivers will be reused.\n\nVB-CABLE is donationware. To donate or buy a license, visit www.vb-cable.com.",
-      "ru": "Установщик установит CrossDesk и подготовит драйвер виртуального дисплея Amyuni и виртуальную звуковую карту VB-CABLE от VB-Audio. Установленные драйверы будут использованы повторно.\n\nVB-CABLE распространяется за пожертвования. Поддержать автора или купить лицензию можно на www.vb-cable.com.",
-      "zh-Hant": "安裝程式將安裝 CrossDesk，並準備 Amyuni 虛擬顯示驅動程式和 VB-Audio 的 VB-CABLE 虛擬音效卡。將沿用現有的驅動程式。\n\nVB-CABLE 是捐贈軟體，歡迎至 www.vb-cable.com 支援作者或購買授權。",
-      "ja": "CrossDesk をインストールし、Amyuni 仮想ディスプレイドライバーと VB-Audio の VB-CABLE 仮想オーディオデバイスを準備します。既存のドライバーはそのまま使用します。\n\nVB-CABLE は寄付ウェアです。寄付やライセンスの購入は www.vb-cable.com から行えます。",
-      "ko": "CrossDesk를 설치하고 Amyuni 가상 디스플레이 드라이버와 VB-Audio의 VB-CABLE 가상 오디오 장치를 준비합니다. 이미 설치된 드라이버는 그대로 사용합니다.\n\nVB-CABLE은 기부 방식으로 제공됩니다. www.vb-cable.com에서 기부하거나 라이선스를 구매할 수 있습니다.",
-      "de": "Das Setup installiert CrossDesk und richtet den virtuellen Anzeigetreiber von Amyuni und das virtuelle Audiogerät VB-CABLE von VB-Audio ein. Vorhandene Treiber werden weiterverwendet.\n\nVB-CABLE ist Donationware. Auf www.vb-cable.com können Sie spenden oder eine Lizenz kaufen.",
-      "fr": "Le programme installe CrossDesk et prépare le pilote d’affichage virtuel Amyuni et le périphérique audio virtuel VB-CABLE de VB-Audio. Les pilotes déjà installés seront réutilisés.\n\nVB-CABLE est financé par des dons. Pour faire un don ou acheter une licence, consultez www.vb-cable.com.",
-      "es": "Se instalará CrossDesk y se prepararán el controlador de pantalla virtual Amyuni y el dispositivo de audio virtual VB-CABLE de VB-Audio. Se reutilizarán los controladores existentes.\n\nVB-CABLE se financia con donaciones. Puede donar o comprar una licencia en www.vb-cable.com.",
-      "pt-BR": "O instalador instalará o CrossDesk e preparará o driver de vídeo virtual da Amyuni e o dispositivo de áudio virtual VB-CABLE da VB-Audio. Os drivers existentes serão reutilizados.\n\nO VB-CABLE é mantido por doações. Para doar ou comprar uma licença, acesse www.vb-cable.com.",
-      "tr": "Kurulum, CrossDesk’i yükleyecek ve Amyuni sanal ekran sürücüsü ile VB-Audio’nun VB-CABLE sanal ses aygıtını hazırlayacak. Yüklü sürücüler yeniden kullanılacak.\n\nVB-CABLE bağışlarla desteklenir. Bağış yapmak veya lisans satın almak için www.vb-cable.com adresini ziyaret edin.",
-      "he": "תוכנית ההתקנה תתקין את CrossDesk ותכין את מנהל ההתקן של הצג הווירטואלי של Amyuni ואת התקן השמע הווירטואלי VB-CABLE של VB-Audio. מנהלי התקנים קיימים ישמשו גם בהתקנה זו.\n\n‏VB-CABLE נתמך בתרומות. לתרומה או לרכישת רישיון בקרו באתר www.vb-cable.com."
+    "安装程序将安装 CrossDesk，并准备 Amyuni 虚拟显示驱动和 VB-Audio 的 VB-CABLE 虚拟声卡。已有驱动将直接复用。": {
+      "zh-Hans": "安装程序将安装 CrossDesk，并准备 Amyuni 虚拟显示驱动和 VB-Audio 的 VB-CABLE 虚拟声卡。已有驱动将直接复用。",
+      "en": "Setup will install CrossDesk and prepare the Amyuni virtual display driver and VB-Audio’s VB-CABLE virtual audio device. Existing drivers will be reused.",
+      "ru": "Установщик установит CrossDesk и подготовит драйвер виртуального дисплея Amyuni и виртуальную звуковую карту VB-CABLE от VB-Audio. Установленные драйверы будут использованы повторно.",
+      "zh-Hant": "安裝程式將安裝 CrossDesk，並準備 Amyuni 虛擬顯示驅動程式和 VB-Audio 的 VB-CABLE 虛擬音效卡。將沿用現有的驅動程式。",
+      "ja": "CrossDesk をインストールし、Amyuni 仮想ディスプレイドライバーと VB-Audio の VB-CABLE 仮想オーディオデバイスを準備します。既存のドライバーはそのまま使用します。",
+      "ko": "CrossDesk를 설치하고 Amyuni 가상 디스플레이 드라이버와 VB-Audio의 VB-CABLE 가상 오디오 장치를 준비합니다. 이미 설치된 드라이버는 그대로 사용합니다.",
+      "de": "Das Setup installiert CrossDesk und richtet den virtuellen Anzeigetreiber von Amyuni und das virtuelle Audiogerät VB-CABLE von VB-Audio ein. Vorhandene Treiber werden weiterverwendet.",
+      "fr": "Le programme installe CrossDesk et prépare le pilote d’affichage virtuel Amyuni et le périphérique audio virtuel VB-CABLE de VB-Audio. Les pilotes déjà installés seront réutilisés.",
+      "es": "Se instalará CrossDesk y se prepararán el controlador de pantalla virtual Amyuni y el dispositivo de audio virtual VB-CABLE de VB-Audio. Se reutilizarán los controladores existentes.",
+      "pt-BR": "O instalador instalará o CrossDesk e preparará o driver de vídeo virtual da Amyuni e o dispositivo de áudio virtual VB-CABLE da VB-Audio. Os drivers existentes serão reutilizados.",
+      "tr": "Kurulum, CrossDesk’i yükleyecek ve Amyuni sanal ekran sürücüsü ile VB-Audio’nun VB-CABLE sanal ses aygıtını hazırlayacak. Yüklü sürücüler yeniden kullanılacak.",
+      "he": "תוכנית ההתקנה תתקין את CrossDesk ותכין את מנהל ההתקן של הצג הווירטואלי של Amyuni ואת התקן השמע הווירטואלי VB-CABLE של VB-Audio. מנהלי התקנים קיימים ישמשו גם בהתקנה זו."
     },
     "CrossDesk 需要 Windows 10 或更高版本。": {
       "zh-Hans": "CrossDesk 需要 Windows 10 或更高版本。",
@@ -22032,7 +22032,7 @@
     ]
   },
   "installer": {
-    "WelcomeDrivers": "安装程序将安装 CrossDesk，并准备 Amyuni 虚拟显示驱动和 VB-Audio 的 VB-CABLE 虚拟声卡。已有驱动将直接复用。\n\nVB-CABLE 是捐赠软件，欢迎在 www.vb-cable.com 支持作者或购买许可。",
+    "WelcomeDrivers": "安装程序将安装 CrossDesk，并准备 Amyuni 虚拟显示驱动和 VB-Audio 的 VB-CABLE 虚拟声卡。已有驱动将直接复用。",
     "WindowsVersion": "CrossDesk 需要 Windows 10 或更高版本。",
     "UseX86": "请在 32 位 Windows 上使用 CrossDesk x86 安装包。",
     "CloseToInstall": "CrossDesk 正在运行。是否关闭并继续安装？",

@@ -2838,7 +2838,7 @@ ServiceInstallResult RegisterService(const std::wstring& binary_path, DWORD star
   return {};
 }
 
-ServiceInstallResult InstallFromCommand(const std::wstring& binary_path) {
+ServiceInstallResult InstallFromCommand(const std::wstring& binary_path, bool preserve_disabled) {
   if (binary_path.empty()) return {ERROR_PATH_NOT_FOUND, "Locate service executable"};
   const std::filesystem::path service(binary_path);
   std::error_code ec;
@@ -2860,9 +2860,18 @@ ServiceInstallResult InstallFromCommand(const std::wstring& binary_path) {
     Sleep(100);
   }
 
-  const DWORD start_type = IsUnattendedEnabled() ? SERVICE_AUTO_START : SERVICE_DEMAND_START;
+  // 静默覆盖保留原禁用策略，注册新路径时不经过可启动的中间状态。
+  const DWORD start_type = IsUnattendedEnabled() ? SERVICE_AUTO_START :
+                           preserve_disabled ? SERVICE_DISABLED : SERVICE_DEMAND_START;
   for (;;) {
     const auto result = RegisterService(binary_path, start_type);
+    if (!result.error) {
+      DWORD actual = 0;
+      bool matches = false;
+      QueryCrossDeskServiceRegistration(binary_path, nullptr, &actual, &matches);
+      if (!matches || actual != start_type)
+        return {ERROR_INVALID_DATA, "Verify service registration"};
+    }
     if ((result.error != ERROR_SERVICE_MARKED_FOR_DELETE &&
          result.error != ERROR_SERVICE_DATABASE_LOCKED &&
          result.error != ERROR_SERVICE_EXISTS) || GetTickCount64() >= deadline) {
@@ -2874,7 +2883,7 @@ ServiceInstallResult InstallFromCommand(const std::wstring& binary_path) {
 
 }  // namespace
 
-int RunServiceInstallCommand(const std::wstring& binary_path) {
+int RunServiceInstallCommand(const std::wstring& binary_path, bool preserve_disabled) {
   // The installer captures console output even when the user log is unwritable.
   std::shared_ptr<spdlog::logger> logger;
   try {
@@ -2886,7 +2895,7 @@ int RunServiceInstallCommand(const std::wstring& binary_path) {
     std::cerr << "Cannot open service command log: " << error.what() << '\n';
   }
 
-  const auto result = InstallFromCommand(binary_path);
+  const auto result = InstallFromCommand(binary_path, preserve_disabled);
   if (result.error) {
     if (logger) logger->error("{} failed, error={}", result.step, result.error);
     else std::cerr << result.step << " failed, error=" << result.error << '\n';

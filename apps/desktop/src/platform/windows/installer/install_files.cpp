@@ -105,11 +105,15 @@ int Install(const fs::path& payload, const fs::path& root) {
   GUID id{};
   wchar_t uuid[40]{};
   if (FAILED(CoCreateGuid(&id)) || !StringFromGUID2(id, uuid, 40)) return kInstallFailed;
+  if (GetFileAttributesW(root.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT)
+    throw std::runtime_error("Invalid installation directory");
   const auto work = root / (std::wstring(L".crossdesk-update-") + uuid);
   std::vector<File> files;
   for (const auto& entry : fs::recursive_directory_iterator(payload)) {
     const auto relative = entry.path().lexically_relative(payload);
     const auto target = root / relative;
+    if (GetFileAttributesW(entry.path().c_str()) & FILE_ATTRIBUTE_REPARSE_POINT)
+      throw std::runtime_error("Invalid payload entry");
     if (entry.is_directory()) {
       fs::create_directory(target);
       if (GetFileAttributesW(target.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT)

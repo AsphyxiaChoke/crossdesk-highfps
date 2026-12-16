@@ -4,6 +4,10 @@
 #define CROSSDESK_VERSION_STRING "0.0.0"
 #endif
 
+#ifndef CROSSDESK_BUILD_ID_STRING
+#define CROSSDESK_BUILD_ID_STRING ""
+#endif
+
 #ifndef CROSSDESK_VERSION_NUMERIC
 #define CROSSDESK_VERSION_NUMERIC 0,0,0,0
 #endif
@@ -45,6 +49,7 @@ BEGIN
             VALUE "OriginalFilename", CROSSDESK_ORIGINAL_FILENAME "\0"
             VALUE "ProductName", "CrossDesk\0"
             VALUE "ProductVersion", CROSSDESK_VERSION_STRING "\0"
+            VALUE "SpecialBuild", CROSSDESK_BUILD_ID_STRING "\0"
         END
     END
     BLOCK "VarFileInfo"
