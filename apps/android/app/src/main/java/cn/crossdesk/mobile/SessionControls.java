@@ -29,7 +29,7 @@ final class SessionControls extends FrameLayout {
         void sendFile(); void saveFile(File file); void secureAttention();
         default void releasePhysicalKeys() { }
         default void toggleMicrophone() { }
-        default void togglePrivacy() { }
+        default void setPrivacyEnabled(boolean enabled) { }
     }
     private final MobileUi ui;
     private final Actions actions;
@@ -452,7 +452,7 @@ final class SessionControls extends FrameLayout {
                     L10n.tr(gameSession != null && gameSession.microphoneSharing ? "停止共享麦克风" :
                             gameSession != null && gameSession.microphonePending() ? "连接中…" : "共享麦克风"), L10n.tr("固定指针"), L10n.tr("翻转滚轮方向"), L10n.tr("跟随指针")};
             String[] icons={"keyboard","mouse","mouse","display","sliders","audio","folder","chart","clipboard","eye","gamepad","mouse","monitor_eye","rotate","settings","microphone","cursor_lock","invert_wheel","cursor_follow"};
-            Runnable[] clicks={()->{closeMenu();toggleKeyboard();},this::toggleMouse,actions::mouse,actions::display,()->openMenu("video"),actions::mute,()->openMenu("files"),()->openMenu("network"),actions::clipboard,actions::togglePrivacy,this::toggleGame,this::toggleNativeTouch,this::toggleViewOnly,
+            Runnable[] clicks={()->{closeMenu();toggleKeyboard();},this::toggleMouse,actions::mouse,actions::display,()->openMenu("video"),actions::mute,()->openMenu("files"),()->openMenu("network"),actions::clipboard,()->actions.setPrivacyEnabled(!privacy.active()),this::toggleGame,this::toggleNativeTouch,this::toggleViewOnly,
                     () -> { actions.setAutoRotate(!actions.autoRotate()); openMenu("controls"); },
                     () -> { closeMenu(); gamePad.setEditing(true); }, actions::toggleMicrophone,
                     () -> {

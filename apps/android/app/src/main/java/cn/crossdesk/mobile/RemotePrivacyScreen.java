@@ -4,6 +4,7 @@ import org.json.JSONObject;
 
 /** Host-confirmed privacy state; all access belongs to the main thread. */
 final class RemotePrivacyScreen {
+    static final long FRESH_MS = 5000;
     boolean desktopAvailable = true;
     boolean received, supported, inputBlockSupported, overlay, inputBlocked, remotePaused, pending;
     boolean unlockNotice;
@@ -19,21 +20,21 @@ final class RemotePrivacyScreen {
                 !"credential-ui".equals(stage) && !"secure-desktop".equals(stage);
     }
 
-    void receive(JSONObject message, long now) {
+    boolean receive(JSONObject message, long now, boolean canConfirmPending) {
         try {
-            if (message.getInt("type") != 10) return;
+            if (message.getInt("type") != 10) return false;
             JSONObject value = message.getJSONObject("privacy_status");
             int next = value.getInt("state");
             long rev = value.getLong("revision");
             if (next < 0 || next > 5 || rev < 0 || rev > 0xffffffffL ||
-                    received && (int)(rev - revision) < 0) return;
+                    received && (int)(rev - revision) < 0) return false;
             boolean support = value.getBoolean("supported"), cover = value.getBoolean("overlay_active");
             boolean paused = value.getBoolean("remote_paused");
-            if (next == 3 && (!support || !cover || paused)) return;
+            if (next == 3 && (!support || !cover || paused)) return false;
             boolean blockSupport = value.getBoolean("input_block_supported"), blocked = value.getBoolean("input_blocked");
             String detail = value.getString("reason");
             long unlock = value.has("local_unlock_revision") ? value.getLong("local_unlock_revision") : 0;
-            if (unlock < 0 || unlock > 0xffffffffL) return;
+            if (unlock < 0 || unlock > 0xffffffffL) return false;
             boolean locallyUnlocked = received && (int)(unlock - localUnlockRevision) > 0;
             if (locallyUnlocked) unlockNotice = true;
             if (next == 3) unlockNotice = false;
@@ -49,11 +50,12 @@ final class RemotePrivacyScreen {
             state = next; revision = rev; supported = support; overlay = cover; remotePaused = paused;
             inputBlockSupported = blockSupport; inputBlocked = blocked; reason = detail;
             received = true; receivedAt = now; failure = "";
-            if (pending && (int)(revision - requestRevision) > 0 && state != 2 && state != 4) pending = false;
-        } catch (org.json.JSONException ignored) { }
+            if (canConfirmPending && pending && (int)(revision - requestRevision) > 0 && state != 2 && state != 4) pending = false;
+            return true;
+        } catch (org.json.JSONException ignored) { return false; }
     }
     boolean active() { return overlay || remotePaused || state == 2 || state == 3 || state == 4; }
-    boolean fresh(long now) { return received && now - receivedAt <= 5000; }
+    boolean fresh(long now) { return received && now - receivedAt <= FRESH_MS; }
     boolean enabled(long now) { return fresh(now) && state == 3 && overlay && !remotePaused; }
     String buttonTitle(long now) {
         if (enabled(now)) return L10n.tr("隐私屏已开启");

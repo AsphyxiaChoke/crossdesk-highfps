@@ -25,6 +25,10 @@ final class RemoteOrientation {
                 .putBoolean(LOCKED_LANDSCAPE, lockedLandscape(global, global));
     }
 
+    static void clearDefaults(SharedPreferences.Editor profile) {
+        profile.remove(AUTO_ROTATE).remove(LOCKED_LANDSCAPE);
+    }
+
     private static boolean isLandscape(Activity activity) {
         return activity.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
     }
