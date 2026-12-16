@@ -319,3 +319,20 @@ dev 安装版客户端编译、personal_updater_test、Slint smoke/popup 和 rep
 - `docs/Windows自用版同步与验收.md`：补充 A-M01 的使用与验收条件。
 - `progress.md`：追加本轮复验与回滚记录。
 - 回滚点：`691e8c95e7d02a80a495951111defaed9e6d7cd0`，可执行 `git switch -c rollback-a-m01 691e8c95e7d02a80a495951111defaed9e6d7cd0` 查看本次修补前的状态。
+
+## 2026-12-16 - Task: A-M02 粘贴回执等待期间即时响应游戏退出键
+
+### What was done
+
+Windows 等待粘贴回执时，Ctrl+Alt+Enter 按当前已按键及队列中的修饰键变化立即退出；普通 Enter 与小键盘 Enter 分开消费连发和抬起。已排队的普通 Enter 按原顺序回放。
+
+### Testing
+
+隔离 r1/probe/final-probes/c3/run.log：普通及扩展 Enter × 点击和滚轮，4/4 回执前停捕获并仅记一次关闭；额外点击、滚轮、dx=11 均为 0。已按住按钮配对释放、先前普通 Enter 与 Esc、已排队 Ctrl 抬起、Shift/Win 排除、被动结束及隐私切换均通过。
+
+### Notes
+
+- `apps/desktop/src/gui/features/input/keyboard_controller.cpp`：在粘贴队列前判定本地退出，已判定的普通 Enter 回放时不再判定。
+- `docs/Windows自用版同步与验收.md`：补充 A-M02 的使用与验收条件。
+- `progress.md`：追加本轮复验与回滚记录。
+- 回滚点：`25a8360e960346e934b8899d70761b2d5470dde2`，可执行 `git switch -c rollback-a-m02 25a8360e960346e934b8899d70761b2d5470dde2` 查看本次修补前的状态。

@@ -365,6 +365,28 @@ int KeyboardController::SendKeyCommand(int key_code, bool is_down,
                                        bool preserve_metadata) {
   KeyboardInput input{key_code, is_down, scan_code, extended, preserve_metadata};
   if (!paste_queue_.empty()) {
+#ifdef _WIN32
+    if (key_code == kVkReturn) {
+      // 本地退出不能等远端粘贴回执。叠加尚未发送的按键，但不推进远端心跳状态。
+      PressedKeys held;
+      {
+        std::lock_guard lock(pressed_keys_mutex_);
+        held = pressed_keys_;
+      }
+      for (const auto& queued : paste_queue_) {
+        const auto* event = std::get_if<CapturedKeyboardQueue::Event>(&queued);
+        if (!event) continue;
+        auto key = event->key;
+        if (!IsKeyboardModifier(key.key_code) && key.key_code != kVkReturn) continue;
+        if (!key.scan_code && !key.preserve_metadata)
+          PopulateWindowsKeyMetadataFromVk(key.key_code, &key.scan_code, &key.extended);
+        const auto vk = NormalizeWindowsModifierVk(key.key_code, key.scan_code, key.extended);
+        UpdatePressedKey(held, {vk, key.scan_code, key.extended}, key.is_down);
+      }
+      if (HandleGameModeEnter(input, consumed_game_enter_, held, pressed_keys_mutex_, exit_game_mode_))
+        return 0;
+    }
+#endif
     QueueAfterPaste(CapturedKeyboardQueue::Event{input, {}});
     return 0;
   }
@@ -504,6 +526,14 @@ void KeyboardController::FlushPendingPaste() {
   queued.pop_front();
   for (const auto& event : queued) {
     if (const auto* key_event = std::get_if<CapturedKeyboardQueue::Event>(&event)) {
+#ifdef _WIN32
+      // 入队时已按当时的组合键判定过 Enter，回放不能误用后一次捕获的退出状态。
+      if (key_event->key.key_code == kVkReturn) {
+        if (paste_queue_.empty()) ForwardKey(key_event->key);
+        else QueueAfterPaste(*key_event);
+        continue;
+      }
+#endif
       SendCapturedEvent(*key_event);
     } else {
       ReplayPointer(std::get<DeferredPointer>(event));
