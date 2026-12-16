@@ -817,12 +817,17 @@ InputOutcome GuiRuntime::ApplyRemoteInput(const std::string& remote_id,
   }
 
   int display = remote_action.mouse_display;
-  if (remote_action.type == ControlType::touch_frame ||
-      (remote_action.type == ControlType::mouse && display < 0)) {
+  if (remote_action.type == ControlType::touch_frame || remote_action.type == ControlType::mouse) {
     std::shared_lock lock(connection_status_mutex_);
     const auto it = controller_displays_.find(remote_id);
     if (it == controller_displays_.end()) return InputOutcome::ignored;
-    display = it->second.main_slot;
+    if (remote_action.type == ControlType::touch_frame || display < 0) {
+      display = it->second.main_slot;
+    } else if (!remote_action.m.relative && !IsMouseButtonUp(remote_action.m.flag) &&
+               !it->second.Wants(display)) {
+      // 关窗可先于队列执行。丢弃失效定位，抬起仍由原按钮归属校验。
+      return InputOutcome::ignored;
+    }
   }
   if (remote_action.type == ControlType::touch_frame)
     return devices_.ApplyTouch(remote_id, remote_action, display);

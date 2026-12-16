@@ -265,3 +265,20 @@ dev 安装版客户端编译、personal_updater_test、Slint smoke/popup 和 rep
 - `docs/Windows自用版同步与验收.md`：补充 3AB-01 的使用与验收条件。
 - `progress.md`：追加本轮复验与回滚记录。
 - 回滚点：`2fe9916857ca89e980079d7ceec0d9eb0e6c2e78`，可执行 `git switch -c rollback-3ab-01 2fe9916857ca89e980079d7ceec0d9eb0e6c2e78` 查看本次修补前的状态。
+
+## 2026-12-16 - Task: 3AB-02 执行绝对定位前复核当前屏幕订阅
+
+### What was done
+
+带屏号的绝对定位按执行时的控制者订阅裁决，已关闭分窗的旧定位直接丢弃。无屏号输入仍走本人主屏，鼠标抬起沿用按钮归属校验。
+
+### Testing
+
+隔离 r1/probe/final-probes/routing/run.log：真实派发队列中关窗前排队、退订后执行的定位 20/20 丢弃，均未改投其他屏；屏 1 仅剩 B，A 下一次默认定位为屏 0。
+
+### Notes
+
+- `apps/desktop/src/gui/runtime/peer_data_callbacks.cpp`：实际派发前以当前控制者的 Wants 校验显式目标。
+- `docs/Windows自用版同步与验收.md`：补充 3AB-02 的使用与验收条件。
+- `progress.md`：追加本轮复验与回滚记录。
+- 回滚点：`e124b6551ab77646bd57960278990a5c30a4717b`，可执行 `git switch -c rollback-3ab-02 e124b6551ab77646bd57960278990a5c30a4717b` 查看本次修补前的状态。
