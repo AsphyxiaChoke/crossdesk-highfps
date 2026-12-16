@@ -1,12 +1,12 @@
 # CrossDesk Android
 
-[下载安装](../../README_ZH.md#android) · [使用指南](../../docs/USER_GUIDE.md#android) · [源码构建](#构建) · [签名与发布](#release-签名)
+[下载安装](../../docs/安卓自用版构建与交付.md#下载与复验) · [使用指南](../../docs/USER_GUIDE.md#android) · [源码构建](#构建) · [签名与发布](#release-签名)
 
 原生 Android 控制端，使用 Java 界面、JNI 和 MiniRTC，与桌面端使用相同的信令、ICE、SRTP 和输入协议。没有 WebView。支持 Android 8.0（API 26）及以上的 arm64 手机和平板。桌面、Android、iOS 和 HarmonyOS 共用客户端发布版本，各移动平台构建号独立；可在仓库根目录执行 `python3 scripts/version.py show client` 查看，使用 `set client <版本>` 同步修改，详见[组件版本管理](../../docs/VERSIONING.md)。
 
 ## 安装与连接
 
-从 [官网](https://www.crossdesk.cn/) 或 [GitHub Releases](https://github.com/kunkundi/crossdesk/releases) 下载已签名 APK。打开应用并完成联网授权后，输入电脑端的 9 位 ID 和密码。构建自己的安装包时，按下方的工具链、构建和签名步骤操作。
+从 [个人版正式制品](../../docs/安卓自用版构建与交付.md#下载与复验) 下载与 b10 正式包同签名的 arm64 APK；已安装个人版也可在「设置 → 关于」检查更新。打开应用并完成联网授权后，输入电脑端的 9 位 ID 和密码。
 
 手机与电脑的网络互通时，也可在首页粘贴电脑显示的 `IP:端口`，输入电脑的 **IP 直连密码**。进入会话后，悬浮菜单中的 **原生触控** 可将多指手势交给支持触摸输入的电脑。见 [IP 直连](../../docs/USER_GUIDE.md#lan-direct) 和 [触控方式](../../docs/USER_GUIDE.md#mobile-input)。
 
@@ -75,25 +75,24 @@
 - 可拖动的悬浮控制球、三列控制菜单；默认使用系统输入法，保留候选词、纠错和听写，确认文字后直接输入远端。电脑键盘固定底部，分“字母数字 / 符号功能”两页，共用末两行布局，按系统键盘高度适配横竖屏；统一切换、收起按钮和 Android 键盘触感反馈。
 - 远端画面出现时，右下角默认显示 140 × 68 dp 的虚拟鼠标。拖动顶边可单独摆放按键面板。相对模式下轻点画面或按虚拟左键，会在箭头尖端左击。绝对模式下轻点画面会点击手指所在位置。按虚拟右键可在同一位置右击。在「鼠标控制」中开启「跟随指针」后，指针与按键面板一起移动，箭头尖端始终位于面板左上方。面板碰到屏幕边缘或键盘后，继续拖动顶边即可平移画面，让指针对准桌面四角。「跟随指针」与「固定指针」互斥，两者都关闭后恢复面板的手动位置。开启「固定虚拟鼠标指针」后，桌面初始居中，按键面板固定在右下区域并与底边留出间距，指针位于面板外部上方靠左的位置，单指拖动远端桌面即可将目标移到箭头尖端。在悬浮菜单中可收起或展开鼠标，松开后同一会话内再展开会保留位置。普通模式下，悬浮菜单与设置页「鼠标控制」里的「虚拟鼠标」共用显隐设置，切换相对或绝对鼠标、重新连接或重启应用都会保留选择。游戏模式单独保存显隐。画中画和等待首帧时会暂时隐藏面板。按住左键或右键后，同一根手指拖动即可拖拽，滑出按键范围仍继续，松开结束；也支持另一指在画面上移动光标。采用无文字的扁平分体按键，中间滚轮外观为 18 × 30 dp，三键均保留 44 × 44 dp 触控范围，通过留白分隔。无阴影、凹凸或按压位移，按压仅变色。轻点滚轮可单击中键。按住滚轮约 350 毫秒再移动手指，即可按住中键拖动，松手结束。直接上下滑动时，等色横条随手指上下循环移动，松手停止；上下滑动可超出按键范围，在画面放大后仍控制远端滚动。切换模式、显示器、进入后台或取消触摸会释放按键。状态菜单按内容高度完整展开，只有安全区域空间不足时才滚动。
 - 悬浮菜单提供“隐私屏”直接开关，无需进入详情页；按钮按电脑确认的状态显示“隐私屏已开启”或“隐私屏已关闭”，开启与关闭使用相同配色，正常切换不显示额外文字，仅在异常时显示提示。开启时与桌面端一致屏蔽电脑本地键鼠；声明控制能力后可使用电脑的连接时自动开启设置。状态超过 5 秒未更新时停止显示成功，指令 15 秒未确认时提示超时；后台保活与画中画恢复沿用同一会话状态。
+- 在设备的「会话设置」中可打开、关闭或清除「连接后自动开启隐私屏」。该偏好按服务器和设备保存；悬浮菜单的开关只控制当前会话。重新连接时，只有电脑支持隐私屏、已报告关闭且交互桌面可用，应用才尝试开启一次，使用电脑配置的保护模式。关闭或清除该偏好不会关闭电脑已有的保护。
 - 隐私保护无法确认时，远控画面会提示现场可能看到你的操作。电脑报告异常并确认遮罩已退出后，提示显示“当前屏幕未受保护”。收起提示后仍可在悬浮菜单查看失败原因，点击隐私屏按钮即可重试。
 - 悬浮控制栏的“文件传输”支持多选发送、浏览电脑目录并下载文件、查看逐项进度及保存收到的文件。
 - 设备身份与选择保存的连接密码使用 Android Keystore / AES-GCM 加密；首次联网需同意。远程会话在切换应用时自动使用系统画中画，不可用时自动使用通知保活。
-- 与 iOS 一致的首页卡片、顶部状态/公告/设置入口、密码弹层及分组设置页；最近连接按服务器隔离，长按可删除记录及密码。
-- 平板首页支持横竖屏和分屏，按当前可用宽度自动适配：900 dp 起连接与最近连接并排，较窄窗口纵向排列；最近连接随宽度显示 1–4 列，手机常规宽度仍为两列。首页最大宽度为 1200 dp，设置、公告及阅读页最大宽度为 720 dp，宽窗口中的密码和隐私弹窗居中限宽。旋转或调整分屏直接重排现有页面，保留输入、设置编辑和当前会话；手机全屏首页保持竖屏。
-- 页面转场沿用 iOS 的交互方式：设置、隐私、关于及公告页面进入时从右滑入，返回时反向滑出，背景页面轻微跟随；进入和退出远程会话使用 0.2 秒淡入淡出。遵循 Android 系统动画开关及速度设置。
+- 与 iOS 一致的首页卡片、顶部状态与设置入口、密码弹层及分组设置页；最近连接按服务器隔离，长按可删除记录及密码。
+- 平板首页支持横竖屏和分屏，按当前可用宽度自动适配：900 dp 起连接与最近连接并排，较窄窗口纵向排列；最近连接随宽度显示 1–4 列，手机常规宽度仍为两列。首页最大宽度为 1200 dp，设置及阅读页最大宽度为 720 dp，宽窗口中的密码和隐私弹窗居中限宽。旋转或调整分屏直接重排现有页面，保留输入、设置编辑和当前会话；手机全屏首页保持竖屏。
+- 页面转场沿用 iOS 的交互方式：设置、隐私及关于页面进入时从右滑入，返回时反向滑出，背景页面轻微跟随；进入和退出远程会话使用 0.2 秒淡入淡出。遵循 Android 系统动画开关及速度设置。
 - 设置页的鼠标控制、画面偏好，以及悬浮控制栏的画质、帧率和画面偏好使用 0.2 秒的选中底块滑动动画；连续点击从当前位置转向，电脑端拒绝或超时后平滑回退，系统关闭动画时直接切换。
-- 通知公告与 iOS 共用信令协议，支持未读角标、分页、下拉刷新、更新推送、详情和网页链接；已读及删除状态按服务器、本机身份和公告版本保存在本机。
-- 连接建立并收到对端信息后，按 iOS 相同的版本号及补丁规则检查桌面端版本；旧版本弹出“升级提示”，点击“知道了”继续控制。每次连接最多检查、提醒一次；缺失或无效版本按旧版提醒，检查失败不打断连接。仅获取公共 HTTPS 版本元数据，不上传对端身份或版本；未授权不请求，断开及进入后台取消检查并忽略过期回复。
 - 可选保存远程画面预览：默认关闭，经确认开启后，从下一次连接起保存一张 640×360 预览，用于最近连接卡片。支持清除预览，关闭选项或撤回授权会清除已有图片。
 - “关于 CrossDesk”对齐 iOS 的版本、软件许可、开源组件及源码与构建说明页面，包含 OpenFEC 告知、组件详情和可离线选择复制的完整许可；版本号读取当前 APK，构建时记录应用与 MiniRTC 的基础版本。
 
 当前不包含安卓被控端或 iOS 全部附加功能。硬件能力取决于设备和编码格式，软件回退时高分辨率或高帧率可能增加功耗；可通过悬浮菜单的画面设置降低画质或采集帧率。暂只构建 `arm64-v8a`，不支持 x86 模拟器或 32 位设备。
 
-## 本机更新提示
+## 自用版更新
 
-完成联网授权后，每次启动或从后台返回时检查一次公共版本文件，前台远程连接结束后再检查一次；同时触发时复用正在进行的请求。不进行周期性检查或自动重试，失败时保留已发现的新版本提示，等待下一次触发或手动检查；进入后台或撤回授权时取消请求并忽略过期回复。
+同意联网后，每次启动应用进程至多静默检查一次，也可在「设置 → 关于」手动检查。客户端只读取自建 HTTPS 源 `https://8.138.201.116/crossdesk-releases/version.json` 中的顶层 `android_arm64`，按 Android `version_code` 判断升级，拒绝缺少安装序号的清单。首页设置及「关于」显示新版本红点；用户可从「关于」开始下载。
 
-本机只读取 `downloads.android-arm64`，复用 PC 端的版本号及补丁比较规则；仅构建日期变化不提示升级，平台版本字段缺失按检查失败处理。发现新版本后，首页设置按钮右上角显示红底白色感叹号角标，大小和位置与通知角标一致，设置页“关于”显示“新版本”文字和红点；“关于”展示新版本号、官网更新入口，并提供“检查更新”。该功能独立于被控电脑的版本升级提示。
+APK 下载到应用私有缓存，必须通过 SHA-256、包名、版本和签名证书检查。通过后使用私有文件提供器向 Android 系统安装器授权，由用户确认覆盖安装。撤回联网授权会取消请求、删除更新包和未完成文件，并撤销安装器对缓存 URI 的临时读权限。个人版构建及交付见[安卓自用版构建与交付](../../docs/安卓自用版构建与交付.md)。
 
 ## 构建
 
@@ -117,7 +116,7 @@ export ANDROID_HOME="$HOME/Library/Android/sdk"
 export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 # 使用 PATH 中的 Xmake（最低 3.1.1），或通过 XMAKE_BIN 指定其他可执行文件。
 cd apps/android
-./gradlew :app:assembleDebug
+./gradlew -PcrossdeskPersonalEdition=true :app:assembleDebug
 ```
 
 也可用 Android Studio 打开 `apps/android`。在 SDK Manager 安装上述版本；SDK 位置可由 IDE 写入被忽略的 `local.properties`。Xmake 不在 IDE 的 PATH 中时，启动 IDE 前设置 `XMAKE_BIN`。
@@ -128,7 +127,7 @@ cd apps/android
 "$ANDROID_HOME/platform-tools/adb" install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Release 构建使用 `./gradlew :app:assembleRelease`，默认输出未签名 APK；发行前需配置自己的签名。Debug APK 也使用优化后的 Release 原生库，以保证软件解码性能。
+个人版 Release 构建使用 `./gradlew -PcrossdeskPersonalEdition=true :app:assembleRelease`，默认输出未签名 APK；正式交付沿用 b10 的签名证书。不传个人参数时构建官方包名 `cn.crossdesk.mobile`。Debug APK 也使用优化后的 Release 原生库，以保证软件解码性能。
 
 首次构建会下载并从源码编译依赖，耗时取决于网络。后续编译复用缓存。Android 直接编译 `deps/submodules/minirtc` 中的源码；构建产物和依赖缓存位于 `.native/`，Xmake 工程配置位于 `native/.xmake/`，与桌面和 iOS 分开保存：
 
@@ -144,65 +143,7 @@ Release 构建使用 `./gradlew :app:assembleRelease`，默认输出未签名 AP
 
 ## GitHub Actions
 
-[`Build Android`](../../.github/workflows/build-android.yml) 可在 Actions 页面单独手动运行；修改 Android、MiniRTC、共享协议或许可证资料的 Pull Request 也会触发。仓库原有的 [`Build and Release`](../../.github/workflows/build.yml) 在分支推送、标签推送及手动运行时调用同一工作流，`v` 标签发布会等待安卓构建及签名成功，并将已签名 Release APK 加入 GitHub Release 和现有下载服务器的产物集合。推送主仓库前，先确保它引用的 MiniRTC 提交已推送到子模块远程仓库，否则 CI 无法完成检出。
-
-单独发布使用 [`Release Mobile`](../../.github/workflows/release-mobile.yml)。先在仓库根目录运行 `python3 scripts/version.py set client <版本>` 同步全部客户端版本及各移动端构建号，检查并提交改动，再为该提交创建 `android-v<versionName>-YYYYMMDD` 标签，例如：
-
-```sh
-git tag android-v1.7.6-20261112
-git push origin android-v1.7.6-20261112
-```
-
-该标签只触发安卓构建，使用固定发布密钥签名并验证 Release APK 后，再发布到独立的 GitHub Release 和现有下载服务器。签名失败或缺少签名 Secrets 时停止发布，不回退到未签名 APK。标签版本必须与应用版本一致，日期必须有效。重试发布时，在 Actions 页面手动运行 `Release Mobile`，将已有标签填入 `source_tag`；即使从其他分支触发，也会检出该标签的源码。APK 的源码资料记录安卓标签及准确的应用、MiniRTC 提交。
-
-移动端独立发布保留桌面 `latest` 标签和 GitHub 的最新 Release 选择。APK 上传完成后，将服务器下载地址合并到共享 `https://version.crossdesk.cn/version.json` 的 `downloads.android-arm64`，并在该下载项中记录安卓版本和发布日期；保留顶层桌面版本信息和其他平台的下载项。下载服务器上传保留其他平台文件，复用仓库已有的 `SERVER_HOST`、`SERVER_USER`、`SERVER_KEY` Secrets。普通桌面版本标签仍通过 `Build and Release` 发布全部平台并更新各平台下载项；所有发布任务更新版本文件时使用同一队列。单独运行 `Build Android` 仍只上传 Actions 构建产物。
-
-已有 Release 需要补传服务器或刷新下载信息时，可手动运行 `Update version.json from Release` 并填写已有 `source_tag`，无需重新构建。
-
-工作流使用 Ubuntu 24.04、JDK 17、Python 3.13、SDK 36.1、Build Tools 36.0.0、NDK r28c，并使用最低支持的 Xmake 3.1.1 验证构建；本地允许使用更新的 Xmake。Gradle 使用工程内的 Wrapper，原生构建器沿用 PC 端的 Xmake 仓库选择方式。SDK/NDK 使用独立目录缓存，按宿主系统、架构和工具链版本区分；命中缓存时跳过 SDK 安装，未命中时在安装完成后立即保存，即使后续 APK 构建失败，下次也可复用。Xmake 可执行环境和 pip 下载也有各自的缓存；Ubuntu 系统工具只安装缺失项。
-
-Gradle 缓存与 Android 原生依赖缓存分别管理；原生缓存按宿主架构、构建脚本及 MiniRTC 配方区分，不复用桌面或 iOS 的配置和目标文件。GitHub 托管 runner 每次启动仍是新环境；第一次运行或缓存失效时需要安装。不同分支和标签可读取默认分支的缓存，因此建议先在默认分支运行一次 `Build Android` 预热，再创建发布标签。
-
-CI 构建和打包 Debug、Release APK，校验包名、`versionName` / `versionCode`、arm64 ABI、16 KB ELF / ZIP 对齐、隐私政策、源码信息、随包构建说明及 Debug 签名。单元测试、本机 C++ 协议与画面队列测试、Lint 和设备测试按需在本地执行，设备测试使用下方流程在 arm64 手机或模拟器上运行。
-
-统一 `v*` 发布将版本和可选热修复编号写入 APK 的 `versionName`，供应用展示版本和检查更新。产物文件名另含构建日期。例如，`v1.6.1-20261010` 对应包内版本 `1.6.1`，`v1.6.1-2-20261010` 对应 `1.6.1-2`。分支构建和独立 `android-v*` 发布使用 `gradle.properties` 中的版本，独立发布会检查标签与配置一致。构建日期采用上海时区；带日期的版本标签沿用标签中的日期，与 iOS 一致。Actions 提供：
-
-- `crossdesk-android-arm64-<版本>.apk`：已签名 Release APK，独立安卓发布和全平台标签发布收集此 APK，可直接安装。
-- `crossdesk-android-arm64-unsigned-<版本>.apk`：构建工作流的中间产物，也可用于自行签名和验证修改后的构建。
-- `crossdesk-android-arm64-debug-<版本>.apk`：可安装的调试应用，保留 14 天。
-
-Debug APK 使用每次运行的临时调试证书，可能无法覆盖手机上已有的其他签名版本；卸载原应用会清除本机连接记录和密码。需要持续覆盖升级时，应使用同一私钥签名 Release APK，并在每次发布新版本（含统一发布及热修复）时递增 `gradle.properties` 中的 `crossdeskVersionCode`。该安装升级序号独立于显示版本，不从日期或 CI 运行编号推算。未签名 APK 已完成对齐，可通过 SDK 的 `apksigner sign --ks <自己的密钥库> --out <已签名.apk> <未签名.apk>` 签名，再用 `apksigner verify` 检查。
-
-### Release 签名
-
-[`Sign Android Release`](../../.github/workflows/sign-android.yml) 在独立 job 中签名，不检出或执行应用源码。构建 job 和 Pull Request 构建不接收发布密钥。签名 job 使用 Build Tools 36.0.0，先执行 `zipalign -P 16`，再通过环境变量向 `apksigner` 提供密码，验证签名和 16 KB 对齐后上传已签名 APK。临时密钥库在步骤结束时清理，产物中不包含密钥或密码。
-
-首次发布前，在仓库 Settings → Secrets and variables → Actions 配置：
-
-| Secret | 内容 |
-| --- | --- |
-| `ANDROID_KEYSTORE_BASE64` | 发布密钥库文件的 Base64 内容 |
-| `ANDROID_KEYSTORE_PASSWORD` | 密钥库密码 |
-| `ANDROID_KEY_ALIAS` | 发布私钥的 alias |
-| `ANDROID_KEY_PASSWORD` | 发布私钥密码 |
-
-APK 签名不需要 Google Play 开发者账号。若没有已有发布密钥，可使用 JDK 的 `keytool` 创建一次，密钥库保存在工程之外，并备份密钥和密码：
-
-```sh
-keytool -genkeypair -storetype PKCS12 -keystore /path/outside/repo/crossdesk-release.p12 \
-  -alias crossdesk-release -keyalg RSA -keysize 4096 -validity 10000
-```
-
-PKCS12 使用同一个密钥库和私钥密码，将它配置到两个密码 Secrets。可用 `gh secret set` 从标准输入写入 Secrets，避免把密码放进命令行参数。macOS 上传密钥库示例：
-
-```sh
-base64 -i /path/outside/repo/crossdesk-release.p12 | gh secret set ANDROID_KEYSTORE_BASE64 --repo kunkundi/crossdesk
-gh secret set ANDROID_KEYSTORE_PASSWORD --repo kunkundi/crossdesk
-gh secret set ANDROID_KEY_ALIAS --repo kunkundi/crossdesk
-gh secret set ANDROID_KEY_PASSWORD --repo kunkundi/crossdesk
-```
-
-后续版本沿用这些 Secrets，不能在每次构建时生成新密钥，也不能将密钥或密码提交到 Git。已有未签名安卓 Release 可单独运行 `Sign Android Release` 并填写其 `source_tag`，无需重新构建；该手动任务只上传已签名 Actions 产物，不修改已发布 Release。普通发布流程会自动签名、上传下载服务器，并将 `downloads.android-arm64` 指向已签名 APK。旧 Release 同时保留已签名和未签名 APK 时，版本文件优先选择相同版本的已签名文件。
+Android 个人版使用 [`Build Android Personal APK`](../../.github/workflows/build-android-personal.yml)。发布分支推送命中路径过滤时会触发正式构建和签名；在 GitHub 网页或 CLI 手动选择 release 或 debug 之前，发布协调者需先在默认分支 `main` 登记工作流。签名必须匹配 b10 的正式证书。正式制品包含 APK 及 SHA-256。详细流程见[安卓自用版构建与交付](../../docs/安卓自用版构建与交付.md)。
 
 ## 使用与连接安全
 
@@ -216,7 +157,7 @@ gh secret set ANDROID_KEY_PASSWORD --repo kunkundi/crossdesk
 
 身份按主机名和端口分开保存，备份与设备迁移不包含应用数据。密码不写入连接记录，仅在明确开启“保存密码”后写入独立加密存储；未开启时仅用于当前会话。连接成功通知只处理一次，重复的传输就绪回调不会再次保存密码或重建会话页面；密码存储拒绝空值覆盖。旧版本已被空值覆盖的密码无法恢复，遇到此记录时会提示重新输入一次，并保留“保存密码”开启状态。由于 MiniRTC 的诊断日志包含登录身份，Android 桥接层关闭其会话日志。身份存储损坏会显示错误，不会静默重新注册。
 
-在 **悬浮菜单 → 剪贴板** 中开启 **双向自动同步文本剪贴板**，在其他应用复制后回到 CrossDesk，即可在远端粘贴。在前台远控时，远端新复制的文本也会写入本机剪贴板。自动同步跳过标记为敏感的内容，默认关闭，切换到仅观看或断开时关闭。也可以手动点 **从本机粘贴 → 发送文本**，再点 **粘贴到远端**，或点 **复制到本机** 取回远端文本。每次最多传输 128 KiB 的 UTF-8 文本。
+在 **悬浮菜单 → 剪贴板** 中开启 **双向自动同步文本剪贴板**，在其他应用复制后回到 CrossDesk，即可在远端粘贴。在前台远控时，远端新复制的文本也会写入本机剪贴板。自动同步默认关闭，开启前已复制的文本不会自动发送。同步跳过标记为敏感的内容，失去焦点、进入后台或画中画时暂停。切换到仅观看或断开时关闭；自动回退到中继后需在新会话中重新开启。也可以手动点 **从本机粘贴 → 发送文本**，再点 **粘贴到远端**，或点 **复制到本机** 取回远端文本。每次最多传输 128 KiB 的 UTF-8 文本。
 
 电脑键盘的修饰键在本地选中，仅应用于下一个按键，发送后自动复位；连接 Windows 时，点 Win 打开或收起远端开始菜单，点 Win+ 再点字母可发送组合键，例如 Win+R。其他远端保留 Cmd / Super 修饰键。系统键盘通过 `supports_text_input` 检测远端能力，支持 UTF-8 的 Windows 和 macOS 被控端可直接输入中文、表情和听写文本；其他端或旧版使用 ASCII 按键回退，不支持的文本会提示使用剪贴板，不会先删除远端内容。输入法尚未确认的组字不会发送，自动纠错仅替换已发送文本的变化后缀；点击远端、收起、切换键盘或进入后台会清除本地输入上下文。
 
@@ -228,7 +169,7 @@ Windows 文本输入使用 Unicode 键盘事件，无需切换电脑输入法或
 
 接收完成后可以逐份保存，保存失败可以重试。多个同名文件有各自的进度和保存入口，缓存互不覆盖。只收到一个文件时，可直接在操作面板保存。传输沿用桌面端的 `file` / `file_feedback` 协议，支持空文件和中文文件名。发送以 64 KiB 分块，最多保留 1 MiB 未确认数据，30 秒没有有效进展则报告失败。接收时校验大小和完整字节范围，允许跨线程回调乱序。
 
-选取或保存文件期间保留会话并暂时禁用自动画中画，取消选择不会断开；停留超过 5 分钟且应用仍不在前台时结束会话。发送副本和收到的文件暂存于应用私有缓存，结束会话后清除，需要保留的接收文件应在断开前导出；不申请全盘存储权限。
+选取或保存文件期间保留会话并暂时禁用自动画中画，取消选择不会断开；停留超过 5 分钟且应用仍不在前台时结束原会话。若期间已换成新的中继连接，旧选择结果和超时均不会影响新连接。发送副本和收到的文件暂存于应用私有缓存，结束会话后清除，需要保留的接收文件应在断开前导出；不申请全盘存储权限。
 
 ## 后台连接与画中画
 
@@ -262,27 +203,34 @@ Android 版本满足要求不代表固件提供画中画，部分低内存模式
 
 “清除预览图”保留连接记录、密码和开关状态，下一次连接仍可保存新的预览。关闭保存选项或撤回联网授权会关闭保存并清除全部预览。清除时立即使未完成的截图和读取请求失效，删除与保存共用串行队列，防止已清除的图片被旧截图重新写回；清除失败会显示提示，可再次重试。
 
-## 通知公告
-
-首页铃铛展示全部未读公告的数量（超过 99 条显示 99+）。身份信令登录时携带本机的公告目录版本。目录有变化或没有缓存时，服务端分批发送标题、时间和单条版本，客户端据此计算未读数。打开详情时只请求所选版本缺少的正文。旧服务端沿用分页列表协议。列表支持刷新、滚动加载更多、长按或左滑删除，删除前需确认，且仅隐藏本机的当前版本。打开详情即标记已读；服务器更新公告版本后会重新显示并计为未读。详情正文保留纯文本和换行，支持 HTTP(S) 地址及 `[文字](https://...)` 链接，不执行 HTML 或其他协议。
-
-阅读和删除标记以原子文件保存在不参与备份的 `AnnouncementReads` 目录，按主机名、端口和本机设备 ID 隔离；写入失败会提示并保留原状态。完整目录和已打开的正文缓存在应用私有目录，同一服务器和设备重启后可以复用。仅收齐同一目录版本的所有分片后才替换本地缓存，撤回的公告随目录移除。请求失败或 12 秒超时可重试；未授权不联网，进入后台停止请求。自托管服务需要支持与桌面及 iOS 相同的公告协议。
 
 ## 验证
 
-连接 arm64 设备或启动 arm64 模拟器后，在 `apps/android` 执行：
+在未安装正式个人包的 arm64 测试设备或模拟器上，从 `apps/android` 执行：
 
 ```sh
-./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug
+./gradlew -PcrossdeskPersonalEdition=true :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lintDebug
 "$ANDROID_HOME/platform-tools/adb" install -r app/build/outputs/apk/debug/app-debug.apk
 "$ANDROID_HOME/platform-tools/adb" install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-"$ANDROID_HOME/platform-tools/adb" shell am instrument -w -r cn.crossdesk.mobile.test/androidx.test.runner.AndroidJUnitRunner
-"$ANDROID_HOME/platform-tools/adb" uninstall cn.crossdesk.mobile.test
-python3 test/verify_apk.py app/build/outputs/apk/debug/app-debug.apk
+"$ANDROID_HOME/platform-tools/adb" shell am instrument -w -r io.github.asphyxiachoke.crossdesk.personal.test/androidx.test.runner.AndroidJUnitRunner
+"$ANDROID_HOME/platform-tools/adb" uninstall io.github.asphyxiachoke.crossdesk.personal.test
 python3 test/run_native.py
 ```
 
 以上流程覆盖安装应用并只卸载测试包，保留已有应用数据；多台设备同时连接时，在每个 `adb` 命令中加上 `-s <设备序列号>`。`connectedDebugAndroidTest` 可能卸载被测应用及其数据，不用于已有连接记录或密码的设备。
+
+验收 1.7.12 b14 正式个人版 APK 时，先核对签名证书；再在该制品对应提交的干净检出中执行（将 `APK` 设为仓库外的正式 APK 完整路径）：
+
+```sh
+python3 scripts/generate_notices.py --personal
+python3 test/verify_apk.py "$APK" \
+  --aapt2 "$ANDROID_HOME/build-tools/36.0.0/aapt2" \
+  --version-name 1.7.12 --version-code 14 \
+  --application-id io.github.asphyxiachoke.crossdesk.personal \
+  --source-revision "$(git rev-parse HEAD)" \
+  --minirtc-revision "$(git rev-parse HEAD:deps/submodules/minirtc)" \
+  --notices-dir app/build/generated/notices
+```
 
 实体按键替代的 Android 系统派发和 Windows 快捷键行为可按 [#495 的真机验证矩阵](https://github.com/Altairpaca/crossdesk/blob/3764ba9a9fefe2d97a89f840c53aaa5a1866bb91/apps/android/test/HARDWARE_KEYBOARD.md)复测。
 
@@ -293,7 +241,7 @@ python3 test/run_native.py
 - `test/android/assets/tls/`：本机环回 TLS 测试证书，仅进入测试 APK。
 - `test/verify_apk.py`：发布 APK 的 arm64 ABI、16 KB ELF / ZIP 对齐、许可证完整性和源码资料检查。
 
-设备回归仅保留 TLS 证书校验、凭据加密及服务器隔离、原生连接生命周期、键盘映射、画面设置状态、缩放及输入坐标计算、网络采样、公告与预览数据持久化、版本兼容判断。预览存储测试使用生成的纯色位图，不采集屏幕或视频画面。
+设备回归仅保留 TLS 证书校验、凭据加密及服务器隔离、原生连接生命周期、键盘映射、画面设置状态、缩放及输入坐标计算、网络采样、预览数据持久化、自用 OTA 清单与覆盖安装校验。预览存储测试使用生成的纯色位图，不采集屏幕或视频画面。
 
 画面手势仍需在实机远程会话中验证：两种鼠标模式均检查原始比例和放大后的四向滚轮、捏合缩放和三指平移，以及滚轮落点是否和预期一致。捏合及平移不应产生远端点击或滚轮；缩回 1 倍、切换显示器或重新连接后画面应恢复居中。自动化用例向 Android 视图注入合成触点并检查对会话发出的事件，不连接远端。
 
@@ -323,7 +271,7 @@ AV1 硬件路径尚无对应实机验证；Retroid 上使用 dav1d 软件解码�
 
 设置 → 关于使用与 iOS 相同的分组及入口：版本、软件许可、开源组件、源码与构建说明。软件许可中可分别阅读 GNU GPL 第 3 版及开源软件权利说明；开源组件页单独展示 OpenFEC 告知，其余组件列出名称和许可证，详情包含版本、源码、适用的构建配方和每一份许可文档。内容按 Android 构建生成，不显示未使用的 iOS 依赖，Android 签名说明替换 Apple 签名说明。
 
-APK 保留完整 `THIRD_PARTY_NOTICES.txt`，并生成轻量的 `ThirdPartyLicenses.json` 索引、72 份独立许可文档及 `SourceMetadata.json`。打开文档时才读取正文，长文按有限长度分块显示，支持文本选择、复制与网页链接。构建继续生成并打包许可资料，CI 和 APK 验证不再检查许可证内容、哈希或组件清单。源码页面显示标签或提交版本及未发布修改提示，源码链接指向基础提交。当前 Android 构建说明、构建脚本、MiniRTC、OpenSSL 及 SVT-AV1 配方随 APK 离线提供，避免开发版链接指向基础提交中尚不存在的 Android 文件。
+APK 包含 `THIRD_PARTY_NOTICES.txt`、`ThirdPartyLicenses.json`、独立许可文档和 `SourceMetadata.json`。正式个人版验包会逐文件比较打包内容与同一提交生成的资料（统一换行符），包括通知、索引、索引列出的每份组件许可、源码元数据和所列构建文档；还会独立校验随包的个人隐私政策全文。应用支持离线阅读和复制，源码页链接到本次个人版提交及 MiniRTC 官方 gitlink 提交。
 
 ## 快捷键与自定义
 
