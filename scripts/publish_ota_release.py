@@ -769,7 +769,8 @@ def check_replacement(channel, old, item, key, allow_downgrade):
     previous = item_key(channel, old) if old else None
     if previous is not None and key < previous and not allow_downgrade:
         raise ValueError(f"{channel} 版本回退：{previous} → {key}")
-    if previous == key and (channel == "android_arm64" or old["sha256"] != item["sha256"]):
+    # 同号同包重提也会把上一版回滚清单覆盖为当前版，必须在暂存前拒绝。
+    if previous == key:
         raise ValueError(f"{channel} 已使用此构建号，必须使用新构建号")
     return previous
 

@@ -336,3 +336,21 @@ Windows 等待粘贴回执时，Ctrl+Alt+Enter 按当前已按键及队列中的
 - `docs/Windows自用版同步与验收.md`：补充 A-M02 的使用与验收条件。
 - `progress.md`：追加本轮复验与回滚记录。
 - 回滚点：`25a8360e960346e934b8899d70761b2d5470dde2`，可执行 `git switch -c rollback-a-m02 25a8360e960346e934b8899d70761b2d5470dde2` 查看本次修补前的状态。
+
+## 2026-12-16 - Task: C8-M01 在暂存前拒绝 Windows 同版本键重复发布
+
+### What was done
+
+发布器在暂存前拒绝当前渠道的相同版本键，即使 SHA-256 一致也保留上一版回滚清单。
+
+### Testing
+
+隔离 r1/ota-before.log 先复现同包重试未抛错；r1/ota.log 离线发布器 19/19 通过。两渠道 .32→.1 后双渠道和便携单独重试都仅检查，两份清单字节未变，执行 --rollback 恢复 1.7.10 / 20261214.32。
+
+### Notes
+
+- `scripts/publish_ota_release.py`：同版号在创建暂存之前直接拒绝。
+- `scripts/test_publish_ota_release.py`：临时目录执行实际提交、重复提交拒绝和双渠道回滚。
+- `docs/Windows自用版同步与验收.md`：补充 C8-M01 的使用与验收条件。
+- `progress.md`：追加本轮复验与回滚记录。
+- 回滚点：`182d913d0136a4cd7c167d593f22d01dfe299a0a`，可执行 `git switch -c rollback-c8-m01 182d913d0136a4cd7c167d593f22d01dfe299a0a` 查看本次修补前的状态。

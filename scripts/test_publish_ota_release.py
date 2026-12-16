@@ -486,6 +486,78 @@ class NativeVerifierTests(unittest.TestCase):
 
 
 class StagingTests(unittest.TestCase):
+    def test_windows_identical_retry_preserves_rollback(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "remote"
+            root.mkdir()
+            live, previous = root / "version.json", root / "version.json.prev"
+            old = {"schema_version": 1, "published_at": "2026-12-14T10:00:00+08:00", "android_arm64": None}
+            arguments = ["publish", "--yes", "--release-dir", temp]
+            channels = ("windows_installer", "windows_portable")
+            for channel, option, suffix, ext in ((channels[0], "--win-installer", "", "exe"),
+                                                  (channels[1], "--win-portable", "-portable", "zip")):
+                name = f"crossdesk-win-x64{suffix}-v1.7.10-20261214.32.{ext}"
+                data = channel.encode()
+                (root / name).write_bytes(data)
+                old[channel] = {"version": "1.7.10", "build_id": "20261214.32", "file_name": name,
+                                "url": publish.PREFIX + name, "size": len(data), "notes": "",
+                                "sha256": hashlib.sha256(data).hexdigest()}
+                new_name = f"crossdesk-win-x64{suffix}-v1.7.12-20261216.1.{ext}"
+                (Path(temp) / new_name).write_bytes(b"new " + data)
+                arguments.extend([option, new_name])
+            original = json.dumps(old).encode()
+            live.write_bytes(original)
+            # 在临时目录执行发布器的实际检查、提交和回滚，替代 SSH、文件锁和跨平台移动命令。
+            program = publish.REMOTE.replace('root = Path("/opt/crossdesk-ota/releases")', f"root = Path({str(root)!r})")
+            actions = []
+
+            def ssh(command):
+                self.assertEqual(command[0], "ssh")
+                _, _, _, action, *args = shlex.split(command[-1])
+                actions.append(action)
+                output = io.StringIO()
+                with patch.object(sys, "argv", ["remote", action, *args]), redirect_stdout(output):
+                    try:
+                        exec(program, {})
+                    except SystemExit as result:
+                        self.assertEqual(result.code, 0)
+                return output.getvalue().encode()
+
+            def transfer(command, *, check):
+                self.assertTrue(check)
+                if command[0] == "mv":
+                    os.replace(command[-2], command[-1])
+                    return
+                self.assertEqual(command[0], "scp")
+                _, stage, name = command[-1].rsplit("/", 2)
+                (root / ".upload" / stage / name).write_bytes(Path(command[-2]).read_bytes())
+
+            version = {"version": "1.7.12", "build_id": "20261216.1"}
+            with (patch.object(sys, "argv", arguments),
+                  patch.object(publish, "check_windows", return_value=(version, publish.version_key("1.7.12", "20261216.1"))),
+                  patch.object(publish.subprocess, "check_output", side_effect=ssh),
+                  patch.object(publish.subprocess, "run", side_effect=transfer),
+                  patch.dict(sys.modules, {"fcntl": types.SimpleNamespace(LOCK_EX=2, flock=lambda *_: None)}),
+                  patch.object(publish, "verify_public", side_effect=lambda raw: self.assertEqual(raw, live.read_bytes())),
+                  redirect_stdout(io.StringIO())):
+                publish.main()
+                current = live.read_bytes()
+                self.assertEqual(previous.read_bytes(), original)
+                for channel in channels:
+                    self.assertEqual(publish.read_manifest(current)[channel]["build_id"], "20261216.1")
+                for retry in (arguments, arguments[:4] + arguments[-2:]):
+                    actions.clear()
+                    with patch.object(sys, "argv", retry), self.assertRaisesRegex(ValueError, "已使用此构建号"):
+                        publish.main()
+                    self.assertEqual(actions, ["inspect"])
+                    self.assertEqual((live.read_bytes(), previous.read_bytes()), (current, original))
+                with patch.object(sys, "argv", ["publish", "--rollback", "--yes"]):
+                    publish.main()
+                self.assertEqual(live.read_bytes(), original)
+                for channel in channels:
+                    item = publish.read_manifest(live.read_bytes())[channel]
+                    self.assertEqual((item["version"], item["build_id"]), ("1.7.10", "20261214.32"))
+
     def test_all_parts_checked_before_manifest(self):
         self.check_flow()
 
