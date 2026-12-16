@@ -301,3 +301,21 @@ dev 安装版客户端编译、personal_updater_test、Slint smoke/popup 和 rep
 - `docs/Windows自用版同步与验收.md`：补充 3AB-03 的使用与验收条件。
 - `progress.md`：追加本轮复验与回滚记录。
 - 回滚点：`55fe1086976435790cc256d88d6e11e650b0a870`，可执行 `git switch -c rollback-3ab-03 55fe1086976435790cc256d88d6e11e650b0a870` 查看本次修补前的状态。
+
+## 2026-12-16 - Task: A-M01 按屏更新本地分辨率，拒绝覆盖不完整的显示数组
+
+### What was done
+
+分辨率按 display_key 更新原数组。保留其他屏和当前屏的扩展属性，清除物理尺寸只删除宽高；原数组未完整解析或新增屏超过 32 条时拒写，已存设置保持不变。
+
+### Testing
+
+隔离 r1/probe 中 c2 与 remote_stream_preferences_test 编译运行通过。A.extra、B.extra、B.pixel_size.future 均保留，损坏 A 与有效 B 组合 written=0、retained_B=1，文件逐字节和内存状态不变；真文件锁拒写、解锁重试和清可选尺寸再开通过。
+
+### Notes
+
+- `apps/desktop/src/gui/features/settings/remote_display_settings_store.cpp`：按已验证顺序只合并目标尺寸，保留嵌套扩展并阻止未解析数组被覆盖。
+- `apps/desktop/tests/remote_stream_preferences_test.cpp`：覆盖双屏、清物理尺寸重开及混合损坏拒写。
+- `docs/Windows自用版同步与验收.md`：补充 A-M01 的使用与验收条件。
+- `progress.md`：追加本轮复验与回滚记录。
+- 回滚点：`691e8c95e7d02a80a495951111defaed9e6d7cd0`，可执行 `git switch -c rollback-a-m01 691e8c95e7d02a80a495951111defaed9e6d7cd0` 查看本次修补前的状态。

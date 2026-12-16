@@ -60,7 +60,14 @@ bool RemoteDisplaySettingsStore::Load(const std::filesystem::path &path) {
     }
     for (const auto &[device, values] : json.at("devices").items()) {
       std::vector<DisplayResolutionPreference> preferences;
-      if (!device.empty() && ReadDisplayResolutionPreferences(values, preferences))
+      // 清除可选物理尺寸时，原文件可能仍保留其他版本写入的扩展属性。
+      auto known = values;
+      for (auto &entry : known) {
+        const auto pixels = entry.find("pixel_size");
+        if (pixels != entry.end() && pixels->is_object() && !pixels->empty() &&
+            !pixels->contains("width") && !pixels->contains("height")) entry.erase(pixels);
+      }
+      if (!device.empty() && ReadDisplayResolutionPreferences(known, preferences))
         resolutions_.emplace(device, std::move(preferences));
     }
     const auto video = json.find("video_settings");
@@ -96,6 +103,11 @@ bool RemoteDisplaySettingsStore::RememberResolution(
   if (device.empty() || !ValidDisplayResolutionPreference(preference))
     return false;
   std::lock_guard lock(mutex_);
+  // 原数组存在而内存中没有对应的完整解析结果，不能按新设备覆盖。
+  if (document_.contains("devices") && document_["devices"].contains(device) &&
+      !resolutions_.count(device)) return false;
+  auto document = document_;
+  auto &entries = document["devices"][device];
   auto updated = resolutions_;
   auto &preferences = updated[device];
   const auto found = std::find_if(preferences.begin(), preferences.end(),
@@ -103,14 +115,25 @@ bool RemoteDisplaySettingsStore::RememberResolution(
   if (found != preferences.end()) {
     if (found->resolution == preference.resolution &&
         found->pixel_size == preference.pixel_size) return true;
+    // 完整解析保留数组顺序。只改匹配屏幕的尺寸，保留同屏、嵌套和其他屏的未知字段。
+    auto &entry = entries.at(found - preferences.begin());
+    entry["width"] = preference.resolution.width;
+    entry["height"] = preference.resolution.height;
+    if (preference.pixel_size) {
+      entry["pixel_size"]["width"] = preference.pixel_size->width;
+      entry["pixel_size"]["height"] = preference.pixel_size->height;
+    } else if (entry.contains("pixel_size")) {
+      auto &pixels = entry["pixel_size"];
+      pixels.erase("width");
+      pixels.erase("height");
+      if (pixels.empty()) entry.erase("pixel_size");
+    }
     *found = preference;
   } else {
-    if (preferences.size() >= kMaxResolutionDisplays)
-      preferences.erase(preferences.begin());
+    if (preferences.size() >= kMaxResolutionDisplays) return false;
+    entries.push_back(DisplayResolutionPreferenceJson(preference));
     preferences.push_back(preference);
   }
-  auto document = document_;
-  document["devices"][device] = DisplayResolutionPreferencesJson(preferences);
   if (!Save(std::move(document))) return false;
   resolutions_ = std::move(updated);
   return true;

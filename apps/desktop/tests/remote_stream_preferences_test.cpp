@@ -97,6 +97,33 @@ int main() {
   std::ofstream(path, std::ios::trunc) << std::string(8 * 1024 * 1024 + 1, ' ');
   if (read.Load(path) || read.RememberSessionPreference(signal, "stats", true) ||
       std::filesystem::file_size(path) != 8 * 1024 * 1024 + 1) return 16;
+  // 保存 A 屏及清除物理尺寸，必须保留 A 的扩展字段和完整的 B 记录。
+  auto screens = combined;
+  auto &entries = screens["devices"][signal];
+  entries = nlohmann::json::parse(R"([
+    {"display_key":"A","width":1024,"height":768,"extra":1,"pixel_size":{"width":1024,"height":768,"future":4}},
+    {"display_key":"B","width":1920,"height":1080,"extra":2,"pixel_size":{"width":1920,"height":1080,"future":3}}
+  ])");
+  std::ofstream(path, std::ios::trunc) << screens;
+  if (!read.Load(path) || !read.RememberResolution(signal, {"A", {1280, 720}, DisplayResolution{2560, 1440}})) return 19;
+  auto stored = nlohmann::json::parse(std::ifstream(path)).at("devices").at(signal);
+  if (stored.at(0).at("extra") != 1 || stored.at(0).at("pixel_size").at("future") != 4 ||
+      stored.at(0).at("pixel_size").at("width") != 2560 || stored.at(1) != entries.at(1)) return 20;
+  if (!read.RememberResolution(signal, {"A", {1280, 720}, {}}) || !read.Load(path)) return 21;
+  stored = nlohmann::json::parse(std::ifstream(path)).at("devices").at(signal);
+  const auto parsed = read.GetResolutions(signal);
+  if (parsed.size() != 2 || parsed[0].pixel_size || parsed[0].resolution.width != 1280 ||
+      stored.at(0).at("pixel_size") != nlohmann::json{{"future", 4}} || stored.at(1) != entries.at(1)) return 22;
+  // 一个损坏的宽度不能让同组 B 被删除，拒写前后的磁盘和已提交内存应相同。
+  entries[0]["width"] = "invalid";
+  const auto original_bytes = screens.dump();
+  std::ofstream(path, std::ios::binary) << original_bytes;
+  if (!read.Load(path) || !read.GetResolutions(signal).empty() ||
+      read.RememberResolution(signal, {"A", {1280, 720}, {}}) || !read.GetResolutions(signal).empty()) return 23;
+  {
+    std::ifstream input(path, std::ios::binary);
+    if (std::string(std::istreambuf_iterator<char>(input), {}) != original_bytes) return 24;
+  }
   std::ofstream(path, std::ios::trunc) << combined;
   if (!read.Load(path)) return 17;
   std::filesystem::remove(path);
