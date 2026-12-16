@@ -13,8 +13,6 @@
     <string name="text_58b6df1059088699" formatted="false">" · 완료"</string>
     <string name="text_53af552fb3af7f6e" formatted="false">" 전송 실패"</string>
     <string name="text_23ebae95d26dfe5e" formatted="false">" 장치"</string>
-    <string name="text_a7f4dfd234a43b16" formatted="false">" 기사 · "</string>
-    <string name="text_2c894057fc526576" formatted="false">" 읽지 않은 항목"</string>
     <string name="text_0991c6fc1de4ffd6" formatted="false">"GNU GPL 버전 3"</string>
     <string name="text_5ae7dc4079223967" formatted="false">"OpenFEC 공지"</string>
     <string name="text_69ad29820a259526" formatted="false">"OpenFEC 라이선스 및 소스"</string>
@@ -137,7 +135,6 @@
     <string name="text_09b1395f50589327" formatted="false">"연결을 끊으면 홈페이지로 돌아갑니다."</string>
     <string name="text_a73c0680db0d2e06" formatted="false">"원격 연결을 끊으시겠습니까?"</string>
     <string name="text_a33f3804768e68ee" formatted="false">"연결 해제"</string>
-    <string name="text_78823e6cf1a8afe5" formatted="false">"새 버전 사용 가능: v"</string>
     <string name="text_615709dd3129313c" formatted="false">"원격 연결을 시작할 수 없습니다"</string>
     <string name="text_a5c4f4ad79a640ae" formatted="false">"오픈소스 라이선스를 읽을 수 없습니다."</string>
     <string name="text_1a13ea5910a0c5e6" formatted="false">"디스플레이"</string>

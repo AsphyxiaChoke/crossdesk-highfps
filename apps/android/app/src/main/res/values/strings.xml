@@ -13,8 +13,6 @@
     <string name="text_58b6df1059088699" formatted="false">" · Completed"</string>
     <string name="text_53af552fb3af7f6e" formatted="false">" Transfer failed"</string>
     <string name="text_23ebae95d26dfe5e" formatted="false">" devices"</string>
-    <string name="text_a7f4dfd234a43b16" formatted="false">" Article · "</string>
-    <string name="text_2c894057fc526576" formatted="false">" unread items"</string>
     <string name="text_0991c6fc1de4ffd6" formatted="false">"GNU GPL version 3"</string>
     <string name="text_5ae7dc4079223967" formatted="false">"OpenFEC notice"</string>
     <string name="text_69ad29820a259526" formatted="false">"OpenFEC license and source"</string>
@@ -137,7 +135,6 @@
     <string name="text_09b1395f50589327" formatted="false">"Will return to the homepage after disconnecting"</string>
     <string name="text_a73c0680db0d2e06" formatted="false">"Disconnect remote connection?"</string>
     <string name="text_a33f3804768e68ee" formatted="false">"Disconnect"</string>
-    <string name="text_78823e6cf1a8afe5" formatted="false">"New version available: v"</string>
     <string name="text_615709dd3129313c" formatted="false">"Unable to initiate remote connection"</string>
     <string name="text_a5c4f4ad79a640ae" formatted="false">"Unable to read open source license"</string>
     <string name="text_1a13ea5910a0c5e6" formatted="false">"Display"</string>
@@ -172,7 +169,7 @@
     <string name="text_694186911ae3e4da" formatted="false">"Connecting"</string>
     <string name="text_c3ccc7f7d37533e3" formatted="false">"Connecting to signaling server..."</string>
     <string name="text_091933a315a4547e" formatted="false">"Direct connection lost. Reconnecting through a relay…"</string>
-    <string name="text_32ac9ea949a7389d" formatted="false">"Switching to relay…"</string>
+    <string name="text_32ac9ea949a7389d" formatted="false">"Relay retry…"</string>
     <string name="text_4024d3c0f467a4f6" formatted="false">"Connecting to server..."</string>
     <string name="text_46fe1ef52ec3a10f" formatted="false">"Reconnecting to server..."</string>
     <string name="text_4e4fce649fc00238" formatted="false">"No file picker available for this device"</string>

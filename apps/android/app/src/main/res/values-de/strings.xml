@@ -13,13 +13,11 @@
     <string name="text_58b6df1059088699" formatted="false">" · Abgeschlossen"</string>
     <string name="text_53af552fb3af7f6e" formatted="false">" Übertragung fehlgeschlagen"</string>
     <string name="text_23ebae95d26dfe5e" formatted="false">" Geräte"</string>
-    <string name="text_a7f4dfd234a43b16" formatted="false">" Artikel · "</string>
-    <string name="text_2c894057fc526576" formatted="false">" ungelesene Artikel"</string>
     <string name="text_0991c6fc1de4ffd6" formatted="false">"GNU GPL Version 3"</string>
     <string name="text_5ae7dc4079223967" formatted="false">"OpenFEC-Hinweis"</string>
     <string name="text_69ad29820a259526" formatted="false">"OpenFEC Lizenz und Quelle"</string>
     <string name="text_63ae4a0c7a448d21" formatted="false">"P2P-Direktverbindung"</string>
-    <string name="text_70cae3c6aad8e152" formatted="false">"SRTP enabled"</string>
+    <string name="text_70cae3c6aad8e152" formatted="false">"SRTP aktiviert"</string>
     <string name="text_ef813fec7d6d8a3b" formatted="false">"TURN-Relais"</string>
     <string name="text_ebede975edd52aee" formatted="false">"{0}-Übertragung fehlgeschlagen"</string>
     <string name="text_b3ffb6e982ecf5df" formatted="false">"Geräte: {0}"</string>
@@ -137,7 +135,6 @@
     <string name="text_09b1395f50589327" formatted="false">"Kehrt nach dem Trennen der Verbindung zur Startseite zurück"</string>
     <string name="text_a73c0680db0d2e06" formatted="false">"Remote-Verbindung trennen?"</string>
     <string name="text_a33f3804768e68ee" formatted="false">"Trennen"</string>
-    <string name="text_78823e6cf1a8afe5" formatted="false">"Neue Version verfügbar: v"</string>
     <string name="text_615709dd3129313c" formatted="false">"Remote-Verbindung konnte nicht initiiert werden"</string>
     <string name="text_a5c4f4ad79a640ae" formatted="false">"Open-Source-Lizenz kann nicht gelesen werden"</string>
     <string name="text_1a13ea5910a0c5e6" formatted="false">"Bildschirm"</string>
@@ -172,7 +169,7 @@
     <string name="text_694186911ae3e4da" formatted="false">"Verbinden"</string>
     <string name="text_c3ccc7f7d37533e3" formatted="false">"Verbindung zum Signalisierungsserver wird hergestellt..."</string>
     <string name="text_091933a315a4547e" formatted="false">"Direktverbindung unterbrochen. Erneuter Verbindungsaufbau über einen Relay-Server…"</string>
-    <string name="text_32ac9ea949a7389d" formatted="false">"Wechsel zu Relay…"</string>
+    <string name="text_32ac9ea949a7389d" formatted="false">"Relay-Wechsel"</string>
     <string name="text_4024d3c0f467a4f6" formatted="false">"Verbindung zum Server herstellen..."</string>
     <string name="text_46fe1ef52ec3a10f" formatted="false">"Verbindung zum Server wird wiederhergestellt..."</string>
     <string name="text_4e4fce649fc00238" formatted="false">"Für dieses Gerät ist keine Dateiauswahl verfügbar"</string>

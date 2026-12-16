@@ -19,8 +19,6 @@ final class LocalizationKeys {
         IDS.put(" · 已完成", R.string.text_58b6df1059088699);
         IDS.put(" 传输失败", R.string.text_53af552fb3af7f6e);
         IDS.put(" 台设备", R.string.text_23ebae95d26dfe5e);
-        IDS.put(" 条 · ", R.string.text_a7f4dfd234a43b16);
-        IDS.put(" 条未读", R.string.text_2c894057fc526576);
         IDS.put("GNU GPL 第 3 版", R.string.text_0991c6fc1de4ffd6);
         IDS.put("OpenFEC 告知", R.string.text_5ae7dc4079223967);
         IDS.put("OpenFEC 许可与源码", R.string.text_69ad29820a259526);
@@ -143,7 +141,6 @@ final class LocalizationKeys {
         IDS.put("断开后将返回首页", R.string.text_09b1395f50589327);
         IDS.put("断开远程连接？", R.string.text_a73c0680db0d2e06);
         IDS.put("断开连接", R.string.text_a33f3804768e68ee);
-        IDS.put("新版本可用：v", R.string.text_78823e6cf1a8afe5);
         IDS.put("无法发起远程连接", R.string.text_615709dd3129313c);
         IDS.put("无法读取开源许可", R.string.text_a5c4f4ad79a640ae);
         IDS.put("显示器", R.string.text_1a13ea5910a0c5e6);

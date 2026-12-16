@@ -13,8 +13,6 @@
     <string name="text_58b6df1059088699" formatted="false">" · הושלם"</string>
     <string name="text_53af552fb3af7f6e" formatted="false">" ההעברה נכשלה"</string>
     <string name="text_23ebae95d26dfe5e" formatted="false">" מכשירים"</string>
-    <string name="text_a7f4dfd234a43b16" formatted="false">" פריטים · "</string>
-    <string name="text_2c894057fc526576" formatted="false">" לא נקראו"</string>
     <string name="text_0991c6fc1de4ffd6" formatted="false">"GNU GPL גרסה 3"</string>
     <string name="text_5ae7dc4079223967" formatted="false">"הודעת OpenFEC"</string>
     <string name="text_69ad29820a259526" formatted="false">"הרישיון וקוד המקור של OpenFEC"</string>
@@ -137,7 +135,6 @@
     <string name="text_09b1395f50589327" formatted="false">"לאחר הניתוק יוצג מסך הבית"</string>
     <string name="text_a73c0680db0d2e06" formatted="false">"לנתק את החיבור המרוחק?"</string>
     <string name="text_a33f3804768e68ee" formatted="false">"ניתוק"</string>
-    <string name="text_78823e6cf1a8afe5" formatted="false">"גרסה חדשה זמינה: v"</string>
     <string name="text_615709dd3129313c" formatted="false">"לא ניתן ליזום חיבור מרוחק"</string>
     <string name="text_a5c4f4ad79a640ae" formatted="false">"לא ניתן לקרוא את רישיון הקוד הפתוח"</string>
     <string name="text_1a13ea5910a0c5e6" formatted="false">"מסך"</string>
@@ -172,7 +169,7 @@
     <string name="text_694186911ae3e4da" formatted="false">"מתחבר"</string>
     <string name="text_c3ccc7f7d37533e3" formatted="false">"מתחבר לשרת האיתות..."</string>
     <string name="text_091933a315a4547e" formatted="false">"החיבור הישיר נותק. מתחבר מחדש דרך שרת ממסר…"</string>
-    <string name="text_32ac9ea949a7389d" formatted="false">"עובר לשרת ממסר…"</string>
+    <string name="text_32ac9ea949a7389d" formatted="false">"עובר לממסר…"</string>
     <string name="text_4024d3c0f467a4f6" formatted="false">"מתחבר לשרת..."</string>
     <string name="text_46fe1ef52ec3a10f" formatted="false">"מתחבר מחדש לשרת..."</string>
     <string name="text_4e4fce649fc00238" formatted="false">"אין במכשיר הזה בורר קבצים זמין"</string>
