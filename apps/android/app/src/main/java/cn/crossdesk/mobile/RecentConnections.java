@@ -34,9 +34,23 @@ final class RecentConnections {
             throw new IllegalStateException(error);
         }
     }
+    static String deviceProfileName(String server, String id) {
+        return "session-profile-" + storageKey(server.toLowerCase(Locale.ROOT), id);
+    }
     SharedPreferences deviceProfile(String server, String id) {
-        String key = storageKey(server.toLowerCase(Locale.ROOT), id);
-        return context.getSharedPreferences("session-profile-" + key, Context.MODE_PRIVATE);
+        return context.getSharedPreferences(deviceProfileName(server, id), Context.MODE_PRIVATE);
+    }
+    private static final String PRIVACY_SCREEN_ENABLED = "privacyScreenEnabled";
+
+    static Boolean privacyScreenChoice(SharedPreferences profile) {
+        return profile != null && profile.contains(PRIVACY_SCREEN_ENABLED)
+                ? profile.getBoolean(PRIVACY_SCREEN_ENABLED, false) : null;
+    }
+    static void setPrivacyScreenChoice(SharedPreferences profile, Boolean choice) {
+        SharedPreferences.Editor edit = profile.edit();
+        if (choice == null) edit.remove(PRIVACY_SCREEN_ENABLED);
+        else edit.putBoolean(PRIVACY_SCREEN_ENABLED, choice);
+        edit.apply();
     }
     JSONArray list(String server){
         try {
