@@ -247,6 +247,11 @@ function setup_targets()
         add_includedirs("apps/desktop/src/gui")
         add_files("apps/desktop/tests/disconnect_lock_policy_test.cpp")
 
+    target("windows_cursor_probe_test")
+        set_kind("binary")
+        set_default(false)
+        add_files("apps/desktop/tests/windows_cursor_probe_test.cpp")
+
     target("video_callback_lifetime_test")
         set_kind("binary")
         set_default(false)
@@ -815,6 +820,8 @@ function setup_targets()
             "apps/desktop/src/gui/features/devices/*.cpp", "apps/desktop/src/gui/features/input/*.cpp",
             "apps/desktop/src/gui/features/clipboard/*.cpp", "apps/desktop/src/gui/features/file_transfer/*.cpp",
             "apps/desktop/src/gui/features/settings/*.cpp")
+        -- 配置和别名持久化仍依赖共用的原子写入函数。
+        add_files("apps/desktop/src/gui/features/gallery/gallery_storage.cpp")
         remove_files("apps/desktop/src/gui/runtime/announcement_inbox.cpp")
         -- Only these translation units consume the application version. Keep
         -- version changes out of the flags for media and the rest of the GUI.

@@ -27,6 +27,7 @@
 #include "rd_log.h"
 #include "screen_capture_method.h"
 #include "screen_capturer.h"
+#include "cursor_return_policy.h"
 #include "stable_display_slots.h"
 
 namespace crossdesk {
@@ -57,6 +58,21 @@ class ScreenCapturerDxgi : public ScreenCapturer {
   int SwitchTo(int monitor_index) override;
   int ResetToInitialMonitor() override;
 
+  bool CursorGuardRequested() const { return cursor_guard_.load(); }
+  void BeginCursorProbe() {
+    LARGE_INTEGER now{};
+    QueryPerformanceCounter(&now);
+    plane_proof_.start = now.QuadPart;
+  }
+  bool CursorProbeReady() {
+    std::lock_guard lock(switch_mutex_);
+    if (!plane_proof_.Ready() || software_cursor_output_ || !duplication_ ||
+        RequestedFallback() != ScreenCaptureMethod::Auto) return false;
+    CURSORINFO cursor{sizeof(CURSORINFO)};
+    return GetCursorInfo(&cursor) && (cursor.flags & CURSOR_SHOWING) && cursor.hCursor &&
+           MonitorFromPoint(cursor.ptScreenPos, MONITOR_DEFAULTTONULL) ==
+               display_info_list_[monitor_index_.load()].handle;
+  }
   ScreenCaptureMethod RequestedFallback() const { return requested_fallback_.load(); }
 
   // Rebuild the selected output on the capture thread, never on the caller.
@@ -110,6 +126,8 @@ class ScreenCapturerDxgi : public ScreenCapturer {
   std::unique_ptr<DxgiNv12Frames> gpu_frames_;
   std::unique_ptr<HdrToneMapper> hdr_tone_mapper_;
   float hdr_white_scale_ = 0;
+  std::atomic<bool> cursor_guard_{false};
+  CursorPlaneProof plane_proof_;
   std::atomic<ScreenCaptureMethod> requested_fallback_{ScreenCaptureMethod::Auto};
   Microsoft::WRL::ComPtr<WmfCaptureDemand> wmf_demand_;
   DXGI_MODE_ROTATION rotation_ = DXGI_MODE_ROTATION_IDENTITY;

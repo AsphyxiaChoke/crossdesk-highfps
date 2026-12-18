@@ -26,6 +26,7 @@
 #include "screen_capturer.h"
 #include "capture_dib.h"
 #include "capture_backend_policy.h"
+#include "cursor_return_policy.h"
 #include "privacy_controller.h"
 // Relative: platform include directories stay private to the capture target.
 #include "../virtual_display/virtual_display_provisioner.h"
@@ -128,6 +129,17 @@ class ScreenCapturerWin : public ScreenCapturer {
   ULONGLONG next_idle_display_probe_ = 0;
   ULONGLONG last_display_probe_tick_ = 0;
   ULONGLONG last_capture_retry_tick_ = 0;
+  // 候选只由管理线程拥有。公开换屏、暂停、拓扑变化只负责使本次探测失效。
+  std::atomic<uint64_t> capture_epoch_{0};
+  uint64_t probe_epoch_ = 0;
+  CursorProbeSchedule cursor_schedule_;
+  std::unique_ptr<ScreenCapturer> cursor_candidate_;
+  struct ProbeGate {
+    std::atomic<bool> committed{false}, delivered{false}, failed{false};
+  };
+  std::shared_ptr<ProbeGate> probe_gate_;
+  void CheckCursorProbe(ULONGLONG now);
+  void CancelCursorProbe();
   HeadlessRecovery headless_recovery_;
   bool prefer_closed_panel_gdi_ = false;
   DisplayReturnRecovery display_return_recovery_;

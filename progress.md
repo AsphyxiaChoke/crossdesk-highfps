@@ -159,3 +159,29 @@ Windows 游戏捕获使用独立定时器及作用域 1 ms 时钟精度，输入
 - `docs/Windows自用版同步与验收.md`：更新接入 WGC 可选共享 NV12 输出与跨插件帧生命周期相关的使用说明与验收条件。
 - `progress.md`：追加本轮实施与验证记录。
 - 回滚点：`3be627098d355aefe3d6468e0067ec283b276391`。可用 `git switch -c rollback-c5 3be627098d355aefe3d6468e0067ec283b276391` 在独立分支恢复本轮之前的状态。
+
+## 2026-12-18 - Task: C6 光标疑帧有限复核与冷却回探 DXGI
+
+### What was done
+
+非软件输出疑帧最多等待 3 个呈现或 50 ms，未知平面保留 500 ms。仅光标保护转 WGC 后按 10/30/60 秒回探，要求同屏新鲜独立指针和一秒内连续三个新呈现。候选未提交不发帧。仅桌面主程序和副屏注册转换器，安全桌面助手沿用 CPU 通道。
+
+### Testing
+
+windows_cursor_probe_test 模拟未知、短暂及持续矛盾、旧时间戳、重复呈现、移出与尝试上限通过；screen_capturer 联编通过。链接复核保留设置文件依赖的共用原子写入函数。
+
+### Notes
+
+- `apps/desktop/src/gui/features/devices/display_window_capture.cpp`：接入光标疑帧有限复核与冷却回探 DXGI的display_window_capture逻辑。
+- `apps/desktop/src/platform/windows/screen_capturer/cursor_return_policy.h`：接入光标疑帧有限复核与冷却回探 DXGI的cursor_return_policy逻辑。
+- `apps/desktop/src/platform/windows/screen_capturer/screen_capturer_dxgi.cpp`：接入光标疑帧有限复核与冷却回探 DXGI的screen_capturer_dxgi逻辑。
+- `apps/desktop/src/platform/windows/screen_capturer/screen_capturer_dxgi.h`：接入光标疑帧有限复核与冷却回探 DXGI的screen_capturer_dxgi逻辑。
+- `apps/desktop/src/platform/windows/screen_capturer/screen_capturer_win.cpp`：接入光标疑帧有限复核与冷却回探 DXGI的screen_capturer_win逻辑。
+- `apps/desktop/src/platform/windows/screen_capturer/screen_capturer_win.h`：接入光标疑帧有限复核与冷却回探 DXGI的screen_capturer_win逻辑。
+- `apps/desktop/src/platform/windows/screen_capturer/wgc_plugin_capturer.h`：接入光标疑帧有限复核与冷却回探 DXGI的wgc_plugin_capturer逻辑。
+- `apps/desktop/tests/windows_cursor_probe_test.cpp`：补充或适配光标疑帧有限复核与冷却回探 DXGI回归检查。
+- `apps/desktop/xmake/targets.lua`：更新光标疑帧有限复核与冷却回探 DXGI相关的构建与测试目标。
+- `docs/Windows自用版同步与验收.md`：更新光标疑帧有限复核与冷却回探 DXGI相关的使用说明与验收条件。
+- `scripts/test_windows.ps1`：补充或适配光标疑帧有限复核与冷却回探 DXGI回归检查。
+- `progress.md`：追加本轮实施与验证记录。
+- 回滚点：`d788a9065293aa8317fa3dd1b0c88bbef37bdc0e`。可用 `git switch -c rollback-c6 d788a9065293aa8317fa3dd1b0c88bbef37bdc0e` 在独立分支恢复本轮之前的状态。
