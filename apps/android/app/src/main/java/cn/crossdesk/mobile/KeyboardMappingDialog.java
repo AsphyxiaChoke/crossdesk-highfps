@@ -59,7 +59,7 @@ final class KeyboardMappingDialog {
                 | (event.isAltPressed() ? 4 : 0) | (event.isMetaPressed() ? 8 : 0);
     }
 
-    void show() {
+    AlertDialog show() {
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> load(true));
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
@@ -71,6 +71,7 @@ final class KeyboardMappingDialog {
             dialog.dismiss();
         });
         load(false);
+        return dialog;
     }
 
     private void load(boolean restore) {

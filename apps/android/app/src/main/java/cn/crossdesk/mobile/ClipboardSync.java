@@ -5,10 +5,25 @@ import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.os.PersistableBundle;
 import android.text.TextUtils;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
-/** Main-thread clipboard state belongs to one connection, even across Activity recreation. */
+/** 剪贴板由单次连接持有，系统剪贴板操作只在主线程执行。 */
 final class ClipboardSync {
+    // 主线程发布每段连续授权；回调入口和 RTC 只读同一个快照，恢复焦点也不复用旧授权。
+    static final class Automatic {
+        private volatile Object active;
+
+        void start() { active = new Object(); }
+        void stop() { active = null; }
+
+        BooleanSupplier capture() {
+            Object received = active;
+            return () -> received != null && received == active;
+        }
+    }
+
+    final Automatic automatic = new Automatic();
     private static final String REMOTE_COPY = "cn.crossdesk.mobile.REMOTE_COPY";
     private final ClipboardManager board;
     private final Consumer<String> send, report;
@@ -27,6 +42,7 @@ final class ClipboardSync {
     void setEnabled(boolean value) {
         if (value == enabled) return;
         if (!value) {
+            automatic.stop();
             enabled = false;
             if (focused) board.removePrimaryClipChangedListener(listener);
             return;
@@ -38,6 +54,7 @@ final class ClipboardSync {
             timestamp = current == null ? 0 : current.getTimestamp();
             board.addPrimaryClipChangedListener(listener);
             enabled = true;
+            automatic.start();
         } catch (SecurityException denied) {
             report.accept(L10n.tr("无法访问剪贴板，请重试。"));
         }
@@ -48,11 +65,13 @@ final class ClipboardSync {
         focused = value;
         if (!enabled) return;
         if (!focused) {
+            automatic.stop();
             board.removePrimaryClipChangedListener(listener);
             return;
         }
         try {
             board.addPrimaryClipChangedListener(listener);
+            automatic.start();
             localChanged(); // Copies in another app don't always generate a callback.
         } catch (SecurityException denied) {
             enabled = false;
