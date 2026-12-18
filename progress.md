@@ -63,3 +63,32 @@
 - `docs/Windows自用版同步与验收.md`：更新按设备记忆画面与工具栏并迁移自动视频策略相关的使用说明与验收条件。
 - `progress.md`：追加本轮实施与验证记录。
 - 回滚点：`f66e06c1da5d2214af2a46dd5d25ee8150c52d24`。可用 `git switch -c rollback-c2 f66e06c1da5d2214af2a46dd5d25ee8150c52d24` 在独立分支恢复本轮之前的状态。
+
+## 2026-12-18 - Task: C3 保留官方退出键并按窗口以 4 ms 合并游戏鼠标
+
+### What was done
+
+Windows 游戏捕获使用独立定时器及作用域 1 ms 时钟精度，输入边沿前冲刷，释放后清理。Ctrl+Alt+Enter 在等待粘贴时也立即退出，截断残留队列。
+
+### Testing
+
+核对入口、定时器、退出及键盘粘贴边界，移入 windows_game_mouse_batch_test 与 A-M02 夹具，保留官方 13 语言弹窗定位检查；差异检查通过。
+
+### Notes
+
+- `apps/desktop/src/gui/application/gui_application.cpp`：更新保留官方退出键并按窗口以 4 ms 合并游戏鼠标相关的界面状态与交互。
+- `apps/desktop/src/gui/application/gui_application.h`：更新保留官方退出键并按窗口以 4 ms 合并游戏鼠标相关的界面状态与交互。
+- `apps/desktop/src/gui/features/input/game_mode_enter.h`：接入保留官方退出键并按窗口以 4 ms 合并游戏鼠标的game_mode_enter逻辑。
+- `apps/desktop/src/gui/features/input/game_mouse_motion_batch.h`：接入保留官方退出键并按窗口以 4 ms 合并游戏鼠标的game_mouse_motion_batch逻辑。
+- `apps/desktop/src/gui/features/input/keyboard_controller.cpp`：接入保留官方退出键并按窗口以 4 ms 合并游戏鼠标的keyboard_controller逻辑。
+- `apps/desktop/src/gui/features/input/keyboard_controller.h`：接入保留官方退出键并按窗口以 4 ms 合并游戏鼠标的keyboard_controller逻辑。
+- `apps/desktop/src/platform/windows/gui/scoped_high_res_timer_period.h`：接入保留官方退出键并按窗口以 4 ms 合并游戏鼠标的scoped_high_res_timer_period逻辑。
+- `apps/desktop/tests/slint_popup_render_test.cpp`：补充或适配保留官方退出键并按窗口以 4 ms 合并游戏鼠标回归检查。
+- `apps/desktop/tests/windows_game_mouse_batch_test.cpp`：补充或适配保留官方退出键并按窗口以 4 ms 合并游戏鼠标回归检查。
+- `apps/desktop/xmake/targets.lua`：更新保留官方退出键并按窗口以 4 ms 合并游戏鼠标相关的构建与测试目标。
+- `deps/thirdparty/slint/patches/1.19.1-relative-mouse-handoff.patch`：调整释放捕获时的相对位移清理。
+- `deps/thirdparty/slint/xmake.lua`：更新保留官方退出键并按窗口以 4 ms 合并游戏鼠标相关的构建依赖。
+- `docs/Windows自用版同步与验收.md`：更新保留官方退出键并按窗口以 4 ms 合并游戏鼠标相关的使用说明与验收条件。
+- `scripts/test_windows.ps1`：补充或适配保留官方退出键并按窗口以 4 ms 合并游戏鼠标回归检查。
+- `progress.md`：追加本轮实施与验证记录。
+- 回滚点：`f60d879c02ca98f34803f342c07da5ba3abf8af7`。可用 `git switch -c rollback-c3 f60d879c02ca98f34803f342c07da5ba3abf8af7` 在独立分支恢复本轮之前的状态。

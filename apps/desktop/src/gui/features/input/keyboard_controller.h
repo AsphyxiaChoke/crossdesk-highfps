@@ -103,7 +103,6 @@ private:
   WaylandKeyboardState wayland_keyboard_{[this](KeyboardKey key, bool down) { SendWaylandKey(key, down); }};
 #endif
   WindowShiftState::Held HeldShift();
-  bool HandleGameModeEnter(bool down, bool extended);
   bool IsPasteShortcut(int key_code);
   void ForwardKey(const KeyboardInput& key);
 #ifdef __APPLE__

@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "game_mode_enter.h"
 #include "minirtc.h"
 #if defined(__linux__) && !defined(__OHOS__)
 #include "platform.h"
@@ -400,6 +401,28 @@ int KeyboardController::SendKeyCommand(int key_code, bool is_down,
                                        bool preserve_metadata) {
   KeyboardInput input{key_code, is_down, scan_code, extended, preserve_metadata};
   if (!paste_queue_.empty()) {
+#ifdef _WIN32
+    if (key_code == kVkReturn) {
+      // 本地退出不能等远端粘贴回执。叠加尚未发送的按键，但不推进远端心跳状态。
+      PressedKeys held;
+      {
+        std::lock_guard lock(pressed_keys_mutex_);
+        held = pressed_keys_;
+      }
+      for (const auto& queued : paste_queue_) {
+        const auto* event = std::get_if<CapturedKeyboardQueue::Event>(&queued);
+        if (!event) continue;
+        auto key = event->key;
+        if (!IsKeyboardModifier(key.key_code) && key.key_code != kVkReturn) continue;
+        if (!key.scan_code && !key.preserve_metadata)
+          PopulateWindowsKeyMetadataFromVk(key.key_code, &key.scan_code, &key.extended);
+        const auto vk = NormalizeWindowsModifierVk(key.key_code, key.scan_code, key.extended);
+        UpdatePressedKey(held, {vk, key.scan_code, key.extended}, key.is_down);
+      }
+      if (HandleGameModeEnter(input, consumed_game_enter_, held, pressed_keys_mutex_, exit_game_mode_))
+        return 0;
+    }
+#endif
     QueueAfterPaste(CapturedKeyboardQueue::Event{input, {}});
     return 0;
   }
@@ -407,7 +430,7 @@ int KeyboardController::SendKeyCommand(int key_code, bool is_down,
     if (!is_down) suppressed_paste_key_ = 0;
     return 0;
   }
-  if (key_code == kVkReturn && !preserve_metadata && HandleGameModeEnter(is_down, extended))
+  if (HandleGameModeEnter(input, consumed_game_enter_, pressed_keys_, pressed_keys_mutex_, exit_game_mode_))
     return 0;
   if (is_down && IsPasteShortcut(key_code)) {
     const auto sample = owner_.clipboard_.PreparePaste();
@@ -441,27 +464,6 @@ int KeyboardController::SendKeyCommand(int key_code, bool is_down,
 #endif
   ForwardKey(input);
   return 0;
-}
-
-bool KeyboardController::HandleGameModeEnter(bool down, bool extended) {
-  // Keep repeats and the matching release local even after game mode ends.
-  if (consumed_game_enter_[extended]) {
-    if (!down) consumed_game_enter_[extended] = false;
-    return true;
-  }
-  if (!down || !exit_game_mode_) return false;
-  {
-    std::lock_guard lock(pressed_keys_mutex_);
-    const auto held = [&](int vk) { return pressed_keys_.count({vk, false}) != 0; };
-    const bool ctrl = held(0x11) || held(0xA2) || held(0xA3);
-    const bool alt = held(0x12) || held(0xA4) || held(0xA5);
-    const bool shift = held(0x10) || held(0xA0) || held(0xA1);
-    if (!ctrl || !alt || shift || held(0x5B) || held(0x5C) ||
-        pressed_keys_.count({kVkReturn, extended})) return false;
-  }
-  if (!exit_game_mode_()) return false;
-  consumed_game_enter_[extended] = true;
-  return true;
 }
 
 bool KeyboardController::IsPasteShortcut(int key_code) {
@@ -563,6 +565,14 @@ void KeyboardController::FlushPendingPaste() {
   queued.pop_front();
   for (const auto& event : queued) {
     if (const auto* key_event = std::get_if<CapturedKeyboardQueue::Event>(&event)) {
+#ifdef _WIN32
+      // 入队时已按当时的组合键判定过 Enter，回放不能误用后一次捕获的退出状态。
+      if (key_event->key.key_code == kVkReturn) {
+        if (paste_queue_.empty()) ForwardKey(key_event->key);
+        else QueueAfterPaste(*key_event);
+        continue;
+      }
+#endif
       SendCapturedEvent(*key_event);
     } else {
       ReplayPointer(std::get<DeferredPointer>(event));
