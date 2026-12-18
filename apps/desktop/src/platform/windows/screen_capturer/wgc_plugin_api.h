@@ -19,7 +19,13 @@ class ScreenCapturer;
 #define CROSSDESK_WGC_PLUGIN_API
 #endif
 
+struct ID3D11Texture2D;
 extern "C" {
+// 纹理仅在同步调用期间有效。成功时将一份由 EXE 管理的引用交给插件。
+using CrossDeskWgcNv12ConverterV1 = const MiniRtcNativeVideoFrame* (*)(
+    void* context, int monitor, ID3D11Texture2D* texture);
+CROSSDESK_WGC_PLUGIN_API int CrossDeskSetWgcNv12ConverterV1(
+    crossdesk::ScreenCapturer* capturer, CrossDeskWgcNv12ConverterV1 converter, void* context);
 using CrossDeskWgcReadFrameRate = int (*)(const void* context);
 CROSSDESK_WGC_PLUGIN_API crossdesk::ScreenCapturer*
 CrossDeskCreateWgcCapturer();

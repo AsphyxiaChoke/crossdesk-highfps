@@ -47,6 +47,16 @@ class ScreenCapturerWgc : public ScreenCapturer,
   int ResetToInitialMonitor() override;
 
   void OnFrame(const WgcSession::wgc_session_frame& frame, int id) override;
+  int SetConverter(CrossDeskWgcNv12ConverterV1 converter, void* context) {
+    if (running_) return -1;
+    converter_ = converter;
+    converter_context_ = context;
+    return 0;
+  }
+  WgcNativeFrame Convert(int id, ID3D11Texture2D* texture) override {
+    return WgcNativeFrame(converter_ ? converter_(converter_context_, id, texture) : nullptr);
+  }
+  void ClearFrame() override;
   void FrameAvailable() override { SetEvent(frame_event_->get()); }
   void RepeatFrame(int id) override;
 
@@ -84,6 +94,9 @@ class ScreenCapturerWgc : public ScreenCapturer,
   std::thread sampling_thread_;
   std::shared_ptr<winrt::handle> frame_event_ =
       std::make_shared<winrt::handle>(CreateEventW(nullptr, FALSE, FALSE, nullptr));
+  CrossDeskWgcNv12ConverterV1 converter_ = nullptr;
+  void* converter_context_ = nullptr;
+  WgcNativeFrame cached_native_;
   int cached_monitor_ = -1;
   bool cached_cursor_embedded_ = false;
 

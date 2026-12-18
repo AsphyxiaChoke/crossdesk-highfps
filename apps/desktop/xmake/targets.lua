@@ -251,6 +251,10 @@ function setup_targets()
         set_kind("binary")
         set_default(false)
         add_files("apps/desktop/tests/video_callback_lifetime_test.cpp")
+        if is_os("windows") then
+            add_includedirs("deps/submodules/minirtc/src/api")
+            add_deps("wgc_plugin", {inherit = false})
+        end
 
     target("windows_manifest_resource_test")
         set_kind("binary")

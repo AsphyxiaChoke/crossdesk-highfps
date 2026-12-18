@@ -4,6 +4,9 @@
 #include <Windows.h>
 
 #include <chrono>
+#include "wgc_native_frame.h"
+
+struct ID3D11Texture2D;
 
 namespace crossdesk {
 
@@ -16,12 +19,15 @@ class WgcSession {
 
     const unsigned char* data;
     bool cursor_captured;
+    const MiniRtcNativeVideoFrame* native = nullptr;
   };
 
   class wgc_session_observer {
    public:
     virtual ~wgc_session_observer() {}
     virtual void OnFrame(const wgc_session_frame& frame, int id) = 0;
+    virtual WgcNativeFrame Convert(int id, ID3D11Texture2D* texture) = 0;
+    virtual void ClearFrame() = 0;
     virtual void FrameAvailable() = 0;
     virtual void RepeatFrame(int id) = 0;
   };

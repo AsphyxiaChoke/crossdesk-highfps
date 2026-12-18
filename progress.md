@@ -133,3 +133,29 @@ Windows 游戏捕获使用独立定时器及作用域 1 ms 时钟精度，输入
 - `scripts/test_windows.ps1`：补充或适配融合自动隐私回执、多控分屏与末次断开显示恢复回归检查。
 - `progress.md`：追加本轮实施与验证记录。
 - 回滚点：`f65814e38df47ca0f10be4e545544793f43a945d`。可用 `git switch -c rollback-c4 f65814e38df47ca0f10be4e545544793f43a945d` 在独立分支恢复本轮之前的状态。
+
+## 2026-12-18 - Task: C5 接入 WGC 可选共享 NV12 输出与跨插件帧生命周期
+
+### What was done
+
+在色调映射后、CPU 回读前尝试 EXE 内 D3D11 转换池。沿用三槽与 WMF 反馈，CUDA 构建对 NVIDIA 启用原生帧；无导出、WARP、奇数尺寸、无空槽等使用当帧 CPU 路径。停止、换屏及帧池重建撤销重复缓存。
+
+### Testing
+
+隔离构建 wgc_plugin、screen_capturer 成功。video_callback_lifetime_test 实际加载和卸载新 DLL，模拟编码引用跨卸载回读及释放，通过。真实 GPU、跨卡与高刷另验。
+
+### Notes
+
+- `apps/desktop/src/platform/windows/screen_capturer/screen_capturer_wgc.cpp`：接入接入 WGC 可选共享 NV12 输出与跨插件帧生命周期的screen_capturer_wgc逻辑。
+- `apps/desktop/src/platform/windows/screen_capturer/screen_capturer_wgc.h`：接入接入 WGC 可选共享 NV12 输出与跨插件帧生命周期的screen_capturer_wgc逻辑。
+- `apps/desktop/src/platform/windows/screen_capturer/wgc_native_frame.h`：接入接入 WGC 可选共享 NV12 输出与跨插件帧生命周期的wgc_native_frame逻辑。
+- `apps/desktop/src/platform/windows/screen_capturer/wgc_plugin_api.h`：接入接入 WGC 可选共享 NV12 输出与跨插件帧生命周期的wgc_plugin_api逻辑。
+- `apps/desktop/src/platform/windows/screen_capturer/wgc_plugin_capturer.h`：接入接入 WGC 可选共享 NV12 输出与跨插件帧生命周期的wgc_plugin_capturer逻辑。
+- `apps/desktop/src/platform/windows/screen_capturer/wgc_plugin_entry.cpp`：接入接入 WGC 可选共享 NV12 输出与跨插件帧生命周期的wgc_plugin_entry逻辑。
+- `apps/desktop/src/platform/windows/screen_capturer/wgc_session.h`：接入接入 WGC 可选共享 NV12 输出与跨插件帧生命周期的wgc_session逻辑。
+- `apps/desktop/src/platform/windows/screen_capturer/wgc_session_impl.cpp`：接入接入 WGC 可选共享 NV12 输出与跨插件帧生命周期的wgc_session_impl逻辑。
+- `apps/desktop/tests/video_callback_lifetime_test.cpp`：补充或适配接入 WGC 可选共享 NV12 输出与跨插件帧生命周期回归检查。
+- `apps/desktop/xmake/targets.lua`：更新接入 WGC 可选共享 NV12 输出与跨插件帧生命周期相关的构建与测试目标。
+- `docs/Windows自用版同步与验收.md`：更新接入 WGC 可选共享 NV12 输出与跨插件帧生命周期相关的使用说明与验收条件。
+- `progress.md`：追加本轮实施与验证记录。
+- 回滚点：`3be627098d355aefe3d6468e0067ec283b276391`。可用 `git switch -c rollback-c5 3be627098d355aefe3d6468e0067ec283b276391` 在独立分支恢复本轮之前的状态。
