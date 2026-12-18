@@ -716,11 +716,9 @@ bool VerifyWorkbenchActions() {
         position, slint::PointerEventButton::Left);
   };
   int copies = 0, visibility_changes = 0, refreshes = 0, connections = 0;
-  bool gallery_opened = false;
   window->on_copy_local_id([&] { ++copies; return true; });
   window->on_toggle_password_visibility([&] { ++visibility_changes; });
   window->on_refresh_password([&] { ++refreshes; });
-  window->on_open_gallery([&] { gallery_opened = true; });
   window->set_remote_id_input("987 654 321");
   window->on_connect_requested([&](slint::SharedString id) {
     if (id == "987 654 321") ++connections;
@@ -748,20 +746,7 @@ bool VerifyWorkbenchActions() {
   click(width - 38, 20);
   click(width - 78, 56);
   if (!window->get_settings_open()) return false;
-  // Both tabs must remain at the same position, including with a save error.
-  click(width / 2 + 87, 89);
-  if (window->get_settings_tab() != 1) return false;
-  click(width / 2 - 87, 89);
-  if (window->get_settings_tab() != 0) return false;
-  click(width / 2 + 87, 89);
-  window->set_gallery_settings_error("Unable to save settings. Please try again.");
-  click(width / 2 - 87, 89);
-  if (window->get_settings_tab() != 0) return false;
-  window->set_gallery_settings_error("");
   window->set_settings_open(false);
-  // DeskHub follows the ID/IP mode switch when direct IP connections are enabled.
-  click(window->get_ip_direct_enabled() ? 204 : 60, 20);
-  if (!gallery_opened) return false;
   crossdesk::ui::RecentConnection device{};
   device.remote_id = "987654321";
   device.display_name = "Workstation";
@@ -927,8 +912,8 @@ int main() {
     return 8;
   }
   window->set_update_available(true);
-  if (!window->get_update_open()) {
-    std::cerr << "Finding an update must automatically open the update dialog\n";
+  if (window->get_update_open()) {
+    std::cerr << "Finding an update must leave the update dialog closed\n";
     return 8;
   }
   // The Later button closes the dialog by assigning update-open = false.
@@ -964,8 +949,8 @@ int main() {
   {
     auto next_launch = crossdesk::ui::MainWindow::create();
     next_launch->set_update_available(true);
-    if (!next_launch->get_update_open()) {
-      std::cerr << "A new launch must show the available update again\n";
+    if (next_launch->get_update_open()) {
+      std::cerr << "A new launch must leave the update dialog closed\n";
       return 8;
     }
   }

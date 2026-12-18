@@ -266,10 +266,8 @@ void GuiRuntime::ConnectLan(const std::string& address, unsigned port,
       std::unique_lock lock(remote_sessions_mutex_);
       remote_sessions_[session->key] = props;
     }
-    if (!mode.background) {
-      connection_dialog_target_ = session->key;
-      show_connection_status_window_ = false;
-    }
+    connection_dialog_target_ = session->key;
+    show_connection_status_window_ = false;
     lan_error_.clear();
   } catch (const std::exception& error) {
     lan_error_ = error.what();

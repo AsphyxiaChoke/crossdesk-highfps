@@ -1,0 +1,35 @@
+
+## 2026-12-18 - Task: C1 纯净版与连接默认值
+
+### What was done
+
+仅 Windows 首次创建配置默认使用 8.138.201.116:9099，保留自建配置与直连。移除官方更新、公告及桌面墙入口，保留近期预览、拒绝密码重试和窗口适配。
+
+### Testing
+
+检查默认值、新配置分支、主窗引用与 Windows 目标依赖，通过 git diff --cached --check。隔离构建和仓库结构测试结果见最终报告。
+
+### Notes
+
+- `apps/desktop/src/config_center/config_center.cpp`：更新纯净版与连接默认值相关的本地配置。
+- `apps/desktop/src/config_center/config_center.h`：更新纯净版与连接默认值相关的本地配置。
+- `apps/desktop/src/gui/application/gui_application.cpp`：更新纯净版与连接默认值相关的界面状态与交互。
+- `apps/desktop/src/gui/application/gui_application.h`：更新纯净版与连接默认值相关的界面状态与交互。
+- `apps/desktop/src/gui/features/clipboard/clipboard_controller.cpp`：更新纯净版与连接默认值相关的粘贴目标限制。
+- `apps/desktop/src/gui/features/devices/session_device_manager.cpp`：更新纯净版与连接默认值相关的按控制端分流与输入管理。
+- `apps/desktop/src/gui/runtime/connection_runtime.cpp`：更新纯净版与连接默认值相关的会话建立与清理。
+- `apps/desktop/src/gui/runtime/gui_runtime.cpp`：更新纯净版与连接默认值相关的运行时状态与接线。
+- `apps/desktop/src/gui/runtime/gui_runtime.h`：更新纯净版与连接默认值相关的运行时状态与接线。
+- `apps/desktop/src/gui/runtime/lan_runtime.cpp`：更新纯净版与连接默认值相关的直连会话。
+- `apps/desktop/src/gui/runtime/peer_event_handler.cpp`：更新纯净版与连接默认值相关的连接事件处理。
+- `apps/desktop/src/gui/runtime/peer_media_callbacks.cpp`：更新纯净版与连接默认值相关的媒体回调。
+- `apps/desktop/src/gui/runtime/remote_session.h`：更新纯净版与连接默认值相关的会话初始化和状态。
+- `apps/desktop/src/gui/runtime/runtime_state.h`：更新纯净版与连接默认值相关的运行时字段。
+- `apps/desktop/src/gui/ui/main_window.slint`：更新纯净版与连接默认值相关的主窗口入口和提示。
+- `apps/desktop/src/platform/common/gui/service_status_runtime.cpp`：更新纯净版与连接默认值相关的宿主状态的恢复条件。
+- `apps/desktop/src/platform/windows/gui/application/local_host_application.cpp`：更新纯净版与连接默认值相关的本机宿主消息。
+- `apps/desktop/tests/slint_ui_smoke_test.cpp`：补充或适配纯净版与连接默认值回归检查。
+- `apps/desktop/xmake/targets.lua`：更新纯净版与连接默认值相关的构建与测试目标。
+- `docs/Windows自用版同步与验收.md`：更新纯净版与连接默认值相关的使用说明与验收条件。
+- `progress.md`：追加本轮实施与验证记录。
+- 回滚点：`e10806879d98e4dab6cf82ce910d45b57b2c1ab5`。可用 `git switch -c rollback-c1 e10806879d98e4dab6cf82ce910d45b57b2c1ab5` 在独立分支恢复本轮之前的状态。

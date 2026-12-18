@@ -49,6 +49,7 @@ struct SignalServer {
 
 class ConfigCenter {
  public:
+  static constexpr const char* kPersonalSignalHost = "8.138.201.116";
   enum class LANGUAGE {
     CHINESE = 0, ENGLISH = 1, RUSSIAN = 2, TRADITIONAL_CHINESE = 3,
     JAPANESE = 4, KOREAN = 5, GERMAN = 6, FRENCH = 7, SPANISH = 8,
