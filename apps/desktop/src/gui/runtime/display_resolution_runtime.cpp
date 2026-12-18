@@ -139,8 +139,13 @@ void GuiRuntime::RestoreHostDisplayResolutions(bool force) {
       (now < next_display_resolution_restore_ ||
        !ConnectedControllers().empty()))
     return;
-  next_display_resolution_restore_ = now + 2000;
   std::lock_guard lock(native_display_resolution_mutex);
+#ifdef _WIN32
+  // 查询空闲控制者时也可能发生末次断开。取得显示锁后再交接，挂起时保留代次和记录。
+  if (privacy_.RecoveryPending() || host_display_recovery_.FrontendRecoveryPending()) return;
+#endif
+  handled_display_resolution_epoch_ = epoch;
+  next_display_resolution_restore_ = now + 2000;
 #ifdef _WIN32
   if (!IsCurrentSessionUserDesktopActive())
     return;
@@ -154,6 +159,10 @@ void GuiRuntime::RestoreHostDisplayResolutions(bool force) {
 }
 
 void GuiRuntime::HandleDisplayResolutionChanges() {
+#ifdef _WIN32
+  // 推迟首次恢复和新会话的模式应用，等物理屏稳定后再解析设备与当前模式。
+  if (privacy_.RecoveryPending() || host_display_recovery_.FrontendRecoveryPending()) return;
+#endif
   // Recover before a fast reconnect can establish a new baseline. The
   // unattended host uses its own cache and may start on the lock screen.
   bool startup_recovery = false;

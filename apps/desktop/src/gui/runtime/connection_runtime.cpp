@@ -368,6 +368,10 @@ void GuiRuntime::HandleServerControllerDisconnected(
   std::string remaining_controller_id;
   {
     std::unique_lock lock(connection_status_mutex_);
+#ifdef _WIN32
+    // 断开会同时销毁本地和镜像传输代次，须先用旧归属结清急停。
+    ForgetPrivacyConnection(remote_id);
+#endif
     connection_status_.erase(remote_id);
     controller_connection_epochs_.erase(remote_id);
     controller_displays_.erase(remote_id);
@@ -409,9 +413,9 @@ void GuiRuntime::HandleServerControllerDisconnected(
                                           std::memory_order_relaxed);
 #endif
     if (!has_connected_controller) {
-      ++display_resolution_epoch_;
-      // Serialize recovery with privacy admission on a concurrent reconnect.
+      // 先登记异步隐私恢复，再发布断开代次，快速重连也不能越过交接。
       privacy_.Disconnected();
+      ++display_resolution_epoch_;
       if (managed_host_frontend_) privacy_.CaptureChanged(false);
     }
   }
@@ -859,7 +863,8 @@ void GuiRuntime::CloseConnectionPeer() {
     mirrored_controllers_.clear();
     detached_mirror_history_.clear();
     local_controller_info_.clear();
-    local_host_status_.controllers_dirty = true;
+    if (unattended_host_) PublishLocalHostControllersLocked();
+    else local_host_status_.controllers_dirty = true;
   }
 #endif
   signal_connected_ = false;

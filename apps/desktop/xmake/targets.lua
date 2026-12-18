@@ -219,6 +219,17 @@ function setup_targets()
         add_files("apps/desktop/tests/remote_stream_preferences_test.cpp",
             "apps/desktop/src/gui/features/settings/remote_display_settings_store.cpp")
 
+    target("remote_privacy_preferences_test")
+        set_kind("binary")
+        set_default(false)
+        add_deps("crossdesk_wire")
+        add_includedirs("apps/desktop/src")
+        add_files("apps/desktop/tests/remote_privacy_preferences_test.cpp")
+        if is_plat("windows") then
+            add_deps("rd_log")
+            add_files("apps/desktop/src/privacy/privacy_controller.cpp")
+        end
+
     target("repository_structure_test")
         set_kind("binary")
         set_default(false)
@@ -799,7 +810,8 @@ function setup_targets()
             "apps/desktop/src/platform/common/gui/service_status_runtime.cpp",
             "apps/desktop/src/gui/features/devices/*.cpp", "apps/desktop/src/gui/features/input/*.cpp",
             "apps/desktop/src/gui/features/clipboard/*.cpp", "apps/desktop/src/gui/features/file_transfer/*.cpp",
-            "apps/desktop/src/gui/features/settings/*.cpp", "apps/desktop/src/gui/features/gallery/*.cpp")
+            "apps/desktop/src/gui/features/settings/*.cpp")
+        remove_files("apps/desktop/src/gui/runtime/announcement_inbox.cpp")
         -- Only these translation units consume the application version. Keep
         -- version changes out of the flags for media and the rest of the GUI.
         add_files("apps/desktop/src/gui/application/gui_application.cpp",

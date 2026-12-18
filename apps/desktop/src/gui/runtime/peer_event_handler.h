@@ -58,8 +58,10 @@ public:
   }
   void FlushEarlyData();
   void ApplyConnectionStatus(MiniRtcConnectionStatus status, const std::string& id,
-                             int64_t connected_at = 0) {
-    DispatchConnectionStatus(status, id.data(), id.size(), this, connected_at);
+                             int64_t connected_at = 0, uint64_t transport_epoch = 0,
+                             uint64_t automatic_attachment = 0) {
+    DispatchConnectionStatus(status, id.data(), id.size(), this, connected_at,
+                             transport_epoch, automatic_attachment);
   }
   bool StopAcceptingIfIdle() { return callbacks_.StopAcceptingIfIdle(); }
   void StopAccepting() { callbacks_.StopAccepting(); }
@@ -105,9 +107,12 @@ private:
   std::atomic<bool> endpoint_closed_{false};
 #endif
   void ProcessConnectionStatus(MiniRtcConnectionStatus status, const std::string& remote_id,
-                               int64_t connected_at);
+                               int64_t connected_at, uint64_t transport_epoch = 0,
+                               uint64_t automatic_attachment = 0);
   static void DispatchConnectionStatus(MiniRtcConnectionStatus status, const char* id,
-                                       size_t size, void* context, int64_t connected_at = 0);
+                                       size_t size, void* context, int64_t connected_at = 0,
+                                       uint64_t transport_epoch = 0,
+                                       uint64_t automatic_attachment = 0);
   std::string HistoryControllerId(const std::string& remote_id) const;
   void RecordIncomingConnection(const std::string& remote_id, int64_t connected_at);
   void SendClientInfo(MiniRtcPeerPtr* viewer = nullptr);

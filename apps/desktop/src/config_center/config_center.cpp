@@ -409,6 +409,7 @@ int ConfigCenter::Load(LoadMode mode) {
   if (profiles.is_object()) {
     for (const auto& [scope, profile] : profiles.items())
       if (profile.is_string()) ini_->keyboard_mappings.emplace(scope, profile.get<std::string>());
+  }
   if (!ini_->GetValue(section_, "clipboard_disabled_devices", nullptr)) {
     const auto legacy = nlohmann::json::parse(LegacyStreamPreferences(), nullptr, false);
     if (legacy.is_object() && !legacy.empty()) {
