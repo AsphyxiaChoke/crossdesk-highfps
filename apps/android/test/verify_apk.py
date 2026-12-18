@@ -185,10 +185,16 @@ if __name__ == '__main__':
             parser.error('--aapt2, --version-name and --version-code must be supplied together')
         badging = subprocess.check_output([str(args.aapt2), 'dump', 'badging', str(args.apk)], encoding='utf-8')
         verify_package_version(badging, args.version_name, args.version_code, application_id)
+        resources = subprocess.check_output([str(args.aapt2), 'dump', 'resources', str(args.apk)], encoding='utf-8')
+        host = '8.138.201.116' if personal else 'api.crossdesk.cn'
+        if not re.search(r'string/default_signaling_host\s+\(\) "' + re.escape(host) + '"', resources):
+            raise ValueError(f'Unexpected default signaling host: expected {host}')
+        xmltree = subprocess.check_output([str(args.aapt2), 'dump', 'xmltree', '--file', 'AndroidManifest.xml',
+                                           str(args.apk)], encoding='utf-8')
         if personal:
-            xmltree = subprocess.check_output([str(args.aapt2), 'dump', 'xmltree', '--file', 'AndroidManifest.xml',
-                                               str(args.apk)], encoding='utf-8')
             verify_ota_manifest(xmltree, application_id)
             print(f'PASS: {args.apk.name}: private OTA provider, URI grant and install permission')
+        elif OTA_PERMISSION in xmltree or OTA_PROVIDER in xmltree:
+            raise ValueError('Official configuration must not declare OTA install permission or provider')
         print(f'PASS: {args.apk.name}: versionName={args.version_name}, versionCode={args.version_code}')
     verify(args.apk, args.source_revision, args.minirtc_revision, args.notices_dir, personal)
