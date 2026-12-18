@@ -143,6 +143,12 @@ void IdSessionRouter::PreparedLocked(const std::string& id, RouteEntry& route) {
 }
 
 bool IdSessionRouter::Route(const MiniRtcSessionSignal& input) {
+  // 新端点先路由后建连，安装接力期间不接纳新的会话。
+  std::optional<personal_update::AdmissionAttempt> admission;
+  if (input.type == MiniRtcSessionStart) {
+    admission.emplace(runtime_.ota_admissions_);
+    if (!*admission) return false;
+  }
   EndpointInput signal{input.remote_id, input.session_id, input.type, input.local_id,
                        std::string(input.data ? input.data : "", input.size)};
   const auto& id = signal.id;

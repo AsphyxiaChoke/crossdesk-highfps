@@ -47,6 +47,7 @@ namespace crossdesk::unlock { struct HostExchange; }
 #ifdef _WIN32
 #include "local_host_channel.h"
 #include "platform/windows/gui/application/id_session_router.h"
+#include "features/updater/personal_update_platform.h"
 #include "platform/windows/gui/runtime/session_microphone_defaults.h"
 #include "platform/windows/gui/runtime/vb_cable_setup.h"
 #include "platform/windows/input/locked_mouse_motion.h"
@@ -216,6 +217,11 @@ class GuiRuntime : protected gui_detail::GuiState {
   bool HasRegistration() const;
   bool ApplyConnectionParams(const MiniRtcConnectionParams& params);
   int SendRegistrationMessage(const char* data, size_t size);
+#ifdef _WIN32
+  bool IdleForPersonalUpdate();
+  std::atomic<unsigned> ota_admissions_{0};
+  std::map<std::string, PeerEventHandler*> ota_rejected_controllers_;
+#endif
   void HandleServerControllerDisconnected(const std::string& remote_id,
                                           const char* reason);
   void HandleWindowsServiceIntegration();

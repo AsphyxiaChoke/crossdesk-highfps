@@ -835,6 +835,14 @@ inline constexpr TranslationRow kTranslationRows[] = {
   {"快捷键习惯", {"快捷键习惯", "Familiar shortcuts", "Привычные сочетания", "慣用快速鍵", "使い慣れたショートカット", "익숙한 단축키", "Gewohnte Tastenkürzel", "Raccourcis habituels", "Atajos habituales", "Atalhos habituais", "Alışılmış kısayollar", "קיצורים מוכרים", "Phím tắt quen thuộc"}},
   {"物理位置", {"物理位置", "Physical positions", "По расположению", "實體位置", "キーの位置", "물리적 위치", "Tastenpositionen", "Position physique", "Posición física", "Posição física", "Fiziksel konum", "מיקום פיזי", "Vị trí phím"}},
   {"自定义", {"自定义", "Custom", "Пользовательский", "自定義", "カスタム", "커스텀", "Benutzerdefiniert", "Personnalisé", "Personalizado", "Personalizado", "Özel", "מותאם אישית", "Tùy chỉnh"}},
+  {"立即更新", {"立即更新", "Update now", "Обновить сейчас", "立即更新", "今すぐ更新", "지금 업데이트", "Jetzt aktualisieren", "Mettre à jour", "Actualizar ahora", "Atualizar agora", "Şimdi güncelle", "עדכון עכשיו", "Cập nhật ngay"}},
+  {"打开下载目录", {"打开下载目录", "Show download folder", "Открыть папку загрузок", "開啟下載資料夾", "ダウンロードフォルダーを開く", "다운로드 폴더 열기", "Downloadordner öffnen", "Ouvrir le dossier de téléchargement", "Abrir carpeta de descargas", "Abrir pasta de downloads", "İndirme klasörünü aç", "פתיחת תיקיית ההורדות", "Mở thư mục tải xuống"}},
+  {"正在下载：", {"正在下载：", "Downloading:", "Загрузка:", "正在下載：", "ダウンロード中：", "다운로드 중:", "Download:", "Téléchargement :", "Descargando:", "Baixando:", "İndiriliyor:", "מוריד:", "Đang tải xuống:"}},
+  {"正在校验 SHA-256…", {"正在校验 SHA-256…", "Verifying SHA-256…", "Проверка SHA-256…", "正在驗證 SHA-256…", "SHA-256 を検証しています…", "SHA-256 확인 중…", "SHA-256 wird geprüft…", "Vérification du SHA-256…", "Verificando SHA-256…", "Verificando SHA-256…", "SHA-256 doğrulanıyor…", "מתבצע אימות SHA-256…", "Đang xác minh SHA-256…"}},
+  {"等待管理员授权…", {"等待管理员授权…", "Waiting for administrator approval…", "Ожидание подтверждения администратора…", "等待管理員授權…", "管理者の承認を待っています…", "관리자 승인 대기 중…", "Warten auf Administratorfreigabe…", "En attente de l’autorisation de l’administrateur…", "Esperando la autorización del administrador…", "Aguardando autorização do administrador…", "Yönetici onayı bekleniyor…", "ממתין לאישור מנהל מערכת…", "Đang chờ quản trị viên phê duyệt…"}},
+  {"更新未完成，请重试。", {"更新未完成，请重试。", "Update did not complete. Try again.", "Обновление не завершено. Повторите попытку.", "更新未完成，請重試。", "更新が完了しませんでした。再試行してください。", "업데이트가 완료되지 않았습니다. 다시 시도하세요.", "Das Update wurde nicht abgeschlossen. Versuchen Sie es erneut.", "La mise à jour a échoué. Réessayez.", "La actualización no se completó. Inténtalo de nuevo.", "A atualização não foi concluída. Tente novamente.", "Güncelleme tamamlanmadı. Tekrar deneyin.", "העדכון לא הושלם. נסו שוב.", "Chưa cập nhật xong. Vui lòng thử lại."}},
+  {"无法确认被控端是否空闲。请检查 CrossDesk 服务后重试。", {"无法确认被控端是否空闲。请检查 CrossDesk 服务后重试。", "Could not confirm that the host is idle. Check the CrossDesk service and retry.", "Не удалось подтвердить, что хост свободен. Проверьте службу CrossDesk и повторите попытку.", "無法確認被控端是否閒置。請檢查 CrossDesk 服務後重試。", "接続先が使用中か確認できません。CrossDesk サービスを確認して再試行してください。", "호스트가 유휴 상태인지 확인할 수 없습니다. CrossDesk 서비스를 확인하고 다시 시도하세요.", "Der Leerlauf des Hosts konnte nicht bestätigt werden. Prüfen Sie den CrossDesk-Dienst und versuchen Sie es erneut.", "Impossible de confirmer que l’hôte est inactif. Vérifiez le service CrossDesk et réessayez.", "No se pudo confirmar que el equipo esté inactivo. Comprueba el servicio CrossDesk y vuelve a intentarlo.", "Não foi possível confirmar se o host está ocioso. Verifique o serviço CrossDesk e tente novamente.", "Ana makinenin boşta olduğu doğrulanamadı. CrossDesk hizmetini kontrol edip yeniden deneyin.", "לא ניתן לוודא שהמארח פנוי. בדקו את שירות CrossDesk ונסו שוב.", "Không thể xác định máy chủ có đang rảnh không. Hãy kiểm tra dịch vụ CrossDesk rồi thử lại."}},
+  {"下载已校验。请结束远控和传输后安装。", {"下载已校验。请结束远控和传输后安装。", "Download verified. End remote sessions and transfers before installing.", "Загрузка проверена. Перед установкой завершите удалённые сеансы и передачу файлов.", "下載已驗證。請結束遠端控制和傳輸後安裝。", "ダウンロードを検証済みです。インストール前にリモート接続と転送を終了してください。", "다운로드를 확인했습니다. 설치하기 전에 원격 세션과 전송을 종료하세요.", "Download geprüft. Beenden Sie vor der Installation Fernsitzungen und Übertragungen.", "Téléchargement vérifié. Terminez les sessions à distance et les transferts avant l’installation.", "Descarga verificada. Finaliza las sesiones remotas y las transferencias antes de instalar.", "Download verificado. Encerre as sessões remotas e as transferências antes de instalar.", "İndirme doğrulandı. Kurulumdan önce uzak oturumları ve aktarımları sonlandırın.", "ההורדה אומתה. סיימו את ההפעלות מרחוק ואת ההעברות לפני ההתקנה.", "Đã xác minh tệp tải xuống. Hãy kết thúc phiên điều khiển và truyền tệp trước khi cài đặt."}},
 };
 
 struct NamedTranslation { const char* name; const char* literal; };
@@ -1247,6 +1255,15 @@ inline constexpr NamedTranslation kNamedTranslations[] = {
   {"server_tls", "服务器证书无效或已过期"},
   {"server_recovery", "请先在原服务器完成密码修改。"},
   {"invert_wheel", "翻转滚轮方向"},
+  {"retry_update_check", "重试"},
+  {"update_now", "立即更新"},
+  {"show_update_download", "打开下载目录"},
+  {"personal_update_downloading", "正在下载："},
+  {"update_verifying", "正在校验 SHA-256…"},
+  {"update_waiting_admin", "等待管理员授权…"},
+  {"update_try_again", "更新未完成，请重试。"},
+  {"update_host_unavailable", "无法确认被控端是否空闲。请检查 CrossDesk 服务后重试。"},
+  {"update_verified_waiting", "下载已校验。请结束远控和传输后安装。"},
 };
 inline constexpr const char* kSlintLiterals[] = {
   "此端口已被占用，",
@@ -1954,7 +1971,16 @@ inline constexpr const char* kSlintLiterals[] = {
   X(server_switch_failed) \
   X(server_tls) \
   X(server_recovery) \
-  X(invert_wheel)
+  X(invert_wheel) \
+  X(retry_update_check) \
+  X(update_now) \
+  X(show_update_download) \
+  X(personal_update_downloading) \
+  X(update_verifying) \
+  X(update_waiting_admin) \
+  X(update_try_again) \
+  X(update_host_unavailable) \
+  X(update_verified_waiting)
 
 }  // namespace localization
 }  // namespace crossdesk

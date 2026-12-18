@@ -185,3 +185,50 @@ windows_cursor_probe_test 模拟未知、短暂及持续矛盾、旧时间戳、
 - `scripts/test_windows.ps1`：补充或适配光标疑帧有限复核与冷却回探 DXGI回归检查。
 - `progress.md`：追加本轮实施与验证记录。
 - 回滚点：`d788a9065293aa8317fa3dd1b0c88bbef37bdc0e`。可用 `git switch -c rollback-c6 d788a9065293aa8317fa3dd1b0c88bbef37bdc0e` 在独立分支恢复本轮之前的状态。
+
+## 2026-12-18 - Task: C7 恢复自建 OTA 三处入口与旧空闲门禁
+
+### What was done
+
+保留自建 version.json、三处红点、SHA-256 校验、复查保留候选、安装器接力及现有空闲门禁。补齐 13 语种更新提示和交互式测试清单，未访问生产机。
+
+### Testing
+
+personal_updater_test、slint_popup_render_test 和主程序隔离联编应通过；下一批补充安装器事务与远控二次确认测试。
+
+### Notes
+
+- `apps/desktop/src/gui/application/application_state.h`：接入恢复自建 OTA 三处入口与旧空闲门禁的application_state逻辑。
+- `apps/desktop/src/gui/application/gui_application.cpp`：更新恢复自建 OTA 三处入口与旧空闲门禁相关的界面状态与交互。
+- `apps/desktop/src/gui/application/gui_application.h`：更新恢复自建 OTA 三处入口与旧空闲门禁相关的界面状态与交互。
+- `apps/desktop/src/gui/assets/localization/localization_data.h`：更新恢复自建 OTA 三处入口与旧空闲门禁相关的桌面翻译数据。
+- `apps/desktop/src/gui/features/file_transfer/file_transfer_manager.cpp`：接入恢复自建 OTA 三处入口与旧空闲门禁的file_transfer_manager逻辑。
+- `apps/desktop/src/gui/features/file_transfer/file_transfer_manager.h`：接入恢复自建 OTA 三处入口与旧空闲门禁的file_transfer_manager逻辑。
+- `apps/desktop/src/gui/features/updater/personal_update_controller.cpp`：接入恢复自建 OTA 三处入口与旧空闲门禁的personal_update_controller逻辑。
+- `apps/desktop/src/gui/features/updater/personal_update_controller.h`：接入恢复自建 OTA 三处入口与旧空闲门禁的personal_update_controller逻辑。
+- `apps/desktop/src/gui/features/updater/personal_update_core.cpp`：更新恢复自建 OTA 三处入口与旧空闲门禁相关的自建更新状态机。
+- `apps/desktop/src/gui/features/updater/personal_update_core.h`：更新恢复自建 OTA 三处入口与旧空闲门禁相关的自建更新状态机。
+- `apps/desktop/src/gui/features/updater/personal_update_platform.h`：接入恢复自建 OTA 三处入口与旧空闲门禁的personal_update_platform逻辑。
+- `apps/desktop/src/gui/features/updater/personal_update_ui.h`：接入恢复自建 OTA 三处入口与旧空闲门禁的personal_update_ui逻辑。
+- `apps/desktop/src/gui/runtime/connection_runtime.cpp`：更新恢复自建 OTA 三处入口与旧空闲门禁相关的会话建立与清理。
+- `apps/desktop/src/gui/runtime/gui_runtime.h`：更新恢复自建 OTA 三处入口与旧空闲门禁相关的运行时状态与接线。
+- `apps/desktop/src/gui/runtime/lan_runtime.cpp`：更新恢复自建 OTA 三处入口与旧空闲门禁相关的直连会话。
+- `apps/desktop/src/gui/runtime/peer_event_handler.cpp`：更新恢复自建 OTA 三处入口与旧空闲门禁相关的连接事件处理。
+- `apps/desktop/src/gui/ui/crossdesk_ui.slint`：更新恢复自建 OTA 三处入口与旧空闲门禁相关的界面组件导出。
+- `apps/desktop/src/gui/ui/main_window.slint`：更新恢复自建 OTA 三处入口与旧空闲门禁相关的主窗口入口和提示。
+- `apps/desktop/src/gui/ui/settings_controls.slint`：接入恢复自建 OTA 三处入口与旧空闲门禁的settings_controls逻辑。
+- `apps/desktop/src/gui/ui/ui_localization.h`：更新恢复自建 OTA 三处入口与旧空闲门禁相关的界面文本绑定。
+- `apps/desktop/src/platform/windows/gui/application/id_session_router.cpp`：接入恢复自建 OTA 三处入口与旧空闲门禁的id_session_router逻辑。
+- `apps/desktop/src/platform/windows/gui/application/local_host_application.cpp`：更新恢复自建 OTA 三处入口与旧空闲门禁相关的本机宿主消息。
+- `apps/desktop/src/platform/windows/gui/personal_update_platform.cpp`：接入恢复自建 OTA 三处入口与旧空闲门禁的personal_update_platform逻辑。
+- `apps/desktop/tests/personal_updater_test.cpp`：补充或适配恢复自建 OTA 三处入口与旧空闲门禁回归检查。
+- `apps/desktop/tests/repository_structure_test.cpp`：补充或适配恢复自建 OTA 三处入口与旧空闲门禁回归检查。
+- `apps/desktop/tests/slint_popup_render_test.cpp`：补充或适配恢复自建 OTA 三处入口与旧空闲门禁回归检查。
+- `apps/desktop/tests/slint_ui_smoke_test.cpp`：补充或适配恢复自建 OTA 三处入口与旧空闲门禁回归检查。
+- `apps/desktop/xmake/options.lua`：更新恢复自建 OTA 三处入口与旧空闲门禁相关的构建参数。
+- `apps/desktop/xmake/targets.lua`：更新恢复自建 OTA 三处入口与旧空闲门禁相关的构建与测试目标。
+- `docs/Windows自用版同步与验收.md`：更新恢复自建 OTA 三处入口与旧空闲门禁相关的使用说明与验收条件。
+- `localization/catalog.json`：更新恢复自建 OTA 三处入口与旧空闲门禁相关的翻译目录与平台映射。
+- `scripts/test_windows.ps1`：补充或适配恢复自建 OTA 三处入口与旧空闲门禁回归检查。
+- `progress.md`：追加本轮实施与验证记录。
+- 回滚点：`96d3b94ab55157223f9bbc07e32ab8dc7577c642`。可用 `git switch -c rollback-c7 96d3b94ab55157223f9bbc07e32ab8dc7577c642` 在独立分支恢复本轮之前的状态。

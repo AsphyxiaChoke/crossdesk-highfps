@@ -30,7 +30,7 @@
 namespace crossdesk {
 
 class UnattendedPower;
-namespace updater { class Controller; }
+namespace personal_update { class Controller; }
 namespace feedback { enum class ExportError; }
 
 // Slint application shell. GuiRuntime remains the owner of transport, media,
@@ -95,6 +95,13 @@ private:
   device_cli::Result RunDeviceCommand(const device_cli::Command& command, bool machine);
 #endif
 #ifdef _WIN32
+  std::unique_ptr<personal_update::Controller> personal_updater_;
+  void PollPersonalUpdate();
+  void InstallPersonalUpdate();
+  void FinishPersonalUpdatePreparation(uint64_t request, bool idle);
+  uint64_t ota_host_request_ = 0;
+  uint64_t ota_host_deadline_ = 0;
+  bool ota_host_unavailable_ = false;
   bool stop_service_on_tray_exit_ = false;
   void TickLocalHost();
   // Host thread only. Preserve the original expiry across retries.

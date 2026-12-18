@@ -97,6 +97,10 @@ bool FileTransferManager::ProcessSelectedFile(const std::string& path,
     const std::shared_ptr<RemoteSession>& props, const std::string& file_label,
     const std::string& remote_id, uint32_t file_id, const std::string& transfer_id,
     bool requested_by_peer) {
+#ifdef _WIN32
+  personal_update::AdmissionAttempt admission(owner_.ota_admissions_);
+  if (!admission) return false;
+#endif
   if (path.empty() || stopping_ || (props && (props->closing_ || props->view_only_))) return false;
   const auto file_path = PathFromUtf8(path);
   std::error_code ec;
@@ -461,6 +465,10 @@ std::shared_ptr<FileReceiver> FileTransferManager::ReceiverFor(
 
 void FileTransferManager::Receive(const char* data, size_t size,
     PeerEventHandler* handler, const std::string& remote) {
+#ifdef _WIN32
+  personal_update::AdmissionAttempt admission(owner_.ota_admissions_);
+  if (!admission) return;
+#endif
   if (!data || size < sizeof(FileChunkHeader) ||
       size > sizeof(FileChunkHeader) + UINT16_MAX + kFileChunkSize) return;
   std::filesystem::path directory;
@@ -499,11 +507,14 @@ void FileTransferManager::WriteIncoming() {
         chunk = std::move(incoming_.front());
         incoming_.pop_front();
         incoming_bytes_ -= chunk.bytes.size();
+        writing_ = true;
       }
     }
     if (chunk.receiver) {
       chunk.receiver->SetOutputDir(chunk.directory);
       chunk.receiver->OnData(chunk.bytes.data(), chunk.bytes.size());
+      std::lock_guard lock(incoming_mutex_);
+      writing_ = false;
     }
     if (Clock::now() >= next_poll) {
       PollReceivers();
@@ -682,6 +693,10 @@ std::string FileTransferManager::BeginBatch(const std::string& remote,
 
 bool FileTransferManager::Copy(const std::string& remote, const std::vector<std::string>& paths,
     const std::string& destination, bool download) {
+#ifdef _WIN32
+  personal_update::AdmissionAttempt admission(owner_.ota_admissions_);
+  if (!admission) return false;
+#endif
   if (paths.empty()) return false;
   const auto key = BeginBatch(remote, paths, download);
   if (browser_.Copy(remote, paths, destination, download, key)) return true;
@@ -691,6 +706,10 @@ bool FileTransferManager::Copy(const std::string& remote, const std::vector<std:
 
 bool FileTransferManager::CopyToPoint(const std::string& remote, std::vector<std::string> paths,
     int x, int y, FileBrowser::DropError error) {
+#ifdef _WIN32
+  personal_update::AdmissionAttempt admission(owner_.ota_admissions_);
+  if (!admission) return false;
+#endif
   if (paths.empty()) return false;
   const auto key = BeginBatch(remote, paths, false);
   if (browser_.CopyToPoint(remote, std::move(paths), x, y, std::move(error), key)) return true;
@@ -700,6 +719,10 @@ bool FileTransferManager::CopyToPoint(const std::string& remote, std::vector<std
 
 bool FileTransferManager::DownloadDrop(const std::string& remote, std::vector<std::string> paths,
     FileBrowser::DropTarget target, FileBrowser::DropError error) {
+#ifdef _WIN32
+  personal_update::AdmissionAttempt admission(owner_.ota_admissions_);
+  if (!admission) return false;
+#endif
   if (paths.empty() || !BrowserConnected(remote)) return false;
   const auto key = BeginBatch(remote, paths, true);
   if (browser_.DownloadDrop(remote, std::move(paths), std::move(target), key, std::move(error))) return true;
@@ -908,6 +931,10 @@ bool FileTransferManager::HandleBrowser(const char* data, size_t size,
     return false;
   auto message = FileBrowser::Json::parse(data, data + size, nullptr, false);
   if (!message.is_object() || message.value("type", FileBrowser::Json{}) != "file_browser") return false;
+#ifdef _WIN32
+  personal_update::AdmissionAttempt admission(owner_.ota_admissions_);
+  if (!admission) return true;
+#endif
   auto props = owner_.FindRemoteSession(remote);
   auto events = props ? props->peer_events_ : owner_.ControllerEvents(remote);
   if (owner_.unattended_host_ || !events || events.get() != handler || !events->DataAllowed() ||
