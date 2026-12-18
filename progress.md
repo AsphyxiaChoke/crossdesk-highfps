@@ -33,3 +33,33 @@
 - `docs/Windows自用版同步与验收.md`：更新纯净版与连接默认值相关的使用说明与验收条件。
 - `progress.md`：追加本轮实施与验证记录。
 - 回滚点：`e10806879d98e4dab6cf82ce910d45b57b2c1ab5`。可用 `git switch -c rollback-c1 e10806879d98e4dab6cf82ce910d45b57b2c1ab5` 在独立分支恢复本轮之前的状态。
+
+## 2026-12-18 - Task: C2 按设备记忆画面与工具栏并迁移自动视频策略
+
+### What was done
+
+保留官方顶部栏、分屏窗口与两项画质设置。旧三元组经校验后统一为策略 2，保留原画质与目标帧率，在下次保存时落盘。按屏更新分辨率保留扩展字段，遇不完整数组拒写。
+
+### Testing
+
+检查两参数菜单及有效回执保存路径；增加旧三策略、非法条目、读时不写与完整文档比对，保留 A-M01 夹具。仓库结构测试已在 C1 通过，C++ 终验见交付报告。
+
+### Notes
+
+- `apps/desktop/src/config_center/config_center.cpp`：更新按设备记忆画面与工具栏并迁移自动视频策略相关的本地配置。
+- `apps/desktop/src/config_center/config_center.h`：更新按设备记忆画面与工具栏并迁移自动视频策略相关的本地配置。
+- `apps/desktop/src/gui/application/gui_application.cpp`：更新按设备记忆画面与工具栏并迁移自动视频策略相关的界面状态与交互。
+- `apps/desktop/src/gui/application/gui_application.h`：更新按设备记忆画面与工具栏并迁移自动视频策略相关的界面状态与交互。
+- `apps/desktop/src/gui/features/settings/remote_device_preference_key.h`：接入按设备记忆画面与工具栏并迁移自动视频策略的remote_device_preference_key逻辑。
+- `apps/desktop/src/gui/features/settings/remote_display_settings_store.cpp`：接入按设备记忆画面与工具栏并迁移自动视频策略的remote_display_settings_store逻辑。
+- `apps/desktop/src/gui/features/settings/remote_display_settings_store.h`：接入按设备记忆画面与工具栏并迁移自动视频策略的remote_display_settings_store逻辑。
+- `apps/desktop/src/gui/runtime/connection_runtime.cpp`：更新按设备记忆画面与工具栏并迁移自动视频策略相关的会话建立与清理。
+- `apps/desktop/src/gui/runtime/lan_runtime.cpp`：更新按设备记忆画面与工具栏并迁移自动视频策略相关的直连会话。
+- `apps/desktop/src/gui/runtime/peer_event_handler.cpp`：更新按设备记忆画面与工具栏并迁移自动视频策略相关的连接事件处理。
+- `apps/desktop/src/gui/ui/stream_window.slint`：更新按设备记忆画面与工具栏并迁移自动视频策略相关的会话窗口控件。
+- `apps/desktop/src/gui/ui/ui_localization.h`：更新按设备记忆画面与工具栏并迁移自动视频策略相关的界面文本绑定。
+- `apps/desktop/tests/remote_stream_preferences_test.cpp`：补充或适配按设备记忆画面与工具栏并迁移自动视频策略回归检查。
+- `apps/desktop/xmake/targets.lua`：更新按设备记忆画面与工具栏并迁移自动视频策略相关的构建与测试目标。
+- `docs/Windows自用版同步与验收.md`：更新按设备记忆画面与工具栏并迁移自动视频策略相关的使用说明与验收条件。
+- `progress.md`：追加本轮实施与验证记录。
+- 回滚点：`f66e06c1da5d2214af2a46dd5d25ee8150c52d24`。可用 `git switch -c rollback-c2 f66e06c1da5d2214af2a46dd5d25ee8150c52d24` 在独立分支恢复本轮之前的状态。
