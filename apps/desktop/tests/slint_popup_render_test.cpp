@@ -154,7 +154,7 @@ bool VerifyWorkbenchPopups(RenderTestPlatform& platform) {
   const float settings_y = (height - 446) / 2;
   // 原生设置页使用滚动分组；语言与编码下拉框仍须处理按住和取消。
   const int combo_x = int(width / 2 + 100);
-  const int combo_y = int(settings_y + 150);
+  const int combo_y = int(settings_y + 104);
   const int popup_anchor_y = combo_y + 14 + 4;
   const auto combo_closed = screen.Region(combo_x - 35, popup_anchor_y + 2, 60, 60);
   screen.Click(combo_x, combo_y);

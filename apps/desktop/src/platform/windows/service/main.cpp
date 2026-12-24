@@ -110,7 +110,8 @@ int main(int argc, char* argv[]) {
     return 0;
   }
   if (command == "--install") {
-    return crossdesk::RunServiceInstallCommand(crossdesk::platform::CurrentExecutablePath());
+    const bool preserve_disabled = argc == 3 && std::string(argv[2]) == "--preserve-disabled";
+    return crossdesk::RunServiceInstallCommand(crossdesk::platform::CurrentExecutablePath(), preserve_disabled);
   }
   // The uninstaller must work without loading CrossDesk.exe or its UI runtime.
   // Purge before constructing the host, which initializes the service log.
