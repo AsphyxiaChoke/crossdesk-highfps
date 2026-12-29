@@ -750,3 +750,24 @@
 - `apps/android/test/unit/java/cn/crossdesk/mobile/SessionSignalingTest.java`：验证身份信令提交前后的失败路由。
 - `apps/android/test/unit/java/cn/crossdesk/mobile/SessionTargetTest.java`：验证会话与显示器目标归属匹配。
 - `progress.md`：追加本批操作、验证及回滚点。
+
+
+## 2026-12-29 - Task: Android 1.7.14-1 第 4 批：合并 14 语本地化目录（含阿拉伯语）与 B-01 折叠通知验证
+
+### What was done
+
+合并 `localization/catalog.json` 至 1517 条 14 语种：补齐个人 27 条词条及“仅本次会话”剪贴板提示的阿拉伯语（`ar`）译文，保留德语 `SRTP aktiviert` 修正，清理 Android 平台清单 45 条已删官方入口词条并恢复个人 28 项（每语 552 键）；通过 `localization/generate.py` 统一重新生成 `LocalizationKeys.java`、14 份 Android `strings.xml` 及 iOS/Harmony 德语 SRTP 派生差异；更新 `RemoteSessionNotificationTest` 覆盖全部 14 语种（显式核验 `values-ar`）与 320 dp 屏 212 dp 折叠宽度预算（22/26 字号，仅使用 `java.base,java.xml,java.logging`，禁 `java.awt`）。
+
+### Testing
+
+`python -X utf8 -B localization/generate.py --check` 通过（1517 strings, 14 language variants）；双版隔离编译各 64 份生产、7 份 JVM 单测、12 份设备测试，限模块 JUnit 各 58/58 通过（含 `RemoteSessionNotificationTest` 14 语含阿语 `ترحيل…` 22/26 字号 132/156 dp ≤ 212 dp），`VideoSettingsTest` 各 3/3 通过；静态确认 459 项 Java `L10n` 直接引用零缺失、已删词条零残留。
+
+### Notes
+
+- 本批前回滚点：`768e26eeaa`（以实际提交为准，完整 SHA 见 `git log`）；在本批提交为分支顶端且工作树干净时可用 `git revert --no-edit HEAD` 撤销本批。
+- `localization/catalog.json`：合并 14 语种个人词条、恢复剪贴板单次会话说明及德语 SRTP 修正，Android 平台清单 552 键。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/LocalizationKeys.java`：生成器统一更新键映射。
+- `apps/android/app/src/main/res/values*/strings.xml`（14 份，含 `values-ar`）：生成器统一更新各语种离线字符串。
+- `apps/android/test/unit/java/cn/crossdesk/mobile/RemoteSessionNotificationTest.java`：扩展为 14 语种断言并显式检查 `values-ar` 与 212 dp 折叠预算。
+- `apps/harmony/entry/src/main/ets/mobile/LocalizationData.ets`、`apps/ios/CrossDeskMobile/Resources/de.lproj/Localizable.strings`：生成器同步德语 `SRTP aktiviert` 差异。
+- `progress.md`：追加本批操作、验证及回滚点。
