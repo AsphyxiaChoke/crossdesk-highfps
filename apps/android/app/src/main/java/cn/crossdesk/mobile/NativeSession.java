@@ -47,8 +47,6 @@ final class NativeSession implements AutoCloseable {
         default void signaling(int state, String deviceId) { }
         default void signalingEnded(String reason) { ended(reason); }
         default void presence(JSONObject message) { }
-        default void announcement(JSONObject message) { }
-        default void announcementFailed(String requestId) { }
         default void hostKeyChanged(String expected, String observed) { ended(L10n.tr("直连证书无效")); }
         default void passwordRejected() { ended(L10n.tr("远端密码错误")); }
     }
@@ -682,7 +680,6 @@ final class NativeSession implements AutoCloseable {
                         listener.videoSize(width, height);
                     });
                 } else if (type == 7) networkStatistics.receive(new RemoteNetworkStatistics.Report(event),RemoteNetworkStatistics.now());
-                else if (type == 8 && signalReady) ui(() -> listener.announcement(event));
                 else if (type == 9 && signalReady && presenceRequested) {
                     long generation=event.optLong("generation");
                     if(generation==signalGeneration)ui(()->{if(generation==signalGeneration)listener.presence(event);});
@@ -759,10 +756,6 @@ final class NativeSession implements AutoCloseable {
     }
     void rememberDisplayResolution(RemoteDisplayResolutions.Display display,boolean follow){
         if(!closed&&connected)resolutionStore.remember(host,port,remote,display,follow);
-    }
-    void announcementRequest(JSONObject request,String requestId){
-        byte[] bytes=request.toString().getBytes(StandardCharsets.UTF_8);
-        execute(()->{if(!signalReady||identity.isEmpty()||!nAnnouncementRequest(handle,bytes))ui(()->listener.announcementFailed(requestId));});
     }
     static void wake(NativeSession signal, Handler main, JSONObject command,
                      java.util.function.Consumer<JSONObject> completion) {
@@ -974,8 +967,6 @@ final class NativeSession implements AutoCloseable {
         });
     }
     static native boolean nValidAppVersion(String version);
-    static native boolean nHasAppUpdate(String version, byte[] releaseJson);
-    static native String nCheckMobileUpdate(String version, byte[] releaseJson);
     static native String diagnosticReport(String directory, String host, int port, boolean failure);
     private static native long nCreate(NativeSession owner, String host, int port, String identity, String logs, String roots, String trustKey, boolean controllerOnly);
     private static native String nGenerateTrustKey();
@@ -1001,7 +992,6 @@ final class NativeSession implements AutoCloseable {
     private static native boolean nDisplayResolution(long handle,int displayId,String displayKey,int width,int height,
             long requestId,boolean virtualFollow,int viewportScale,int scalePercent);
     private static native boolean nVideoSettings(long handle,int quality,int frameRate,int preference,long requestId);
-    private static native boolean nAnnouncementRequest(long handle,byte[] data);
     private static native String nWake(long handle, String self, String command);
     private static native boolean nPresenceRequest(long handle,byte[] data);
     private static native boolean nClipboard(long handle, byte[] data);
