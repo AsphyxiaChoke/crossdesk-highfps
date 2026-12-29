@@ -1,3 +1,7 @@
+#ifdef _WIN32
+#include <windows.h>
+#include "../src/platform/windows/screen_capturer/wgc_native_frame.h"
+#endif
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -116,5 +120,30 @@ int main() {
   ok &= ExpectContains("OnVideoEncoded", on_video_encoded,
                        "it->second != context");
 
+#ifdef _WIN32
+  // 模拟编码队列留帧：插件缓存先释放，卸载后仍可回读并释放最后一份引用。
+  HMODULE plugin = LoadLibraryW(L"wgc_plugin.dll");
+  if (!plugin || !GetProcAddress(plugin, "CrossDeskSetWgcNv12ConverterV1")) return 2;
+  unsigned references = 1;
+  MiniRtcNativeVideoFrame descriptor{};
+  descriptor.type = MiniRtcNativeVideoFrameD3D11Nv12;
+  descriptor.owner = &references;
+  descriptor.retain = [](void* owner) { ++*static_cast<unsigned*>(owner); };
+  descriptor.release = [](void* owner) { --*static_cast<unsigned*>(owner); };
+  descriptor.copy_to_nv12 = [](void* owner, uint8_t*, size_t) {
+    return *static_cast<unsigned*>(owner) == 1 ? 0 : -1;
+  };
+  crossdesk::WgcNativeFrame queued;
+  {
+    crossdesk::WgcNativeFrame converted(&descriptor);
+    descriptor.retain(descriptor.owner);
+    crossdesk::WgcNativeFrame repeat(converted.get());
+    repeat->retain(repeat->owner);
+    queued.reset(repeat.get());
+  }
+  if (!FreeLibrary(plugin) || references != 1 || queued->copy_to_nv12(queued->owner, nullptr, 0)) return 3;
+  queued.reset();
+  if (references) return 4;
+#endif
   return ok ? 0 : 1;
 }

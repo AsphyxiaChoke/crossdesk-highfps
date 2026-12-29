@@ -23,6 +23,9 @@ class WgcPluginCapturer final : public ScreenCapturer {
   using SetCursorFn = decltype(&CrossDeskSetWgcCursorCapture);
   using FrameCursorFn = decltype(&CrossDeskWgcFrameCapturesCursor);
 
+  // 安全桌面助手传输 CPU 像素，仅桌面应用启用 GPU 转换。
+  static std::unique_ptr<ScreenCapturer> CreateForDesktop(const std::atomic<int>* frame_rate);
+
   // The rate source, when supplied, outlives the plugin instance.
   static std::unique_ptr<ScreenCapturer> Create(const std::atomic<int>* frame_rate = nullptr) {
     wchar_t module_path[MAX_PATH] = {0};
@@ -141,6 +144,8 @@ class WgcPluginCapturer final : public ScreenCapturer {
     // Use the legacy restart path unless both parts of the extension exist.
     if (!frame_cursor_fn_) set_cursor_fn_ = nullptr;
   }
+
+  std::shared_ptr<void> converter_context_;
 
   // Create() validates these before constructing the wrapper.
   HMODULE module_;

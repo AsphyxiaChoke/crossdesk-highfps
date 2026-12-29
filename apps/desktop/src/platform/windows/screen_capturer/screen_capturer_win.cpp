@@ -28,6 +28,7 @@
 #include "display_label.h"
 #include "virtual_display_binding.h"
 #include "dxgi_cursor_state.h"
+#include "dxgi_nv12_frames.h"
 #include "interactive_desktop.h"
 #include "interactive_state.h"
 #include "named_pipe_deadline.h"
@@ -67,7 +68,7 @@ std::unique_ptr<ScreenCapturer> CreateCaptureBackend(
   switch (method) {
     case ScreenCaptureMethod::Dxgi:
       return std::make_unique<ScreenCapturerDxgi>(&frame_rate);
-    case ScreenCaptureMethod::Wgc: return WgcPluginCapturer::Create(&frame_rate);
+    case ScreenCaptureMethod::Wgc: return WgcPluginCapturer::CreateForDesktop(&frame_rate);
     case ScreenCaptureMethod::Gdi: return std::make_unique<ScreenCapturerGdi>(&frame_rate);
     default: return nullptr;
   }
@@ -454,7 +455,80 @@ bool QuerySecureDesktopHelperFrame(
                                          captured_height_out, error_out);
 }
 
+struct WgcNv12Converter {
+  // 仅采样线程进入。池与所有权回调均编译在 EXE，插件卸载不影响编码队列。
+  static const MiniRtcNativeVideoFrame* ConvertTexture(void* context, int monitor,
+                                                       ID3D11Texture2D* texture) noexcept {
+    try {
+      return static_cast<WgcNv12Converter*>(context)->Convert(monitor, texture);
+    } catch (...) {
+      return nullptr;
+    }
+  }
+
+  const MiniRtcNativeVideoFrame* Convert(int monitor, ID3D11Texture2D* texture) {
+    if (!texture) return nullptr;
+    D3D11_TEXTURE2D_DESC desc{};
+    texture->GetDesc(&desc);
+    if (desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM || ((desc.Width | desc.Height) & 1))
+      return nullptr;
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    texture->GetDevice(&device);
+    if (!device || FAILED(device->GetDeviceRemovedReason())) return nullptr;
+    if (device.Get() != device_.Get() || monitor != slot_ || width_ != desc.Width || height_ != desc.Height) {
+      pool_.reset();
+      device_ = device;
+      slot_ = monitor;
+      width_ = desc.Width;
+      height_ = desc.Height;
+      const auto vendor = minirtc::D3D11AdapterVendorId(device.Get());
+      pool_ = DxgiNv12Frames::CreateForCapture(device.Get(), vendor, demand_);
+      native_ = false;
+      if (!pool_) LOG_INFO("WGC: CPU NV12, vendor={:#x}, slot={}", vendor, monitor);
+    }
+    if (pool_ && pool_->HasPersistentReadbackFailure()) {
+      LOG_WARN("WGC: persistent GPU readback failure, falling back to CPU NV12");
+      pool_.reset();
+      native_ = false;
+      return nullptr;
+    }
+    Microsoft::WRL::ComPtr<DxgiNv12Frame> frame;
+    if (pool_ && pool_->HasAvailableOutput() && (!demand_ || demand_->TryNative()))
+      frame = pool_->Convert(texture);
+    if (native_ != bool(frame)) {
+      native_ = bool(frame);
+      if (GetTickCount64() >= next_log_) {
+        LOG_INFO("WGC: {} NV12 {}x{} slot={}", native_ ? "shared D3D11" : "CPU", width_, height_, slot_);
+        next_log_ = GetTickCount64() + 2000;
+      }
+    }
+    return frame ? frame.Detach()->Descriptor() : nullptr;
+  }
+
+  Microsoft::WRL::ComPtr<ID3D11Device> device_;
+  Microsoft::WRL::ComPtr<WmfCaptureDemand> demand_;
+  std::unique_ptr<DxgiNv12Frames> pool_;
+  int slot_ = -1;
+  UINT width_ = 0, height_ = 0;
+  bool native_ = false;
+  ULONGLONG next_log_ = 0;
+};
+
 }  // namespace
+
+std::unique_ptr<ScreenCapturer> WgcPluginCapturer::CreateForDesktop(const std::atomic<int>* frame_rate) {
+  auto capturer = Create(frame_rate);
+  if (!capturer) return {};
+  auto& wgc = static_cast<WgcPluginCapturer&>(*capturer);
+  auto set_converter = reinterpret_cast<decltype(&CrossDeskSetWgcNv12ConverterV1)>(
+      GetProcAddress(wgc.module_, "CrossDeskSetWgcNv12ConverterV1"));
+  if (set_converter) {
+    auto converter = std::make_shared<WgcNv12Converter>();
+    if (!set_converter(wgc.impl_, &WgcNv12Converter::ConvertTexture, converter.get()))
+      wgc.converter_context_ = std::move(converter);
+  }
+  return capturer;
+}
 
 ScreenCapturerWin::ScreenCapturerWin() {}
 ScreenCapturerWin::~ScreenCapturerWin() { Destroy(); }

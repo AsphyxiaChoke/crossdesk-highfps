@@ -230,7 +230,7 @@ void SessionDeviceManager::UpdateDisplayCaptures() {
       capture.capturer.reset();
       capture.source.reset();
       capture.retry_at = now + std::chrono::seconds(2);
-      if (try_wgc && StartDisplayWindowCapture(key, capture, WgcPluginCapturer::Create(&capture_frame_rate_),
+      if (try_wgc && StartDisplayWindowCapture(key, capture, WgcPluginCapturer::CreateForDesktop(&capture_frame_rate_),
                                                capture_frame_rate_.load())) continue;
       StartDisplayWindowCapture(key, capture, CreateDisplayCapture(), 30);
       continue;
@@ -253,7 +253,7 @@ bool SessionDeviceManager::StartIndependentCapture(
   capture.prefer_dxgi = prefer_dxgi;
   if (prefer_dxgi && StartDisplayWindowCapture(
           key, capture, std::make_unique<ScreenCapturerDxgi>(&capture_frame_rate_), fps)) return true;
-  if (StartDisplayWindowCapture(key, capture, WgcPluginCapturer::Create(&capture_frame_rate_), fps))
+  if (StartDisplayWindowCapture(key, capture, WgcPluginCapturer::CreateForDesktop(&capture_frame_rate_), fps))
     return true;
   LOG_WARN("Independent capture falling back to GDI on {}", MakeDisplayStreamId(key.slot));
   return StartDisplayWindowCapture(key, capture, CreateDisplayCapture(), 30);

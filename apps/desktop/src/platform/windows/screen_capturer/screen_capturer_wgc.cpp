@@ -193,6 +193,7 @@ void ScreenCapturerWgc::RefreshDisplayBounds(bool resized) {
       if ((display.width & ~1) != nv12_width_ ||
           (display.height & ~1) != nv12_height_) {
         cached_monitor_ = -1;
+        cached_native_.reset();
       }
     }
   }
@@ -352,6 +353,7 @@ int ScreenCapturerWgc::Pause(int monitor_index) {
   if (!sessions_[monitor_index].paused_) {
     sessions_[monitor_index].session_->Pause();
     sessions_[monitor_index].paused_ = true;
+    ClearFrame();
     LOG_INFO("Pausing session {}", monitor_index);
   }
   return 0;
@@ -382,7 +384,7 @@ int ScreenCapturerWgc::Stop() {
     session.session_->Stop();
     session.running_ = false;
   }
-
+  ClearFrame();
   return 0;
 }
 
@@ -434,9 +436,16 @@ int ScreenCapturerWgc::ResetToInitialMonitor() {
   }
   return 0;
 }
+void ScreenCapturerWgc::ClearFrame() {
+  std::lock_guard lock(frame_mutex_);
+  cached_monitor_ = -1;
+  cached_native_.reset();
+}
+
 void ScreenCapturerWgc::OnFrame(const WgcSession::wgc_session_frame& frame,
                                 int id) {
   if (!frame.data && frame.width == 0 && frame.height == 0) {
+    ClearFrame();
     if (on_data_) on_data_(nullptr, ScreenCapturer::kBackendReset, 0, 0, "", nullptr);
     return;
   }
@@ -446,6 +455,7 @@ void ScreenCapturerWgc::OnFrame(const WgcSession::wgc_session_frame& frame,
 
   std::lock_guard<std::mutex> lock(frame_mutex_);
   cached_monitor_ = -1;
+  cached_native_.reset();
 
   if (on_data_) {
     if (id < 0 || id >= static_cast<int>(sessions_.size())) {
@@ -453,6 +463,26 @@ void ScreenCapturerWgc::OnFrame(const WgcSession::wgc_session_frame& frame,
       return;
     }
 
+    if (frame.native) {
+      const auto* native = frame.native;
+      if (native->type != MiniRtcNativeVideoFrameD3D11Nv12 || native->width != frame.width ||
+          native->height != frame.height || !native->retain || !native->release) return;
+      RefreshDisplayBounds(nv12_width_ != frame.width || nv12_height_ != frame.height);
+      // 下一帧若回落 CPU，即使尺寸不变也不能复用旧尺寸的缓冲区。
+      delete[] nv12_frame_;
+      nv12_frame_ = nullptr;
+      nv12_width_ = frame.width;
+      nv12_height_ = frame.height;
+      native->retain(native->owner);
+      cached_native_.reset(native);
+      cached_monitor_ = id;
+      cached_cursor_embedded_ = frame.cursor_captured;
+      CapturedFrameScope frame_scope({frame.cursor_captured});
+      const auto stream_id = MakeDisplayStreamId(id);
+      on_data_(nullptr, nv12_width_ * nv12_height_ * 3 / 2, nv12_width_, nv12_height_,
+               stream_id.c_str(), native);
+      return;
+    }
     if (!frame.data || frame.row_pitch == 0) {
       LOG_ERROR("WGC OnFrame received invalid frame: data={}, row_pitch={}",
                 (void*)frame.data, frame.row_pitch);
@@ -512,7 +542,7 @@ void ScreenCapturerWgc::RepeatFrame(int id) {
   const auto stream_id = MakeDisplayStreamId(id);
   CapturedFrameScope frame_scope({cached_cursor_embedded_, true});
   on_data_(nv12_frame_, nv12_width_ * nv12_height_ * 3 / 2, nv12_width_, nv12_height_,
-           stream_id.c_str(), nullptr);
+           stream_id.c_str(), cached_native_.get());
 }
 
 void ScreenCapturerWgc::CleanUp() {

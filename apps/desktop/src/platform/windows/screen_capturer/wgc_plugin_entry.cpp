@@ -42,6 +42,12 @@ void CrossDeskSetWgcPointerRefresh(crossdesk::ScreenCapturer* capturer, bool ena
   static_cast<crossdesk::ScreenCapturerWgc*>(capturer)->SetPointerRefresh(enabled);
 }
 
+int CrossDeskSetWgcNv12ConverterV1(crossdesk::ScreenCapturer* capturer,
+                                   CrossDeskWgcNv12ConverterV1 converter, void* context) {
+  if (!capturer) return -1;
+  return static_cast<crossdesk::ScreenCapturerWgc*>(capturer)->SetConverter(converter, context);
+}
+
 bool CrossDeskWgcFrameIsRepeat() {
   return crossdesk::current_capture_frame.repeated;
 }

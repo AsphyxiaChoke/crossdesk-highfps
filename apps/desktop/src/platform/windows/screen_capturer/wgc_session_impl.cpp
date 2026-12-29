@@ -303,6 +303,7 @@ int WgcSessionImpl::StartLocked(bool show_cursor) {
 }
 
 void WgcSessionImpl::StopLocked() {
+  if (observer_ && is_running_) observer_->ClearFrame();
   is_running_ = false;
   restart_on_sample_ = false;
 
@@ -422,6 +423,7 @@ void WgcSessionImpl::ReadFrameLocked(
   }
   if (hdr_changed || frame_size.Width != capture_frame_size_.Width ||
       frame_size.Height != capture_frame_size_.Height) {
+    if (observer_) observer_->ClearFrame();
     // The acquired surface still belongs to the old pool.
     frame.Close();
     d3d11_texture_mapped_ = nullptr;
@@ -453,6 +455,27 @@ void WgcSessionImpl::ReadFrameLocked(
   } else if (desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM) {
     return;
   }
+  const auto deliver = [&](UINT pitch, const unsigned char* data, const MiniRtcNativeVideoFrame* native) {
+    CURSORINFO cursor{};
+    cursor.cbSize = sizeof(cursor);
+    const bool cursor_captured =
+        last_show_cursor_ && GetCursorInfo(&cursor) && cursor.hCursor &&
+        (cursor.flags & CURSOR_SHOWING) != 0 &&
+        (target_.is_window ||
+         MonitorFromPoint(cursor.ptScreenPos, MONITOR_DEFAULTTONULL) ==
+             target_.hmonitor);
+    observer_->OnFrame({desc.Width, desc.Height, pitch, data, cursor_captured, native}, id_);
+    frame_failure_reported_ = false;
+    repeat_after_ = std::chrono::steady_clock::now() + ScreenCapturer::kFinalFrameRefreshDelay;
+  };
+  // 在帧池回收纹理之前完成 GPU 提交。任何不兼容都继续使用本帧的 CPU 路径。
+  if (observer_ && !((desc.Width | desc.Height) & 1)) {
+    if (auto native = observer_->Convert(id_, sdr_texture)) {
+      frame.Close();
+      deliver(0, nullptr, native.get());
+      return;
+    }
+  }
   if (!d3d11_texture_mapped_) {
     HRESULT tex_hr = CreateMappedTexture(sdr_texture);
     if (FAILED(tex_hr)) {
@@ -479,23 +502,7 @@ void WgcSessionImpl::ReadFrameLocked(
       ~UnmapOnExit() { context->Unmap(texture, 0); }
     } unmap{d3d11_device_context_.get(), d3d11_texture_mapped_.get()};
     if (map_result.pData && observer_) {
-      CURSORINFO cursor{};
-      cursor.cbSize = sizeof(cursor);
-      const bool cursor_captured =
-          last_show_cursor_ && GetCursorInfo(&cursor) && cursor.hCursor &&
-          (cursor.flags & CURSOR_SHOWING) != 0 &&
-          (target_.is_window ||
-           MonitorFromPoint(cursor.ptScreenPos, MONITOR_DEFAULTTONULL) ==
-               target_.hmonitor);
-      observer_->OnFrame(
-          wgc_session_frame{static_cast<unsigned int>(frame_size.Width),
-                            static_cast<unsigned int>(frame_size.Height),
-                            map_result.RowPitch,
-                            static_cast<const unsigned char*>(map_result.pData),
-                            cursor_captured},
-          id_);
-      frame_failure_reported_ = false;
-      repeat_after_ = std::chrono::steady_clock::now() + ScreenCapturer::kFinalFrameRefreshDelay;
+      deliver(map_result.RowPitch, static_cast<const unsigned char*>(map_result.pData), nullptr);
     }
   }
 }
