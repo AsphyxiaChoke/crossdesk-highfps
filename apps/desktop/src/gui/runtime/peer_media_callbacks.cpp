@@ -12,7 +12,6 @@
 #include <string>
 #include <vector>
 
-#include "nv12_scaler.h"
 #include "platform/video_renderer.h"
 #include "runtime/gui_runtime.h"
 #include "runtime/peer_event_handler.h"
@@ -78,63 +77,9 @@ void PeerEventHandler::OnReceiveVideoBuffer(
     if (selected < 0) return;
     props->received_display_ = selected;
     const auto timing_now = VideoLatencyFrame::Clock::now();
-    // Pair the clocks before preview conversion so its cost is included.
     const auto local_now_us = MiniRtcGetSystemTimeMicros(
         handler->BoundPeer(props->peer_));
     props->received_video_stats_.Record(width, height, timing_now);
-    // Convert only visible thumbnails, off the UI thread. A session retains
-    // one latest RGBA image, not an unbounded queue of frames.
-    const int preview_width = props->gallery_preview_width_.load();
-    // Multiple video streams may decode concurrently for the same session.
-    // Serialize access to the shared conversion buffers. Visible previews
-    // consume incoming frames at the negotiated interactive cadence.
-    if (preview_width > 0) {
-      std::lock_guard conversion_lock(props->gallery_conversion_mutex_);
-      const auto gallery_timing = props->gallery_video_latency_->Frame(
-          video_frame->captured_timestamp, local_now_us, timing_now);
-      const auto* data = pixels;
-      if (native) {
-        props->gallery_nv12_.resize(frame_size);
-        auto* buffer = props->gallery_nv12_.data();
-        data = native->copy_to_nv12(native->owner, buffer, frame_size) == 0 ? buffer : nullptr;
-      }
-      if (data) {
-        const double scale = std::min(
-            {1.0, double(preview_width) / width, double(preview_width) / height});
-        const int dw = std::max(2, int(width * scale) & ~1);
-        const int dh = std::max(2, int(height * scale) & ~1);
-        auto& scaled = props->gallery_scaled_;
-        scaled.resize(static_cast<size_t>(dw) * dh * 3 / 2);
-        if (ScaleNv12ViaI420(data, width, data + width * height, width, width, height, scaled.data(),
-                             dw, scaled.data() + dw * dh, dw, dw, dh,
-                             libyuv::kFilterBilinear,
-                             &props->gallery_scratch_) == 0) {
-          auto rgba = std::make_shared<std::vector<unsigned char>>(
-              static_cast<size_t>(dw) * dh * 4);
-          if (libyuv::NV12ToABGR(scaled.data(), dw, scaled.data() + dw * dh,
-                                 dw, rgba->data(), dw * 4, dw, dh) == 0) {
-            std::lock_guard lock(props->gallery_frame_mutex_);
-            props->gallery_rgba_ = std::move(rgba);
-            props->gallery_width_ = dw;
-            props->gallery_height_ = dh;
-            props->gallery_display_ = selected;
-            props->gallery_frame_at_ = timing_now;
-            props->gallery_frame_timing_ = gallery_timing;
-            ++props->gallery_sequence_;
-          }
-        }
-      }
-    }
-    // A wall-only session does not need a second full-resolution CPU buffer.
-    if (props->wall_managed_ && !props->stream_window_open_) {
-      {
-        std::lock_guard lock(props->video_frame_mutex_);
-        props->video_width_ = width;
-        props->video_height_ = height;
-      }
-      props->streaming_ = true;
-      return;
-    }
     const auto timing = props->video_latency_->Frame(
         video_frame->captured_timestamp, local_now_us, timing_now);
     // Native presentation and the CPU fallback publish the same metadata

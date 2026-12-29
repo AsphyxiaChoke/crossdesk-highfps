@@ -222,7 +222,6 @@ void PeerEventHandler::OnSignalMessage(const char* message, size_t size,
        j.contains("power_v") || !handler->presence_connected_)) return;
   if (runtime->unattended_host_ && runtime->local_host_ &&
       (type == "presence" || type == "presence_update" ||
-       type == "announcements" || type == "announcements_changed" ||
        (type == "device_invite" && handler->viewer_target_.empty())))
     runtime->local_host_->Send({{"op", "signal"}, {"message", s}});
 #endif
@@ -300,10 +299,6 @@ void PeerEventHandler::OnSignalMessage(const char* message, size_t size,
             });
       }
     }
-  } else if (type == "announcements_changed") {
-    runtime->announcements_.Refresh(j.contains("reset_pages") && j["reset_pages"] == true);
-  } else if (type == "announcements") {
-    runtime->announcements_.Receive(j);
   } else if (type == "presence" || type == "presence_update") {
     const auto receive = [&](const nlohmann::json& device) {
       const auto id = device.find("id");
@@ -389,7 +384,6 @@ void PeerEventHandler::OnSignalStatus(MiniRtcSignalStatus status, const char* us
     runtime->power_.Registered(status == MiniRtcSignalConnected && client_id == runtime->client_id_
                                    ? handler->device_login_.PowerInstance() : "");
   if (handler->viewer_target_.empty() && client_id == runtime->client_id_) {
-    runtime->announcements_.SetConnected(status == MiniRtcSignalConnected);
     runtime->signal_status_ = status;
     runtime->device_presence_cache_.SetSignalConnected(
         status == MiniRtcSignalConnected);
@@ -686,11 +680,6 @@ void PeerEventHandler::ProcessConnectionStatus(MiniRtcConnectionStatus status,
         props->net_traffic_stats_.Reset();
         props->received_video_stats_.Reset();
         props->received_display_ = -1;
-        {
-          std::lock_guard lock(props->gallery_frame_mutex_);
-          props->gallery_video_latency_->Reset();
-          props->gallery_frame_timing_ = {};
-        }
         const auto last_path = props->traversal_mode_.exchange(MiniRtcTraversalUnknown);
         props->enable_mouse_control_ = false;
         props->display_windows_supported_ = false;

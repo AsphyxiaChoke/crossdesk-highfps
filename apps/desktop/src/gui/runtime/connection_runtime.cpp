@@ -149,10 +149,8 @@ void GuiRuntime::InitializeViewerPreferences(RemoteSession& session, std::string
   }
   session.clipboard_sync_enabled_ =
       config_center_->IsDeviceClipboardSyncEnabled(session.device_preference_key_);
-  // Apply mute before the first audio subscription. DeskHub starts muted independently.
-  if (!session.wall_managed_)
-    session.audio_capture_button_pressed_ =
-        remote_display_settings_.GetToolbarPreferences(session.device_preference_key_).audio;
+  session.audio_capture_button_pressed_ =
+      remote_display_settings_.GetToolbarPreferences(session.device_preference_key_).audio;
 }
 
 void GuiRuntime::SaveToolbarPreference(RemoteSession& session,
@@ -353,7 +351,7 @@ void GuiRuntime::HandlePendingRejoins() {
     // probe has no auth callback and would leave the prompt validating forever.
     // A shared viewer still needs its stream window if Join replaces the peer.
     ConnectTo(props->remote_id_, props->remote_password_, props->remember_password_, true,
-              {props->wall_managed_ && !props->stream_window_open_, props->view_only_.load(), false,
+              {props->view_only_.load(), false,
                props->recovery_from_, props->purpose_});
   }
 }
@@ -934,7 +932,6 @@ void GuiRuntime::CloseConnectionPeer() {
 #endif
   signal_retry_at_ = {};
   if (!HasRegistration()) {
-    announcements_.Reset();
     return;
   }
   {
@@ -961,7 +958,6 @@ void GuiRuntime::CloseConnectionPeer() {
   }
 #endif
   transfers_.Cancel(peer_events_.get());
-  announcements_.Reset();
   std::vector<std::string> controllers;
   {
     std::shared_lock lock(connection_status_mutex_);
@@ -1115,11 +1111,6 @@ void GuiRuntime::ResetRemoteSessionResources(
   props->net_traffic_stats_.Reset();
   props->received_video_stats_.Reset();
   {
-    std::lock_guard lock(props->gallery_frame_mutex_);
-    props->gallery_video_latency_->Reset();
-    props->gallery_frame_timing_ = {};
-  }
-  {
     std::lock_guard<std::mutex> lock(props->video_frame_mutex_);
     LogVideoFrameDiagnostics(props->remote_id_, props->video_latency_->Reset());
     props->ResetVideoFramesLocked();
@@ -1155,21 +1146,12 @@ std::shared_ptr<GuiRuntime::RemoteSession> GuiRuntime::FindRemoteSession(
 int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
                           bool remember_password, bool bypass_presence_check,
                           RemoteSession::StartMode mode) {
-  const bool background = mode.background;
-  const bool interactive = !background && !mode.recovery_from;
+  const bool interactive = !mode.recovery_from;
   if (!IdConnectionsAllowed()) return -1;
   const auto stale = FindRemoteSession(remote_id);
-  if (background && stale && stale->recovery_from_) return -1;
   if (mode.recovery_from && (!stale || stale->recovery_from_ != mode.recovery_from ||
-      exit_ || server_switching_ || !stale->stream_window_open_ || stale->wall_managed_ ||
+      exit_ || server_switching_ || !stale->stream_window_open_ ||
       stale->remote_close_pending_ || stale->remote_trust_rejected_)) return -1;
-  if (background) {
-    // A wall request can create the shared peer while a foreground request
-    // is still checking presence. Honor its input mode from the first packet.
-    std::lock_guard lock(pending_presence_probe_mutex_);
-    mode.view_only = mode.view_only || (stale && stale->view_only_) ||
-        (pending_presence_probe_ && pending_presence_remote_id_ == remote_id && pending_presence_mode_.view_only);
-  }
   if (stale) {
     const auto auth = stale->connection_auth_.Get();
     // Reopening a rejected Join should show the prompt even if a saved
@@ -1199,7 +1181,6 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
         password ? password : "", remember_password, mode});
     if (interactive) {
       auto& queued = pending_reconnects_.at(remote_id);
-      queued.mode.background = false;
       if (!queued.mode.recovery_from) queued.mode.purpose = mode.purpose;
       queued.mode.view_only = queued.mode.recovery_from
           ? queued.mode.view_only || mode.view_only : mode.view_only;
@@ -1209,8 +1190,6 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
     LOG_INFO("Reconnect queued until previous peer is destroyed");
     return 0;
   }
-  // A DeskHub request may bypass presence checks while a server switch is
-  // draining the old peer. Its connection template still points at that server.
   if (!HasRegistration()) return -1;
   LOG_INFO("Connecting to remote device");
   LOG_DEBUG("Connect to [{}]", remote_id);
@@ -1253,17 +1232,14 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
   std::string saved_password;
   if (mode.load_saved_password && (!exists || !stale->join_attempt_)) {
     saved_password = thumbnail_->LoadConnectionPassword(
-        remote_id, background ? Thumbnail::ConnectionOrigin::Background
-                              : Thumbnail::ConnectionOrigin::Foreground);
+        remote_id, Thumbnail::ConnectionOrigin::Foreground);
     if (mode.recovery_from && !TemporaryPassword::Normalize(saved_password).empty())
       saved_password.clear();
     password = saved_password.c_str();
     remember_password = !saved_password.empty();
     mode.load_saved_password = remember_password;
   }
-  // Wall requests, including deferred reconnects, must not replace the single
-  // interactive presence probe. Join reports availability for each session.
-  if (!exists && !background && !bypass_presence_check && !DetachedHostFrontend() &&
+  if (!exists && !bypass_presence_check && !DetachedHostFrontend() &&
       (!password || !*password) &&
       !device_presence_cache_.IsOnline(remote_id)) {
     int ret = RequestSingleDevicePresence(remote_id, password,
@@ -1371,16 +1347,10 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
   auto props = FindRemoteSession(remote_id);
   if (!props || props->closing_) return -1;
   if (mode.FilesOnly()) {
-    // A wall connection may have won the race with a presence probe. In that
-    // case reuse it without promoting it to an interactive stream.
     if (props->view_only_ || props->recovery_from_) return -1;
     props->open_files_pending_ = true;
   } else if (props->FilesOnly()) {
     return -1;
-  } else if (background) {
-    // This also covers reusing a foreground connection that is awaiting auth.
-    props->wall_managed_ = true;
-    MuteRemoteAudio(props);
   } else {
     props->stream_window_open_ = true;
   }

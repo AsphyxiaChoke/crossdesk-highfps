@@ -516,7 +516,7 @@ bool KeyboardController::IsPasteShortcut(int key_code, bool plain_only) {
 
 bool KeyboardController::StartFilePaste(int key_code, uint64_t sequence) {
   const auto session = owner_.FindRemoteSession(owner_.controlled_remote_id_);
-  if (!session || owner_.gallery_group_control_id_ == session->remote_id_ ||
+  if (!session ||
       !IsPasteShortcut(key_code, true)) return false;
   auto receipt = owner_.clipboard_.RequestFilePaste();
   if (!receipt) return false;  // Legacy peer or a platform using filesystem URLs.
@@ -535,7 +535,7 @@ void KeyboardController::FlushFilePaste() {
   const auto state = paste.receipt->state.load();
   if (!session || session->input_generation_ != paste.input_generation ||
       session != owner_.FindRemoteSession(owner_.controlled_remote_id_) ||
-      owner_.gallery_group_control_id_ == session->remote_id_ || !session->IsFileClipboardTarget() ||
+      !session->IsFileClipboardTarget() ||
       !session->CanSyncClipboard() || !session->control_mouse_ || session->view_only_ ||
       session->closing_ || session->connection_status_ != MiniRtcConnectionConnected ||
       !owner_.clipboard_.FilePasteCurrent(*paste.receipt, paste.sequence)) {

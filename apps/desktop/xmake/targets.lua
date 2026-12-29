@@ -675,6 +675,7 @@ function setup_targets()
         end
 
     target("updater_core")
+        if is_os("windows") then set_default(false) end
         add_deps("https_proxy", "private_file")
         set_kind("static")
         add_packages("openssl3", "nlohmann_json")
@@ -713,20 +714,17 @@ function setup_targets()
                 add_files("apps/desktop/resources/windows/crossdesk_install_files.rc",
                     {defines = windows_resource_defines})
                 add_syslinks("Ole32")
+        else
+            target("crossdesk_updater")
+                set_kind("binary")
+                add_deps("updater_core", "single_instance")
+                add_packages("nlohmann_json")
+                add_files("apps/desktop/src/updater/main.cpp")
         end
-
-        target("crossdesk_updater")
-            set_kind("binary")
-            add_deps("updater_core", "single_instance")
-            add_packages("nlohmann_json")
-            add_files("apps/desktop/src/updater/main.cpp")
-            if is_os("windows") then
-                add_files("apps/desktop/resources/windows/crossdesk_updater.rc",
-                    {defines = windows_resource_defines})
-            end
     end
 
     target("version_checker")
+        if is_os("windows") then set_default(false) end
         set_kind("object")
         add_packages("nlohmann_json", {public = true})
         add_deps("rd_log", "crossdesk_wire", "updater_core")
@@ -774,7 +772,8 @@ function setup_targets()
         add_packages("libyuv", "tinyfiledialogs", "openssl3", "libsdl3", "nlohmann_json", "asio", "websocketpp")
         add_defines("ASIO_STANDALONE")
         add_files("apps/desktop/src/network/lan/*.cpp")
-        if not is_config("CROSSDESK_PORTABLE", true) then
+        if not is_os("windows") then add_deps("version_checker") end
+        if not is_os("windows") and not is_config("CROSSDESK_PORTABLE", true) then
             add_defines("CROSSDESK_HAS_UPDATER=1", {public = true})
             add_deps("updater_core")
             add_files("apps/desktop/src/updater/update_controller.cpp")
@@ -787,7 +786,7 @@ function setup_targets()
         add_deps("rd_log", "desktop_common", "assets", "config_center", "minirtc",
             "single_instance",
             "path_manager", "screen_capturer", "speaker_capturer",
-            "device_controller", "thumbnail", "version_checker", "tools",
+            "device_controller", "thumbnail", "tools",
             "crossdesk_wire", "crossdesk_file_browser", "privacy", "crossdesk_ui")
         add_files("apps/desktop/src/gui/render.cpp", "apps/desktop/src/gui/application/gui_application.cpp",
             "apps/desktop/src/gui/rendering/*.cpp",
@@ -798,6 +797,7 @@ function setup_targets()
             "apps/desktop/src/gui/features/devices/*.cpp", "apps/desktop/src/gui/features/input/*.cpp",
             "apps/desktop/src/gui/features/clipboard/*.cpp", "apps/desktop/src/gui/features/file_transfer/*.cpp",
             "apps/desktop/src/gui/features/settings/*.cpp", "apps/desktop/src/gui/features/gallery/*.cpp")
+        remove_files("apps/desktop/src/gui/runtime/announcement_inbox.cpp")
         -- Only these translation units consume the application version. Keep
         -- version changes out of the flags for media and the rest of the GUI.
         add_files("apps/desktop/src/gui/application/gui_application.cpp",
@@ -965,7 +965,7 @@ function setup_targets()
     target("crossdesk")
         set_kind("binary")
         add_deps("rd_log", "desktop_common", "gui", "single_instance")
-        if not is_config("CROSSDESK_PORTABLE", true) then
+        if not is_plat("windows") and not is_config("CROSSDESK_PORTABLE", true) then
             add_deps("crossdesk_updater", {inherit = false})
         end
         add_files("apps/desktop/src/app/*.cpp")

@@ -4,7 +4,7 @@ namespace crossdesk {
 
 void GuiRuntime::ResetRemoteServiceStatus(RemoteSession& props) {
   const bool interactive = props.connection_status_ == MiniRtcConnectionConnected &&
-      props.stream_window_open_ && !props.view_only_ && !props.wall_managed_;
+      props.stream_window_open_ && !props.view_only_;
   const auto toolbar = interactive
       ? remote_display_settings_.GetToolbarPreferences(props.device_preference_key_)
       : ToolbarPreferences{};
