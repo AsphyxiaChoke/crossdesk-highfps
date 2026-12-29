@@ -1,11 +1,12 @@
 name: CLI native builds and npm packages
 
 on:
-  push:
-    branches: ["**"]
-    # The client release dispatches the npm publishers, which build these artifacts.
-    tags-ignore: ["v*", "cli-v*", "mcp-v*"]
   pull_request:
+    paths:
+      - 'apps/cli/**'
+      - 'deps/**'
+      - 'libs/**'
+      - 'xmake.lua'
   workflow_dispatch:
   workflow_call:
 
