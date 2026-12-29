@@ -2,7 +2,7 @@ name: MCP package
 
 on:
   push:
-    branches: ["**"]
+    branches: ["**", "!AsphyxiaChoke/android-clean-apk"]
     # The client release dispatches the npm publishers, which build these artifacts.
     tags-ignore: ["v*", "mcp-v*", "cli-v*"]
   pull_request:

@@ -771,3 +771,25 @@
 - `apps/android/test/unit/java/cn/crossdesk/mobile/RemoteSessionNotificationTest.java`：扩展为 14 语种断言并显式检查 `values-ar` 与 212 dp 折叠预算。
 - `apps/harmony/entry/src/main/ets/mobile/LocalizationData.ets`、`apps/ios/CrossDeskMobile/Resources/de.lproj/Localizable.strings`：生成器同步德语 `SRTP aktiviert` 差异。
 - `progress.md`：追加本批操作、验证及回滚点。
+
+
+## 2026-12-29 - Task: Android 1.7.14-1 第 5 批：锁定 1.7.14-1 b15、个人签包专线、回归测试与交付文档
+
+### What was done
+
+跳过已合入官方基线 `2f1c4142f343` 的 `#1140` 补丁并在全量门禁中执行三处防鼠标点击穿透与输入回归；更新 `apps/android/gradle.properties` 为 `1.7.14 / 15` 并保留个人流 `PATCH_NUMBER: '1'`，生成 `versionName=1.7.14-1`、`versionCode=15`；部署 `.github/workflows/build-android-personal.yml` 并在 `build.yml`、`build-cli.yml`、`build-mcp.yml`、`check-versions.yml` 排除 `AsphyxiaChoke/android-clean-apk` 普通推送（保留 `check-versions` 的 `tags: ["**"]` 及各流既有触发）；增强 `verify_apk.py` 双配置默认信令与官方零 OTA 清单校验；更新 `PersonalUpdateCoreTest` 覆盖 `b14 -> b15 (1.7.14-1)` 续版断言；同步更新 `apps/android/README.md`、`apps/android/隐私政策.md`、`docs/安卓自用版构建与交付.md` 及 `docs/安卓自动中继回退.md`。
+
+### Testing
+
+`python -X utf8 -B scripts/version.py check client --release v1.7.14-1-20261228` 与 `python -X utf8 -B localization/generate.py --check`（1517 strings, 14 language variants）均通过；双版隔离编译各 64 份生产、7 份 JVM 单测、12 份设备测试，限模块（`java.base,java.xml,java.logging`）JUnit 各 61/61 通过，`VideoSettingsTest` 各 3/3 通过，AAPT2 双版回读 `versionCode='15' versionName='1.7.14-1'`。后续在干净提交上执行全量离线交付门禁（JNI 40/40、原生 C++、AAPT2/D8/verify_apk、#1140、A-M01、A-01/A-02、A38-M01/M02、工作流 82/82 路径与发布器离线判定）。
+
+### Notes
+
+- 本批前回滚点：`d4c467546`（完整 SHA 见 `git log`）；在本批提交为分支顶端且工作树干净时可用 `git revert --no-edit HEAD` 撤销本批。
+- `.github/workflows/build-android-personal.yml`：个人版 arm64 release/debug 构建、82/82 共享输入缓存摘要、Maven Central 429 切镜像重试与独立签名 job。
+- `.github/workflows/build.yml`、`build-cli.yml`、`build-mcp.yml`、`check-versions.yml`：排除 `AsphyxiaChoke/android-clean-apk` 普通推送，保留其余分支、标签、PR 与手动/调用触发。
+- `apps/android/gradle.properties`：设定基础版本 `1.7.14`、个人构建序号 `15`。
+- `apps/android/test/unit/java/cn/crossdesk/mobile/PersonalUpdateCoreTest.java`：新增 b12→b13、b13→b14 与 b14→b15（`1.7.14-1`）升级判定单测。
+- `apps/android/test/verify_apk.py`：新增双配置 `default_signaling_host` 资源校验与官方配置禁止声明 OTA 权限/Provider 校验。
+- `apps/android/README.md`、`apps/android/隐私政策.md`、`docs/安卓自用版构建与交付.md`、`docs/安卓自动中继回退.md`：对齐 1.7.14-1 b15、三档视频策略、14 语种、剪贴板单次授权、MiniRTC `1bd859b1b92b` 及 82 项原生输入说明。
+- `progress.md`：追加本批操作、验证及回滚点。
