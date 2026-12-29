@@ -298,7 +298,7 @@ bool SessionDeviceManager::StartDisplayWindowCapture(
         !IndependentCaptureAvailable(extension)) return;
 #if defined(_WIN32)
     input->last_frame.store(std::chrono::steady_clock::now(), std::memory_order_relaxed);
-    if (owner_.DeferDisplayPublication()) return;
+    if (owner_.DeferDisplayPublication(true)) return;
     if (input->cursor_monitor && input->embedded != current_capture_frame.cursor_embedded) {
       input->embedded = current_capture_frame.cursor_embedded;
       SharedCapturedCursorState().UpdateIndependent(input->embedded, input->cursor_monitor);

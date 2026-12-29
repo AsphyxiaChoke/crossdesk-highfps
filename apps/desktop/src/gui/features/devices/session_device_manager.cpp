@@ -327,9 +327,13 @@ int SessionDeviceManager::InitializeScreenCapturer() {
         const auto now_time = std::chrono::steady_clock::now();
         bool from_secure_desktop = false;
 #ifdef _WIN32
-        owner_.host_capture_tick_ = SDL_GetTicks();
-        from_secure_desktop =
-            ScreenCapturerWin::CurrentFrameIsFromSecureDesktop();
+        from_secure_desktop = ScreenCapturerWin::CurrentFrameIsFromSecureDesktop();
+        // 安全桌面有视频不代表普通桌面采集已恢复。
+        owner_.host_capture_tick_ = from_secure_desktop ? 0 : SDL_GetTicks();
+        if (owner_.unattended_host_) {
+          if (from_secure_desktop) owner_.host_display_recovery_.SecureDesktop();
+          else owner_.host_display_recovery_.UserFrame(owner_.privacy_.DisplayOffFrameTime());
+        }
 #endif
         const uint64_t capture_generation =
             RecordCaptureCadence(now_time, fps, from_secure_desktop);
@@ -355,7 +359,7 @@ int SessionDeviceManager::InitializeScreenCapturer() {
         // must continue while we withhold transitional desktop frames.
         if (!from_secure_desktop &&
             (owner_.virtual_follow_.phase == GuiRuntime::VirtualFollow::Phase::awaiting_frame ||
-             owner_.DeferDisplayPublication())) return;
+             owner_.DeferDisplayPublication(true))) return;
 #elif defined(__APPLE__)
         if (owner_.mac_follow_.pending) return;
 #endif

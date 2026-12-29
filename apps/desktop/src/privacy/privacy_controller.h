@@ -7,6 +7,7 @@
 #include <condition_variable>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include "privacy_backend.h"
 #if defined(__linux__) && !defined(__OHOS__)
@@ -24,26 +25,36 @@ class PrivacyController {
   ~PrivacyController();
   PrivacyController(const PrivacyController&) = delete;
   PrivacyController& operator=(const PrivacyController&) = delete;
-  PrivacyStatus Snapshot() const;
+  PrivacyStatus Snapshot(bool* automatic_intent = nullptr) const;
 #ifdef __APPLE__
   void MacPermissionsChanged();
 #endif
   void SetText(const PrivacyScreenText& text);
-  void Enable(bool block_input, bool wait_for_recovery = false);
+  void Enable(bool block_input, bool wait_for_recovery = false,
+              std::optional<uint32_t> expected_unlock = std::nullopt);
   void RejectCommand(const std::string& reason);
-  void EnableOnConnection();
+  void EnableOnConnection(std::optional<uint32_t> expected_unlock = std::nullopt);
   // Preserve automatic session intent while Windows shows another desktop.
   void SuspendForDesktop();
   void ResumeAfterDesktopRecovery();
+#ifdef _WIN32
+  uint64_t AutomaticRecoveryRequest() const;
+  void ApplyAutomaticRecovery(uint64_t request);
+#endif
   void CancelAutomaticResume();
   void Disable();
   void Disconnected();
   void Shutdown();
   void Fail(const std::string& reason);
   bool Engaged() const { return engaged_.load(); }
+  bool RecoveryPending() const {
+    std::lock_guard lock(mutex_);
+    return disable_pending_;
+  }
   // Includes automatic privacy suspended until the user desktop recovers.
   bool Requested() const;
   bool PreparingDisplayOff() const;
+  bool CaptureReady() const;
   void CaptureChanged(bool running);
 #ifdef _WIN32
   // A final frame from the old IDD can arrive after a resize was requested.
@@ -99,10 +110,14 @@ class PrivacyController {
   std::atomic<bool> engaged_{false};
   bool quit_ = false;
   bool enable_pending_ = false;
+  bool wait_for_initial_capture_ = false;
   bool disable_pending_ = false;
   bool block_requested_ = false;
   bool automatic_enable_ = false;
   bool resume_after_unlock_ = false;
+#ifdef _WIN32
+  uint64_t automatic_recovery_request_ = 0, next_recovery_request_ = 0;
+#endif
   bool capture_running_ = false;
   bool preparing_display_off_ = false;
 #ifdef _WIN32
