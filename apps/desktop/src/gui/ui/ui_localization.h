@@ -228,6 +228,11 @@ inline int ApplyMainWindowStrings(
   strings.set_confirm_file_transfer_close(Text(localization::Literal("关闭独立文件传输窗口前确认", language)));
   strings.set_unknown_platform(Text(localization::unknown_platform[language]));
   strings.set_privacy_local_unlock(Text(localization::privacy_local_unlock[language]));
+  strings.set_windows_lock_password_hint(Text(localization::Literal(
+      "保存在本机，供自动解锁远端 Windows 账户时使用。请填写远端 Windows 账户密码（不是 PIN）；PIN 码请在远端系统登录界面手动输入。",
+      language)));
+  strings.set_windows_account_password_placeholder(Text(localization::Literal(
+      "Windows 账户密码（不是 PIN）", language)));
   strings.set_auto_virtual_display(Text(localization::auto_virtual_display[language]));
   strings.set_immersive_fullscreen(Text(localization::immersive_fullscreen[language]));
   strings.set_immersive_fullscreen_hint(Text(localization::immersive_fullscreen_hint[language]));

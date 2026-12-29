@@ -236,6 +236,8 @@ export global UiStrings {
     in-out property <string> auto-switch-microphone-input-hint;
     in-out property <string> privacy-on-connect: "Privacy screen on connect";
     in-out property <string> lock-on-disconnect: "Lock screen on disconnect";
+    in-out property <string> windows-lock-password-hint;
+    in-out property <string> windows-account-password-placeholder;
     in-out property <string> file-save-path: "File save path";
     in-out property <string> default-desktop: "Desktop";
     in-out property <string> server-host: "Server host";
@@ -2942,12 +2944,13 @@ export component MainWindow inherits Window {
                 padding: 20px; spacing: 12px;
                 DialogPromptText { prompt: root.edit-lock-password ? GalleryStrings.texts[252] : GalleryStrings.texts[251]; }
                 Text { text: root.password-device-name; overflow: elide; color: WorkbenchStyle.text; font-weight: 600; }
-                Text { text: root.edit-lock-password ? GalleryStrings.texts[254] : GalleryStrings.texts[253];
+                Text { text: root.edit-windows-lock ? UiStrings.windows-lock-password-hint
+                        : (root.edit-lock-password ? GalleryStrings.texts[254] : GalleryStrings.texts[253]);
                     wrap: word-wrap; color: WorkbenchStyle.muted-text; font-size: 12px; }
                 password-editor := RoundedLineEdit {
                     input-type: InputType.password; text <=> root.edited-password;
                     enabled: !root.edit-blank-password;
-                    placeholder-text: GalleryStrings.texts[193];
+                    placeholder-text: root.edit-windows-lock ? UiStrings.windows-account-password-placeholder : GalleryStrings.texts[193];
                     normal-outline-color: root.edit-password-error != "" ? UiSurface.error : UiSurface.edge;
                     edited => { root.edit-password-error = ""; }
                     accepted => { root.save-edited-password(); }
