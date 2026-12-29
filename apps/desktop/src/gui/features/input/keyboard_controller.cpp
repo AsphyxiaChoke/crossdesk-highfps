@@ -397,6 +397,49 @@ int KeyboardController::SendKeyCommand(int key_code, bool is_down,
                                        bool preserve_metadata) {
   KeyboardInput input{key_code, is_down, scan_code, extended, preserve_metadata};
   if (!paste_queue_.empty()) {
+#ifdef _WIN32
+    if (!preserve_metadata && local_shortcut_ && owner_.config_center_ &&
+        key_code > 0 && key_code <= 255) {
+      const int exit_binding = owner_.config_center_->LocalShortcuts()[shortcuts::ExitGame];
+      const auto id = KeyboardKey{key_code, 0, extended}.Id();
+      if (consumed_shortcuts_.count(id)) {
+        if (!is_down) consumed_shortcuts_.erase(id);
+        return 0;
+      }
+      if (is_down && exit_binding && (exit_binding & shortcuts::kKeyMask) == key_code) {
+        // 本地退出不能等远端粘贴回执。叠加尚未发送的按键，但不推进远端心跳状态。
+        PressedKeys held;
+        {
+          std::lock_guard lock(pressed_keys_mutex_);
+          held = pressed_keys_;
+        }
+        for (const auto& queued : paste_queue_) {
+          const auto* event = std::get_if<CapturedKeyboardQueue::Event>(&queued);
+          if (!event) continue;
+          auto key = event->key;
+          if (!IsKeyboardModifier(key.key_code) && key.key_code != key_code) continue;
+          if (!key.scan_code && !key.preserve_metadata)
+            PopulateWindowsKeyMetadataFromVk(key.key_code, &key.scan_code, &key.extended);
+          const auto vk = NormalizeWindowsModifierVk(key.key_code, key.scan_code, key.extended);
+          UpdatePressedKey(held, {vk, key.scan_code, key.extended}, key.is_down);
+        }
+        const auto is_held = [&](int vk) {
+          return held.count({vk, false}) || consumed_shortcuts_.count({vk, false});
+        };
+        if (!held.count(id) &&
+            (shortcuts::HeldModifiers(is_held) | key_code) == exit_binding &&
+            local_shortcut_(shortcuts::ExitGame)) {
+          consumed_shortcuts_.insert(id);
+          // 截断队列中尚未发出的相对鼠标事件，避免退出游戏后残留相对输入。
+          std::erase_if(paste_queue_, [](const auto& queued) {
+            const auto* pointer = std::get_if<DeferredPointer>(&queued);
+            return pointer && pointer->mouse.relative;
+          });
+          return 0;
+        }
+      }
+    }
+#endif
     QueueAfterPaste(CapturedKeyboardQueue::Event{input, {}});
     return 0;
   }
@@ -648,6 +691,17 @@ void KeyboardController::FlushPendingPaste() {
   queued.pop_front();
   for (const auto& event : queued) {
     if (const auto* key_event = std::get_if<CapturedKeyboardQueue::Event>(&event)) {
+#ifdef _WIN32
+      // 入队时已按当时的组合键判定过 ExitGame，回放不能误用后一次捕获的退出状态。
+      const int exit_binding = owner_.config_center_
+          ? owner_.config_center_->LocalShortcuts()[shortcuts::ExitGame] : 0;
+      if (exit_binding && !key_event->key.preserve_metadata &&
+          key_event->key.key_code == (exit_binding & shortcuts::kKeyMask)) {
+        if (paste_queue_.empty()) ForwardKey(key_event->key);
+        else QueueAfterPaste(*key_event);
+        continue;
+      }
+#endif
       SendCapturedEvent(*key_event);
     } else {
       ReplayPointer(std::get<DeferredPointer>(event));
