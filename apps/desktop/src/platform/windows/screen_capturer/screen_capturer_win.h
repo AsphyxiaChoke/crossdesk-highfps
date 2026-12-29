@@ -105,6 +105,7 @@ class ScreenCapturerWin : public ScreenCapturer {
   std::future<std::unique_ptr<ScreenCapturer>> retiring_dxgi_;
   std::future<void> retiring_cursor_probe_;
   bool IsDxgiRetiring();
+  bool HasBusyDxgi();
   void RetireDxgi(std::unique_ptr<ScreenCapturer> backend, bool keep_stopped);
   void RetireCursorProbe(std::unique_ptr<ScreenCapturer> candidate,
                          std::shared_ptr<BackendDelivery> gate);
@@ -153,8 +154,7 @@ class ScreenCapturerWin : public ScreenCapturer {
   ULONGLONG last_capture_retry_tick_ = 0;
   // Management thread only. Never alternate backends on cursor blinks.
   bool cursor_fallback_active_ = false;
-  bool cursor_retry_used_ = false;
-  ULONGLONG cursor_safe_since_ = 0;
+  CursorFastRetryPolicy cursor_fast_retry_;
   std::atomic<uint64_t> capture_epoch_{0};
   uint64_t probe_epoch_ = 0;
   CursorProbeSchedule cursor_schedule_;

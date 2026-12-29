@@ -1005,8 +1005,15 @@ bool ScreenCapturerWin::PrepareBackend(std::unique_ptr<ScreenCapturer> candidate
   }
   const bool dxgi_candidate = dynamic_cast<ScreenCapturerDxgi*>(candidate.get()) != nullptr;
   // Never accumulate stalled workers or open a second duplication on the
-  // same output while the previous driver call is still in flight.
-  if (dxgi_candidate && IsDxgiRetiring()) return false;
+  // same output while a shadow cursor probe is active or a previous DXGI
+  // instance is still retiring asynchronously.
+  if (dxgi_candidate) {
+    if (cursor_candidate_) {
+      CancelCursorProbe();
+      return false;
+    }
+    if (IsDxgiRetiring()) return false;
+  }
   // A Web viewer can join a native viewer on a static desktop. Older WGC
   // plugins only refresh on pointer motion when they burn it into the frame.
   if (auto* wgc = dynamic_cast<WgcPluginCapturer*>(candidate.get());
@@ -1093,7 +1100,7 @@ bool ScreenCapturerWin::PrepareBackend(std::unique_ptr<ScreenCapturer> candidate
     if (cursor_fallback_active_ && dynamic_cast<WgcPluginCapturer*>(impl_.get()))
       impl_->Stop();
     cursor_fallback_active_ = false;
-    cursor_safe_since_ = 0;
+    cursor_fast_retry_.ClearSafe();
     display_return_recovery_.BackendChanged();
     last_backend_delivery_tick_.store(0, std::memory_order_relaxed);
     backend_reset_pending_.store(false, std::memory_order_relaxed);
@@ -1197,9 +1204,8 @@ int ScreenCapturerWin::Start(bool show_cursor) {
   display_probe_requested_.store(true, std::memory_order_relaxed);
   last_display_probe_tick_ = 0;
   last_capture_retry_tick_ = 0;
-  cursor_retry_used_ = false;
   cursor_fallback_active_ = false;
-  cursor_safe_since_ = 0;
+  cursor_fast_retry_.Reset();
   cursor_schedule_ = {};
   display_return_recovery_.Reset();
   last_virtual_adoption_tick_ = 0;
@@ -1271,6 +1277,10 @@ bool ScreenCapturerWin::IsDxgiRetiring() {
       busy = true;
   }
   return busy;
+}
+
+bool ScreenCapturerWin::HasBusyDxgi() {
+  return cursor_candidate_ != nullptr || IsDxgiRetiring();
 }
 
 void ScreenCapturerWin::RetireDxgi(std::unique_ptr<ScreenCapturer> backend,
@@ -2063,7 +2073,7 @@ void ScreenCapturerWin::CheckCursorProbe(ULONGLONG now) {
   // 先排空旧回调，再恢复别名和发布新帧；回调所需的锁不能跨越 Stop。
   previous->Stop();
   cursor_fallback_active_ = false;
-  cursor_safe_since_ = 0;
+  cursor_fast_retry_.ClearSafe();
   RebuildAliasesFromImpl();
   applied_show_cursor_ = false;
   SharedCapturedCursorState().Reset();
@@ -2102,19 +2112,19 @@ void ScreenCapturerWin::CheckCaptureProgress(ULONGLONG now) {
   if (auto* wgc = dynamic_cast<WgcPluginCapturer*>(impl_.get());
       wgc && !backend_reset_pending_.load(std::memory_order_relaxed)) {
     const auto delivered = last_backend_delivery_tick_.load(std::memory_order_relaxed);
-    if (cursor_fallback_active_ && !cursor_retry_used_ && delivered &&
-        !prefer_closed_panel_gdi_ && pre_privacy_monitor_ < 0 && !virtual_display_.active()) {
+    const bool fast_retry_eligible =
+        cursor_fallback_active_ && delivered && !prefer_closed_panel_gdi_ &&
+        pre_privacy_monitor_ < 0 && !virtual_display_.active();
+    if (fast_retry_eligible && !cursor_fast_retry_.retry_used) {
       // A cursor-free requirement can disappear after a mode change.
       // Retry only once, after sustained evidence, never on a timer alone.
+      // Defer and preserve the single retry chance while a shadow cursor probe
+      // is active or any previous DXGI instance is still retiring.
       CURSORINFO cursor{sizeof(CURSORINFO)};
       const bool safe = applied_show_cursor_ || SharedDxgiCursorState().PrivacyCursorHidden() ||
                         (GetCursorInfo(&cursor) && !(cursor.flags & CURSOR_SHOWING));
-      if (!safe) {
-        cursor_safe_since_ = 0;
-      } else if (!cursor_safe_since_) {
-        cursor_safe_since_ = now;
-      } else if (now - cursor_safe_since_ >= 2000) {
-        cursor_retry_used_ = true;
+      if (cursor_fast_retry_.Evaluate(now, true, safe, HasBusyDxgi()) ==
+          CursorFastRetryDecision::RetryNow) {
         LOG_INFO("Windows capturer: cursor exclusion resolved, retrying DXGI");
         if (PrepareBackend(CreateCaptureBackend(ScreenCaptureMethod::Dxgi, *capture_frame_rate_),
                            monitor_index_.load(), true)) {
@@ -2122,6 +2132,8 @@ void ScreenCapturerWin::CheckCaptureProgress(ULONGLONG now) {
           return;
         }
       }
+    } else if (!fast_retry_eligible) {
+      cursor_fast_retry_.ClearSafe();
     }
     // Current plugins repeat a static frame every second. Older ones can
     // remain silent on a healthy static desktop after delivering a frame.

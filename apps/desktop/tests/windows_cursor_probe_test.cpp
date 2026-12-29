@@ -4,6 +4,7 @@
 #include <initializer_list>
 #include <iostream>
 #include <thread>
+#include <utility>
 #include "../src/platform/windows/screen_capturer/cursor_return_policy.h"
 
 int main() {
@@ -108,6 +109,200 @@ int main() {
   unblock_hung_dxgi.set_value();
   if (retiring.wait_for(std::chrono::seconds(2)) != std::future_status::ready) return 24;
   if (is_retiring() || !gated_schedule.Start(10000) || gated_schedule.attempts != 1) return 25;
+
+  // M04 同轮到期相撞（8s 隐藏光标 -> 10s 影子探测与 2s 快速重试同轮到期）
+  // 以及影子退出卡住场景：同一输出同一时刻仅允许启动一次 DXGI，保留重试次数，
+  // 且回收未完成前仍可非阻塞切屏与退出。
+  {
+    CursorProbeSchedule collision_schedule;
+    CursorFastRetryPolicy fast_retry;
+    collision_schedule.Cooldown(0);
+    bool shadow_active = false;
+    int active_dxgi_count = 0;
+    int max_concurrent_dxgi = 0;
+    int dxgi_starts = 0;
+    int current_monitor = 0;
+    uint64_t capture_epoch = 1;
+    std::future<void> retiring_shadow;
+    std::promise<void> unblock_shadow_retire;
+    auto shadow_gate = unblock_shadow_retire.get_future().share();
+
+    const auto is_shadow_retiring = [&] {
+      if (!retiring_shadow.valid()) return false;
+      if (retiring_shadow.wait_for(std::chrono::seconds(0)) ==
+          std::future_status::ready) {
+        retiring_shadow.get();
+        --active_dxgi_count;
+        return false;
+      }
+      return true;
+    };
+    const auto has_busy_dxgi = [&] {
+      return shadow_active || is_shadow_retiring();
+    };
+    const auto cancel_shadow_async = [&] {
+      if (!shadow_active) {
+        collision_schedule.due = collision_schedule.expires = 0;
+        return;
+      }
+      shadow_active = false;
+      collision_schedule.due = collision_schedule.expires = 0;
+      std::packaged_task<void()> retire([shadow_gate] { shadow_gate.wait(); });
+      retiring_shadow = retire.get_future();
+      std::thread(std::move(retire)).detach();
+    };
+    const auto try_prepare_normal_dxgi = [&] {
+      if (shadow_active) {
+        cancel_shadow_async();
+        return false;
+      }
+      if (is_shadow_retiring()) return false;
+      ++dxgi_starts;
+      ++active_dxgi_count;
+      if (active_dxgi_count > max_concurrent_dxgi)
+        max_concurrent_dxgi = active_dxgi_count;
+      return true;
+    };
+    const auto run_tick = [&](uint64_t now, bool cursor_safe) {
+      // 模拟 CheckCaptureProgress：先执行 CheckCursorProbe，再评估快速重试。
+      if (collision_schedule.due || shadow_active) {
+        if (!shadow_active && !is_shadow_retiring() &&
+            collision_schedule.Start(now)) {
+          shadow_active = true;
+          ++dxgi_starts;
+          ++active_dxgi_count;
+          if (active_dxgi_count > max_concurrent_dxgi)
+            max_concurrent_dxgi = active_dxgi_count;
+        } else if (shadow_active && now >= collision_schedule.expires) {
+          cancel_shadow_async();
+          collision_schedule.Cooldown(now);
+        }
+      }
+      const auto decision =
+          fast_retry.Evaluate(now, true, cursor_safe, has_busy_dxgi());
+      if (decision == CursorFastRetryDecision::RetryNow) {
+        (void)try_prepare_normal_dxgi();
+      }
+      return decision;
+    };
+
+    // t=8000：光标隐藏，影子探测尚未到期，快速重试开始计时。
+    if (run_tick(8000, true) != CursorFastRetryDecision::Waiting ||
+        shadow_active || dxgi_starts != 0 || fast_retry.retry_used)
+      return 26;
+
+    // t=10000：影子探测与 2s 快速重试同轮到期；仅启动一次影子 DXGI，
+    // 快速重试推迟且保留唯一一次重试机会。
+    if (run_tick(10000, true) != CursorFastRetryDecision::DeferredBusy ||
+        !shadow_active || dxgi_starts != 1 || max_concurrent_dxgi != 1 ||
+        fast_retry.retry_used)
+      return 27;
+
+    // t=11000：影子探测超时并卡在后台回收中；取消必须非阻塞，快速重试继续
+    // 推迟并保留 retry_used，期间不可并发启动第二个 DXGI。
+    const auto cancel_begin = std::chrono::steady_clock::now();
+    const auto t11_decision = run_tick(11000, true);
+    if (std::chrono::steady_clock::now() - cancel_begin >
+            std::chrono::milliseconds(500) ||
+        t11_decision != CursorFastRetryDecision::DeferredBusy ||
+        shadow_active || !is_shadow_retiring() || dxgi_starts != 1 ||
+        fast_retry.retry_used)
+      return 28;
+
+    // t=41000：即使下一轮影子冷却也已到期，只要影子退出仍卡住，两路入口都不得
+    // 启动第二个 DXGI，且探测次数与快速重试次数都必须保留。
+    if (run_tick(41000, true) != CursorFastRetryDecision::DeferredBusy ||
+        shadow_active || !is_shadow_retiring() || dxgi_starts != 1 ||
+        collision_schedule.attempts != 1 || fast_retry.retry_used)
+      return 29;
+
+    // 影子退出卡住期间：普通 DXGI 启动被拒，但切屏与退出流程必须非阻塞。
+    const auto switch_begin = std::chrono::steady_clock::now();
+    if (try_prepare_normal_dxgi() || dxgi_starts != 1) return 30;
+    ++capture_epoch;
+    current_monitor = 1;
+    // 模拟退出前 CancelCursorProbe（无活跃影子，不等待 retiring_shadow）。
+    cancel_shadow_async();
+    if (std::chrono::steady_clock::now() - switch_begin >
+            std::chrono::milliseconds(500) ||
+        current_monitor != 1 || capture_epoch != 2 || !is_shadow_retiring())
+      return 31;
+
+    // 释放卡住的影子 DXGI 回收后，t=42500 快速重试正式触发且仅消费一次。
+    unblock_shadow_retire.set_value();
+    if (retiring_shadow.wait_for(std::chrono::seconds(2)) !=
+        std::future_status::ready)
+      return 32;
+    if (run_tick(42500, true) != CursorFastRetryDecision::RetryNow ||
+        dxgi_starts != 2 || max_concurrent_dxgi != 1 || !fast_retry.retry_used)
+      return 33;
+    if (run_tick(45000, true) != CursorFastRetryDecision::Idle ||
+        dxgi_starts != 2)
+      return 34;
+  }
+
+  // 验证另一路普通 DXGI 启动遇到活跃影子时：先异步取消影子并拒绝抢先并发启动。
+  {
+    bool shadow_active = true;
+    int concurrent_dxgi = 1;
+    std::promise<void> release_shadow;
+    auto gate = release_shadow.get_future().share();
+    std::future<void> retiring_shadow;
+    const auto try_prepare_dxgi = [&] {
+      if (shadow_active) {
+        shadow_active = false;
+        std::packaged_task<void()> retire([gate] { gate.wait(); });
+        retiring_shadow = retire.get_future();
+        std::thread(std::move(retire)).detach();
+        return false;
+      }
+      if (retiring_shadow.valid()) {
+        if (retiring_shadow.wait_for(std::chrono::seconds(0)) ==
+            std::future_status::ready) {
+          retiring_shadow.get();
+          --concurrent_dxgi;
+        } else {
+          return false;
+        }
+      }
+      ++concurrent_dxgi;
+      return true;
+    };
+    const auto t0 = std::chrono::steady_clock::now();
+    if (try_prepare_dxgi() || shadow_active || concurrent_dxgi != 1 ||
+        std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(500))
+      return 35;
+    if (try_prepare_dxgi() || concurrent_dxgi != 1) return 36;
+    release_shadow.set_value();
+    if (retiring_shadow.wait_for(std::chrono::seconds(2)) !=
+        std::future_status::ready)
+      return 37;
+    if (!try_prepare_dxgi() || concurrent_dxgi != 1) return 38;
+  }
+
+  // 验证 t=0 起点与忙碌期间光标重新可见后的安全计时重置语义。
+  {
+    CursorFastRetryPolicy retry;
+    if (retry.Evaluate(0, true, true, false) !=
+            CursorFastRetryDecision::Waiting ||
+        retry.Evaluate(1999, true, true, false) !=
+            CursorFastRetryDecision::Waiting ||
+        retry.Evaluate(2000, true, true, true) !=
+            CursorFastRetryDecision::DeferredBusy ||
+        retry.retry_used)
+      return 39;
+    // 光标重新可见必须清零计时；再次隐藏后须重新满足 2s。
+    if (retry.Evaluate(2100, true, false, true) !=
+            CursorFastRetryDecision::Idle ||
+        retry.Evaluate(2200, true, true, false) !=
+            CursorFastRetryDecision::Waiting ||
+        retry.Evaluate(4199, true, true, false) !=
+            CursorFastRetryDecision::Waiting ||
+        retry.Evaluate(4200, true, true, false) !=
+            CursorFastRetryDecision::RetryNow ||
+        !retry.retry_used)
+      return 40;
+  }
 
   std::cout << "Windows cursor probe policy passed\n";
   return 0;

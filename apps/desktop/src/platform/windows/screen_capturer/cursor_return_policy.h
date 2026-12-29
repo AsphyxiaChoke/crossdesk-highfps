@@ -100,4 +100,53 @@ struct CursorProbeSnapshot {
     return expected_generation == 0 || generation == expected_generation;
   }
 };
+
+enum class CursorFastRetryDecision {
+  Idle,
+  Waiting,
+  DeferredBusy,
+  RetryNow,
+};
+
+// 光标排除解除后持续 2 s 的单次 DXGI 快速重试状态机。
+// 影子回探仍在运行或旧 DXGI/影子实例尚未完成异步回收时推迟重试并保留
+// 唯一一次重试机会，避免在同一输出上并发启动第二个 DXGI 实例。
+struct CursorFastRetryPolicy {
+  bool retry_used = false;
+  bool safe_active = false;
+  uint64_t safe_since = 0;
+
+  void Reset() {
+    retry_used = false;
+    ClearSafe();
+  }
+
+  void ClearSafe() {
+    safe_active = false;
+    safe_since = 0;
+  }
+
+  CursorFastRetryDecision Evaluate(uint64_t now, bool eligible, bool safe,
+                                   bool dxgi_busy) {
+    if (!eligible || retry_used) {
+      ClearSafe();
+      return CursorFastRetryDecision::Idle;
+    }
+    if (!safe) {
+      ClearSafe();
+      return CursorFastRetryDecision::Idle;
+    }
+    if (!safe_active) {
+      safe_active = true;
+      safe_since = now;
+      return CursorFastRetryDecision::Waiting;
+    }
+    if (now < safe_since || now - safe_since < 2000)
+      return CursorFastRetryDecision::Waiting;
+    if (dxgi_busy) return CursorFastRetryDecision::DeferredBusy;
+    retry_used = true;
+    ClearSafe();
+    return CursorFastRetryDecision::RetryNow;
+  }
+};
 }  // namespace crossdesk
