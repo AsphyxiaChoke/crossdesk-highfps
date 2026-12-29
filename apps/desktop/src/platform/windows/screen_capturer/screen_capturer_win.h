@@ -103,7 +103,11 @@ class ScreenCapturerWin : public ScreenCapturer {
   };
   std::shared_ptr<BackendDelivery> dxgi_delivery_;
   std::future<std::unique_ptr<ScreenCapturer>> retiring_dxgi_;
+  std::future<void> retiring_cursor_probe_;
+  bool IsDxgiRetiring();
   void RetireDxgi(std::unique_ptr<ScreenCapturer> backend, bool keep_stopped);
+  void RetireCursorProbe(std::unique_ptr<ScreenCapturer> candidate,
+                         std::shared_ptr<BackendDelivery> gate);
   // Serializes backend replacement (secure-desktop recovery runs on the
   // management thread) against the public entry points that dereference it.
   // Lock order: impl_mutex_ before alias_mutex_; never the reverse.

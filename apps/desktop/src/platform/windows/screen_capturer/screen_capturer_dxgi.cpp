@@ -420,11 +420,39 @@ bool ScreenCapturerDxgi::CreateDuplicationForMonitor(int monitor_index) {
   display_refresh_hz_.store(refresh_hz, std::memory_order_relaxed);
   separate_pointer_visible_.reset();
   last_logged_cursor_embedding_ = -1;
+  void* monitor_handle = nullptr;
+  {
+    std::lock_guard lock(switch_mutex_);
+    if (monitor_index >= 0 &&
+        monitor_index < static_cast<int>(display_info_list_.size())) {
+      monitor_handle = display_info_list_[monitor_index].handle;
+    }
+  }
+  {
+    std::lock_guard lock(probe_mutex_);
+    if (plane_proof_.start &&
+        !probe_snapshot_.Publish(monitor_index, monitor_handle,
+                                 software_cursor_output_, hdr_white_scale_ > 0,
+                                 false)) {
+      plane_proof_failed_.store(true, std::memory_order_release);
+    }
+  }
   LOG_INFO("DXGI: duplication ready, monitor={}, rotation={}, refresh_hz={}, "
            "adapter='{}'",
            monitor_index, static_cast<int>(rotation_), refresh_hz,
            WideToUtf8(adapter_desc.Description));
   return true;
+}
+
+void ScreenCapturerDxgi::InvalidateCursorProbe() {
+  std::lock_guard lock(probe_mutex_);
+  if (plane_proof_.start) {
+    plane_proof_ = {plane_proof_.start};
+    probe_snapshot_.Invalidate(true);
+    plane_proof_failed_.store(true, std::memory_order_release);
+  } else {
+    probe_snapshot_.Invalidate(false);
+  }
 }
 
 void ScreenCapturerDxgi::ReleaseDuplication() {
@@ -435,11 +463,7 @@ void ScreenCapturerDxgi::ReleaseDuplication() {
   display_refresh_hz_.store(0, std::memory_order_relaxed);
   requested_fallback_ = ScreenCaptureMethod::Auto;
   cursor_fallback_ = false;
-  {
-    std::lock_guard lock(probe_mutex_);
-    plane_proof_ = {plane_proof_.start};
-    plane_proof_ready_.store(false, std::memory_order_release);
-  }
+  InvalidateCursorProbe();
   wmf_demand_.Reset();
   readback_ = {};
   read_slot_ = pending_readbacks_ = 0;
@@ -771,6 +795,7 @@ void ScreenCapturerDxgi::CaptureLoop() {
                    selected, static_cast<uint32_t>(device_status));
         }
         const auto previous_rotation = rotation_;
+        InvalidateCursorProbe();
         if (!lost_output) ReleaseDuplication();
         const bool ready = CreateDuplicationForMonitor(selected);
         // An invalid duplication leaves the encoder's references intact.
@@ -794,6 +819,7 @@ void ScreenCapturerDxgi::CaptureLoop() {
       remap_hdr = white_scale != hdr_white_scale_ && hdr_tone_mapper_ &&
                   (cached_frame_valid || pending_readbacks_);
       hdr_white_scale_ = white_scale;
+      if (hdr_white_scale_ > 0) InvalidateCursorProbe();
     }
     if (!duplication_ || RequestedFallback() != ScreenCaptureMethod::Auto) {
       cached_frame_valid = false;
@@ -908,6 +934,7 @@ void ScreenCapturerDxgi::CaptureLoop() {
       cached_frame_valid = false;
       cursor_fallback_ = cursor;
       requested_fallback_ = ScreenCaptureMethod::Wgc;
+      InvalidateCursorProbe();
       if (callback_)
         callback_(nullptr, ScreenCapturer::kBackendReset, 0, 0, "", nullptr);
     };
@@ -1013,23 +1040,29 @@ void ScreenCapturerDxgi::CaptureLoop() {
       separate_pointer_visible_ = frame_info.PointerPosition.Visible != FALSE;
 
     {
+      const bool software_cursor = software_cursor_output_;
+      const bool hdr_active = hdr_white_scale_ > 0;
+      const DisplayInfo display = display_info_list_[frame_monitor];
+      const auto pointer = read_cursor();
+      const RECT bounds{display.left, display.top, display.right, display.bottom};
+      const bool clean = !pointer.already_embedded &&
+          (pointer.info.flags & CURSOR_SHOWING) && pointer.info.hCursor &&
+          PtInRect(&bounds, pointer.info.ptScreenPos) &&
+          !SharedDxgiCursorState().PrivacyCursorHidden();
       std::lock_guard lock(probe_mutex_);
       if (plane_proof_.start) {
-        if (software_cursor_output_ || hdr_white_scale_ > 0) {
+        if (probe_snapshot_.invalidated || software_cursor || hdr_active || !display.handle) {
+          probe_snapshot_.Invalidate(true);
           plane_proof_failed_.store(true, std::memory_order_release);
-          plane_proof_ready_.store(false, std::memory_order_release);
         } else {
-          const auto& display = display_info_list_[frame_monitor];
-          const auto pointer = read_cursor();
-          const RECT bounds{display.left, display.top, display.right, display.bottom};
-          const bool clean = !pointer.already_embedded &&
-              (pointer.info.flags & CURSOR_SHOWING) && pointer.info.hCursor &&
-              PtInRect(&bounds, pointer.info.ptScreenPos) &&
-              !SharedDxgiCursorState().PrivacyCursorHidden();
           plane_proof_.Observe(frame_info.LastMouseUpdateTime.QuadPart,
                                frame_info.PointerPosition.Visible != FALSE,
                                frame_info.LastPresentTime.QuadPart, clean);
-          plane_proof_ready_.store(plane_proof_.Ready(), std::memory_order_release);
+          if (!probe_snapshot_.Publish(frame_monitor, display.handle,
+                                       software_cursor, hdr_active,
+                                       plane_proof_.Ready())) {
+            plane_proof_failed_.store(true, std::memory_order_release);
+          }
         }
       }
     }

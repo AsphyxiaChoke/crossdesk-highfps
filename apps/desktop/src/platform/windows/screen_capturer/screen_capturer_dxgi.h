@@ -68,25 +68,38 @@ class ScreenCapturerDxgi : public ScreenCapturer {
     QueryPerformanceCounter(&now);
     std::lock_guard lock(probe_mutex_);
     plane_proof_ = {now.QuadPart};
-    plane_proof_ready_.store(false, std::memory_order_release);
+    probe_snapshot_.Arm();
     plane_proof_failed_.store(false, std::memory_order_release);
   }
   bool CursorProbeFailed() const {
     return plane_proof_failed_.load(std::memory_order_acquire) ||
            RequestedFallback() != ScreenCaptureMethod::Auto;
   }
-  bool CursorProbeReady() {
-    if (!plane_proof_ready_.load(std::memory_order_acquire) || CursorProbeFailed())
-      return false;
-    std::lock_guard lock(switch_mutex_);
-    const int idx = monitor_index_.load(std::memory_order_relaxed);
-    if (software_cursor_output_ || hdr_white_scale_ > 0 || !duplication_ ||
-        idx < 0 || idx >= static_cast<int>(display_info_list_.size()))
-      return false;
+  bool CursorProbeReady(uint64_t* verified_generation = nullptr) {
+    if (CursorProbeFailed()) return false;
+    void* target_handle = nullptr;
+    uint64_t generation = 0;
+    {
+      std::lock_guard lock(probe_mutex_);
+      if (!probe_snapshot_.IsReadyForCommit()) return false;
+      target_handle = probe_snapshot_.monitor_handle;
+      generation = probe_snapshot_.generation;
+    }
     CURSORINFO cursor{sizeof(CURSORINFO)};
-    return GetCursorInfo(&cursor) && (cursor.flags & CURSOR_SHOWING) && cursor.hCursor &&
-           MonitorFromPoint(cursor.ptScreenPos, MONITOR_DEFAULTTONULL) ==
-               display_info_list_[idx].handle;
+    if (!GetCursorInfo(&cursor) || !(cursor.flags & CURSOR_SHOWING) || !cursor.hCursor ||
+        MonitorFromPoint(cursor.ptScreenPos, MONITOR_DEFAULTTONULL) !=
+            static_cast<HMONITOR>(target_handle)) {
+      return false;
+    }
+    std::lock_guard lock(probe_mutex_);
+    if (!probe_snapshot_.IsReadyForCommit(generation)) return false;
+    if (verified_generation) *verified_generation = generation;
+    return true;
+  }
+  bool ConfirmCursorProbeCommit(uint64_t expected_generation) {
+    if (CursorProbeFailed()) return false;
+    std::lock_guard lock(probe_mutex_);
+    return probe_snapshot_.IsReadyForCommit(expected_generation);
   }
 
   // Rebuild the selected output on the capture thread, never on the caller.
@@ -114,6 +127,7 @@ class ScreenCapturerDxgi : public ScreenCapturer {
   HRESULT ConvertFrame(ID3D11Texture2D* staging, int frame_monitor,
                        const FrameCursor& cursor, bool* cursor_embedded,
                        CursorFrameCompositor& compositor);
+  void InvalidateCursorProbe();
   void ReleaseDuplication();
   HRESULT ReleaseAcquiredFrame();
 
@@ -144,7 +158,7 @@ class ScreenCapturerDxgi : public ScreenCapturer {
   std::atomic<bool> cursor_fallback_{false};
   std::mutex probe_mutex_;
   CursorPlaneProof plane_proof_;
-  std::atomic<bool> plane_proof_ready_{false};
+  CursorProbeSnapshot probe_snapshot_;
   std::atomic<bool> plane_proof_failed_{false};
   std::atomic<ScreenCaptureMethod> requested_fallback_{ScreenCaptureMethod::Auto};
   Microsoft::WRL::ComPtr<WmfCaptureDemand> wmf_demand_;

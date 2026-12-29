@@ -1006,11 +1006,7 @@ bool ScreenCapturerWin::PrepareBackend(std::unique_ptr<ScreenCapturer> candidate
   const bool dxgi_candidate = dynamic_cast<ScreenCapturerDxgi*>(candidate.get()) != nullptr;
   // Never accumulate stalled workers or open a second duplication on the
   // same output while the previous driver call is still in flight.
-  if (dxgi_candidate && retiring_dxgi_.valid()) {
-    if (retiring_dxgi_.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
-      return false;
-    (void)retiring_dxgi_.get();
-  }
+  if (dxgi_candidate && IsDxgiRetiring()) return false;
   // A Web viewer can join a native viewer on a static desktop. Older WGC
   // plugins only refresh on pointer motion when they burn it into the frame.
   if (auto* wgc = dynamic_cast<WgcPluginCapturer*>(candidate.get());
@@ -1260,6 +1256,23 @@ int ScreenCapturerWin::Stop() {
   return capture_task_.valid() ? capture_task_.get() : FinishStop();
 }
 
+bool ScreenCapturerWin::IsDxgiRetiring() {
+  bool busy = false;
+  if (retiring_dxgi_.valid()) {
+    if (retiring_dxgi_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+      (void)retiring_dxgi_.get();
+    else
+      busy = true;
+  }
+  if (retiring_cursor_probe_.valid()) {
+    if (retiring_cursor_probe_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+      retiring_cursor_probe_.get();
+    else
+      busy = true;
+  }
+  return busy;
+}
+
 void ScreenCapturerWin::RetireDxgi(std::unique_ptr<ScreenCapturer> backend,
                                     bool keep_stopped) {
   // The callback has been revoked under its own gate. Keep the live FPS
@@ -1273,6 +1286,26 @@ void ScreenCapturerWin::RetireDxgi(std::unique_ptr<ScreenCapturer> backend,
         return std::move(old);
       });
   retiring_dxgi_ = task.get_future();
+  std::thread(std::move(task)).detach();
+}
+
+void ScreenCapturerWin::RetireCursorProbe(std::unique_ptr<ScreenCapturer> candidate,
+                                          std::shared_ptr<BackendDelivery> gate) {
+  if (gate) {
+    std::lock_guard lock(gate->mutex);
+    gate->committed.store(false, std::memory_order_release);
+    gate->failed.store(true, std::memory_order_release);
+  }
+  if (!candidate) return;
+  // 与 RetireDxgi 保持一致：先在锁内撤销回调，再在独立后台线程 Stop/Destroy，绝不阻塞管理线程。
+  std::packaged_task<void()> task(
+      [old = std::move(candidate), rate = capture_frame_rate_]() mutable {
+        ScopedWinRtApartment apartment;
+        old->Stop();
+        old->Destroy();
+        old.reset();
+      });
+  retiring_cursor_probe_ = task.get_future();
   std::thread(std::move(task)).detach();
 }
 
@@ -1936,16 +1969,7 @@ void ScreenCapturerWin::RestorePhysicalDisplay() {
 }
 
 void ScreenCapturerWin::CancelCursorProbe() {
-  if (cursor_candidate_) {
-    if (probe_gate_) {
-      std::lock_guard gate(probe_gate_->mutex);
-      probe_gate_->committed.store(false, std::memory_order_release);
-    }
-    cursor_candidate_->Stop();
-    cursor_candidate_->Destroy();
-    cursor_candidate_.reset();
-  }
-  probe_gate_.reset();
+  RetireCursorProbe(std::move(cursor_candidate_), std::move(probe_gate_));
   cursor_schedule_.due = cursor_schedule_.expires = 0;
 }
 
@@ -1960,6 +1984,8 @@ void ScreenCapturerWin::CheckCursorProbe(ULONGLONG now) {
     CancelCursorProbe();
     return;
   }
+  // 旧 DXGI 实例尚未异步退出完成前绝不新建影子候选，也不消耗探测次数。
+  if (!cursor_candidate_ && IsDxgiRetiring()) return;
   if (!cursor_candidate_ && !cursor_schedule_.Start(now)) return;
   const auto fail = [&] {
     CancelCursorProbe();
@@ -1980,11 +2006,13 @@ void ScreenCapturerWin::CheckCursorProbe(ULONGLONG now) {
   if (!cursor_candidate_) {
     auto candidate = std::make_unique<ScreenCapturerDxgi>(capture_frame_rate_.get());
     probe_gate_ = std::make_shared<BackendDelivery>();
-    if (candidate->Init(fps_, [this, gate = probe_gate_](unsigned char* data, int size,
+    if (candidate->Init(fps_, [cb = cb_, gate = probe_gate_](unsigned char* data, int size,
         int width, int height, const char* stream, const MiniRtcNativeVideoFrame* native) {
       std::lock_guard delivery_lock(gate->mutex);
       if (gate->committed.load(std::memory_order_acquire)) {
-        cb_(data, size, width, height, stream, native);
+        cb(data, size, width, height, stream, native);
+      } else if (gate->failed.load(std::memory_order_acquire)) {
+        return;
       } else if (size <= 0 || current_capture_frame.cursor_embedded) {
         gate->failed.store(true, std::memory_order_release);
       } else if ((data || native) && !current_capture_frame.repeated) {
@@ -2004,9 +2032,11 @@ void ScreenCapturerWin::CheckCursorProbe(ULONGLONG now) {
     return;
   }
   auto* dxgi = static_cast<ScreenCapturerDxgi*>(cursor_candidate_.get());
+  uint64_t probe_generation = 0;
   if (probe_gate_->failed.load(std::memory_order_acquire) || now >= cursor_schedule_.expires ||
       dxgi->CursorProbeFailed()) return fail();
-  if (!probe_gate_->delivered.load(std::memory_order_acquire) || !dxgi->CursorProbeReady())
+  if (!probe_gate_->delivered.load(std::memory_order_acquire) ||
+      !dxgi->CursorProbeReady(&probe_generation))
     return;
   const auto outputs = dxgi->GetDisplayInfoList();
   const auto index = dxgi->GetCurrentMonitorIndex();
@@ -2014,16 +2044,22 @@ void ScreenCapturerWin::CheckCursorProbe(ULONGLONG now) {
     return fail();
   std::unique_ptr<ScreenCapturer> previous;
   auto delivery = probe_gate_;
+  bool invalidated = false;
   {
     std::lock_guard lock(impl_mutex_);
     if (!running_ || paused_ || capture_epoch_ != probe_epoch_ || monitor != monitor_index_ ||
-        (show_cursor_ && !web_cursor_frames_) ||
-        delivery->failed.load(std::memory_order_acquire) || !dxgi->CursorProbeReady() ||
-        GetTickCount64() >= cursor_schedule_.expires) return;
-    previous = std::move(impl_);
-    impl_ = std::move(cursor_candidate_);
-    dxgi_delivery_ = delivery;
+        (show_cursor_ && !web_cursor_frames_)) return;
+    if (delivery->failed.load(std::memory_order_acquire) ||
+        GetTickCount64() >= cursor_schedule_.expires ||
+        !dxgi->ConfirmCursorProbeCommit(probe_generation)) {
+      invalidated = true;
+    } else {
+      previous = std::move(impl_);
+      impl_ = std::move(cursor_candidate_);
+      dxgi_delivery_ = delivery;
+    }
   }
+  if (invalidated) return fail();
   // 先排空旧回调，再恢复别名和发布新帧；回调所需的锁不能跨越 Stop。
   previous->Stop();
   cursor_fallback_active_ = false;

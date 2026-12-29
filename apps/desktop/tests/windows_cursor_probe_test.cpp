@@ -1,5 +1,9 @@
+#include <chrono>
+#include <cstdint>
+#include <future>
 #include <initializer_list>
 #include <iostream>
+#include <thread>
 #include "../src/platform/windows/screen_capturer/cursor_return_policy.h"
 
 int main() {
@@ -46,6 +50,65 @@ int main() {
   }
   schedule.Cooldown(0);
   if (schedule.Start(1000000)) return 10;
+
+  // M03: 一致性快照在第三帧后发生 HDR 切换、输出丢失或显示器切换时必须作废，且旧代次不可提交。
+  CursorProbeSnapshot snapshot;
+  void* const monitor_a = reinterpret_cast<void*>(static_cast<std::uintptr_t>(0x1001));
+  void* const monitor_b = reinterpret_cast<void*>(static_cast<std::uintptr_t>(0x2002));
+  snapshot.Arm();
+  const uint64_t armed_gen = snapshot.generation;
+  if (!snapshot.Publish(0, monitor_a, false, false, false) || snapshot.IsReadyForCommit())
+    return 14;
+  if (!snapshot.Publish(0, monitor_a, false, false, true) ||
+      !snapshot.IsReadyForCommit(armed_gen))
+    return 15;
+  // 模拟第三帧就绪后瞬间切换 HDR：必须失效并递增代次，且不能被后续发布复活。
+  if (snapshot.Publish(0, monitor_a, false, true, true) ||
+      snapshot.IsReadyForCommit() || snapshot.IsReadyForCommit(armed_gen))
+    return 16;
+  if (snapshot.Publish(0, monitor_a, false, false, true) || snapshot.IsReadyForCommit())
+    return 17;
+  // 重新 Arm 后模拟拔屏/切换输出句柄：同样必须作废。
+  snapshot.Arm();
+  if (!snapshot.Publish(0, monitor_a, false, false, true) || !snapshot.IsReadyForCommit())
+    return 18;
+  if (snapshot.Publish(0, monitor_b, false, false, true) || snapshot.IsReadyForCommit())
+    return 19;
+  // 模拟输出丢失（ReleaseDuplication -> Invalidate）：旧代次提交必须拒绝。
+  snapshot.Arm();
+  const uint64_t gen2 = snapshot.generation;
+  if (!snapshot.Publish(0, monitor_a, false, false, true) ||
+      !snapshot.IsReadyForCommit(gen2))
+    return 20;
+  snapshot.Invalidate(true);
+  if (snapshot.IsReadyForCommit() || snapshot.IsReadyForCommit(gen2) ||
+      snapshot.generation == gen2)
+    return 21;
+
+  // M04: 模拟卡住的旧 DXGI 异步退出期间不阻塞调度线程，且未退完前不消耗探测次数。
+  std::promise<void> unblock_hung_dxgi;
+  auto gate_future = unblock_hung_dxgi.get_future().share();
+  std::packaged_task<void()> retire_task([gate_future] { gate_future.wait(); });
+  auto retiring = retire_task.get_future();
+  const auto retire_start = std::chrono::steady_clock::now();
+  std::thread(std::move(retire_task)).detach();
+  if (std::chrono::steady_clock::now() - retire_start > std::chrono::milliseconds(100))
+    return 22;
+  CursorProbeSchedule gated_schedule;
+  gated_schedule.Cooldown(0);
+  const auto is_retiring = [&] {
+    if (!retiring.valid()) return false;
+    if (retiring.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+      retiring.get();
+      return false;
+    }
+    return true;
+  };
+  if (!is_retiring() || gated_schedule.attempts != 0) return 23;
+  unblock_hung_dxgi.set_value();
+  if (retiring.wait_for(std::chrono::seconds(2)) != std::future_status::ready) return 24;
+  if (is_retiring() || !gated_schedule.Start(10000) || gated_schedule.attempts != 1) return 25;
+
   std::cout << "Windows cursor probe policy passed\n";
   return 0;
 }

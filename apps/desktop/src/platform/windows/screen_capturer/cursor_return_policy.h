@@ -48,4 +48,56 @@ struct CursorProbeSchedule {
     return true;
   }
 };
+
+// 由采集线程在 probe_mutex_ 内发布的带代次一致快照，消除管理线程跨线程读取
+// duplication_ / hdr_white_scale_ / software_cursor_output_ 的数据竞争。
+struct CursorProbeSnapshot {
+  uint64_t generation = 0;
+  bool valid = false;
+  bool invalidated = false;
+  bool ready = false;
+  int monitor_index = -1;
+  void* monitor_handle = nullptr;
+
+  void Arm() {
+    ++generation;
+    valid = false;
+    invalidated = false;
+    ready = false;
+    monitor_index = -1;
+    monitor_handle = nullptr;
+  }
+
+  void Invalidate(bool mark_invalidated = true) {
+    ++generation;
+    valid = false;
+    ready = false;
+    monitor_index = -1;
+    monitor_handle = nullptr;
+    if (mark_invalidated) invalidated = true;
+  }
+
+  bool Publish(int index, void* handle, bool software_cursor, bool hdr_active,
+               bool proof_ready) {
+    if (invalidated || software_cursor || hdr_active || index < 0 || !handle) {
+      Invalidate(true);
+      return false;
+    }
+    if (valid && (monitor_index != index || monitor_handle != handle)) {
+      Invalidate(true);
+      return false;
+    }
+    valid = true;
+    monitor_index = index;
+    monitor_handle = handle;
+    ready = proof_ready;
+    return true;
+  }
+
+  bool IsReadyForCommit(uint64_t expected_generation = 0) const {
+    if (!valid || invalidated || !ready || monitor_index < 0 || !monitor_handle)
+      return false;
+    return expected_generation == 0 || generation == expected_generation;
+  }
+};
 }  // namespace crossdesk
