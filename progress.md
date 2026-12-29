@@ -718,3 +718,35 @@
 - `apps/android/test/unit/java/cn/crossdesk/mobile/PrivacyScreenMemoryTest.java`：验证 Windows 阶段、收件有效期和竞态。
 - `apps/android/test/android/java/cn/crossdesk/mobile/VideoSettingsTest.java`：对照三档偏好应答及降帧行为。
 - `progress.md`：追加本批操作、验证及回滚点。
+
+
+## 2026-12-29 - Task: Android 1.7.14-1 第 3 批：恢复安全直连单次中继回退与剪贴板显式授权门禁
+
+### What was done
+
+合并自动 ID 安全直连后首次 DISCONNECTED/FAILED 单次 `ForceUdpTcp` 回退与 A-01/A-02 拦截；补齐前后台交接、显示热插拔、键位/IME、文件选择与 300 秒超时的会话及屏幕归属校验；去除官方设置页及焦点恢复中 `CLIPBOARD_SYNC=true` 默认开启与持久化写回，保持单次会话显式授权（A38-M01/A38-M02）。
+
+### Testing
+
+双版隔离编译各 64 份生产、6 份 JVM 单测、12 份设备测试，限模块（`java.base,java.xml,java.logging`）JUnit 各 54/54 通过，`VideoSettingsTest` 各 3/3 通过；静态核对移除所有 `CLIPBOARD_SYNC` 持久化引用与默认开启文案，`ClipboardSyncTest` 适配新版 `RemoteDisplayResolutions.receive` 签名。
+
+### Notes
+
+- 本批前回滚点：`c131f9b605bf5a7f494fcd60a6091c8263a41cd4`；在本批提交为分支顶端且工作树干净时可用 `git revert --no-edit HEAD` 撤销本批。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/BackgroundSession.java`：承接后台单次中继切换、重置视频/显示状态与音频静音同步。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/ClipboardSync.java`：移除焦点自动开启参数，引入跨线程连续授权快照 `Automatic`。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/KeyboardMappingDialog.java`：返回对话框实例便于生命周期关闭。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/L10n.java`：提供统一中继重连提示文案入口。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/MainActivity.java`：去除设置页 `CLIPBOARD_SYNC` 默认持久化，落实单次会话剪贴板门禁、会话/屏幕归属校验、中继切换界面与前后台交接。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/NativeSession.java`：落地单次 `ForceUdpTcp` 回退、身份信令分离（A-01）、拒密与拦截规则（A-02）及剪贴板收发连续授权复核（A38-M02）。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/RelayFallbackPolicy.java`：判定 ID 自动直连回退条件与终态单次触发。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/RemoteSessionService.java`：区分保活与中继重连折叠/展开通知文案。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/SessionControls.java`：公开菜单关闭与动作归属核对，分辨率选择绑定 `SessionTarget`。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/SessionSignaling.java`：区分身份信令等待与独立控制连接失败归属。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/SessionTarget.java`：封装会话、控件与显示器标识归属比对。
+- `apps/android/test/android/java/cn/crossdesk/mobile/RelayNotificationTest.java`：覆盖中继切换通知状态验证。
+- `apps/android/test/unit/java/cn/crossdesk/mobile/ClipboardSyncTest.java`：验证 A38-M01 显示切换过期与 A38-M02 跨线程撤销不复借新授权。
+- `apps/android/test/unit/java/cn/crossdesk/mobile/RelayFallbackPolicyTest.java`：覆盖 A-01/A-02 回退允许与各类阻断边界。
+- `apps/android/test/unit/java/cn/crossdesk/mobile/SessionSignalingTest.java`：验证身份信令提交前后的失败路由。
+- `apps/android/test/unit/java/cn/crossdesk/mobile/SessionTargetTest.java`：验证会话与显示器目标归属匹配。
+- `progress.md`：追加本批操作、验证及回滚点。
