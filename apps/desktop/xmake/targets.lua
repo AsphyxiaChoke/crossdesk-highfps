@@ -256,6 +256,14 @@ function setup_targets()
         add_includedirs("apps/desktop/src/gui")
         add_files("apps/desktop/tests/disconnect_lock_policy_test.cpp")
 
+    if is_os("windows") then
+        target("windows_install_transaction_test")
+            set_kind("binary")
+            set_default(false)
+            add_syslinks("Ole32", "Advapi32", "User32")
+            add_files("apps/desktop/tests/windows_install_transaction_test.cpp")
+    end
+
     target("windows_cursor_probe_test")
         set_kind("binary")
         set_default(false)
@@ -780,7 +788,7 @@ function setup_targets()
                 add_files("apps/desktop/src/platform/windows/installer/install_files.cpp")
                 add_files("apps/desktop/resources/windows/crossdesk_install_files.rc",
                     {defines = windows_resource_defines})
-                add_syslinks("Ole32")
+                add_syslinks("Ole32", "Advapi32", "User32")
         else
             target("crossdesk_updater")
                 set_kind("binary")

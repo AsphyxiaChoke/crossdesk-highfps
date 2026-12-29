@@ -7,6 +7,8 @@
 #include <windows.h>
 #include <objbase.h>
 
+#include "install_snapshot.h"
+
 #include <algorithm>
 #include <filesystem>
 #include <iostream>
@@ -17,7 +19,7 @@
 namespace {
 namespace fs = std::filesystem;
 
-// Shared with NSIS. File replacement finishes before service registration.
+// 由 NSIS 在服务验证后决定提交或撤回；失败时保留不完整恢复的备份。
 constexpr int kInstallFailed = 43;
 constexpr int kRestoreFailed = 44;
 
@@ -101,15 +103,20 @@ bool Restore(const std::vector<File>& files) {
   return restored;
 }
 
-int Install(const fs::path& payload, const fs::path& root) {
+template <typename Verify>
+int Install(const fs::path& payload, const fs::path& root, Verify verify) {
   GUID id{};
   wchar_t uuid[40]{};
   if (FAILED(CoCreateGuid(&id)) || !StringFromGUID2(id, uuid, 40)) return kInstallFailed;
+  if (GetFileAttributesW(root.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT)
+    throw std::runtime_error("Invalid installation directory");
   const auto work = root / (std::wstring(L".crossdesk-update-") + uuid);
   std::vector<File> files;
   for (const auto& entry : fs::recursive_directory_iterator(payload)) {
     const auto relative = entry.path().lexically_relative(payload);
     const auto target = root / relative;
+    if (GetFileAttributesW(entry.path().c_str()) & FILE_ATTRIBUTE_REPARSE_POINT)
+      throw std::runtime_error("Invalid payload entry");
     if (entry.is_directory()) {
       fs::create_directory(target);
       if (GetFileAttributesW(target.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT)
@@ -138,8 +145,8 @@ int Install(const fs::path& payload, const fs::path& root) {
       break;
     }
   }
-  if (!result && (!Preflight(files) || !Replace(files))) {
-    if (!Restore(files)) {
+  if (!result && (!Preflight(files) || !Replace(files) || (result = verify()) != 0)) {
+    if (!Restore(files) || result == kRestoreFailed) {
       std::wcerr << L"Installation recovery files: " << work << L'\n';
       return kRestoreFailed;
     }
@@ -154,12 +161,36 @@ int Install(const fs::path& payload, const fs::path& root) {
 }
 }  // namespace
 
+#ifndef CROSSDESK_INSTALL_FIXTURE
 int wmain(int argc, wchar_t** argv) {
+  if (argc == 2 && std::wstring_view(argv[1]) == L"--same-user") return SameDesktopUser() ? 0 : 1;
+  if (argc != 8 || !fs::path(argv[1]).is_absolute()) return kInstallFailed;
+  // 只复制本次安装器进程中的匿名事件，避免同名事件抢占与磁盘事务清单篡改。
+  HANDLE parent = OpenProcess(SYNCHRONIZE | PROCESS_DUP_HANDLE, FALSE, wcstoul(argv[2], nullptr, 10));
+  if (!parent) return kInstallFailed;
+  HANDLE signals[5]{};
+  for (int i = 0; i < 5; ++i) {
+    HANDLE source = reinterpret_cast<HANDLE>(wcstoull(argv[i + 3], nullptr, 10));
+    if (!DuplicateHandle(parent, source, GetCurrentProcess(), &signals[i], 0, FALSE, DUPLICATE_SAME_ACCESS))
+      return kInstallFailed;
+  }
+  auto [ready, commit, rollback, done, failed] = signals;
+  int result = kInstallFailed;
   try {
-    if (argc != 2 || !fs::path(argv[1]).is_absolute()) return kInstallFailed;
-    return Install(fs::path(argv[0]).parent_path() / L"payload", argv[1]);
+    InstallSnapshot snapshot;
+    if (snapshot.Save()) {
+      result = Install(fs::path(argv[0]).parent_path() / L"payload", argv[1], [&] {
+        HANDLE waiting[] = {rollback, parent, commit};
+        if (SetEvent(ready) && WaitForMultipleObjects(3, waiting, FALSE, INFINITE) == WAIT_OBJECT_0 + 2)
+          return 0;
+        return snapshot.Rollback() ? kInstallFailed : kRestoreFailed;
+      });
+    }
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
-    return kInstallFailed;
+    result = kRestoreFailed;
   }
+  SetEvent(result == kRestoreFailed ? failed : done);
+  return result;
 }
+#endif
