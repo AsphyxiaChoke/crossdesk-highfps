@@ -175,6 +175,8 @@ struct DisplayResolutionState {
     return it == slots.end() ? nullptr : &it->second;
   }
 
+  const std::map<int, DisplayResolutionInfo> &Slots() const { return slots; }
+
   Display &StateFor(const DisplayResolutionInfo &info) { return displays.at(info.display_key); }
 
   std::vector<const DisplayResolutionInfo *> UpdateDisplays(

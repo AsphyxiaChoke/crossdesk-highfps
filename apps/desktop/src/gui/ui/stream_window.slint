@@ -50,6 +50,7 @@ export global StreamStrings {
     in-out property <string> global-keyboard-hook: "Forward system shortcuts";
     in-out property <string> follow-controller-window: "Match window";
     in-out property <string> remote-resolution: "Resolution";
+    in-out property <string> auto-fit: "Fit stream resolution to window";
     in-out property <string> video-settings-unavailable: "The remote device does not support live video settings";
     in-out property <string> video-quality: "Video quality";
     in-out property <string> frame-rate: "Capture frame rate";
@@ -1505,6 +1506,9 @@ export component StreamWindow inherits Window {
     in property <string> remote-resolution-feedback: "";
     callback change-follow-controller-window(bool);
     callback change-remote-resolution(int);
+    in property <bool> auto-fit-available: false;
+    in property <bool> auto-fit-enabled: true;
+    callback toggle-auto-fit();
     in property <[int]> remote-scale-options;
     in-out property <float> remote-scale-index;
     callback change-remote-scale(int);
@@ -1702,7 +1706,7 @@ export component StreamWindow inherits Window {
         + (root.remote-resolution-visible ? StreamSettingsStyle.labeled-row-height + StreamSettingsStyle.row-spacing
             + StreamSettingsStyle.toggle-row-height + StreamSettingsStyle.item-spacing : 0px)
         + (root.remote-scale-options.length > 1 ? StreamSettingsStyle.labeled-row-height + StreamSettingsStyle.row-spacing : 0px)
-        + (1 + (root.global-keyboard-hook-visible ? 1 : 0))
+        + (1 + (root.global-keyboard-hook-visible ? 1 : 0) + (root.auto-fit-available ? 1 : 0))
             * (StreamSettingsStyle.toggle-row-height + StreamSettingsStyle.row-spacing)
         + (root.video-settings-enabled && root.video-settings-feedback == "" ? 0px : 38px)
         + (root.sensitivity-error == "" ? 0px : 28px)
@@ -3195,6 +3199,12 @@ export component StreamWindow inherits Window {
                         height: root.settings-content-height;
                         padding: 10px; spacing: StreamSettingsStyle.row-spacing;
                         padding-right: root.settings-content-height > root.video-menu-height ? 24px : 10px;
+                        if root.auto-fit-available: CheckBox {
+                            height: StreamSettingsStyle.toggle-row-height;
+                            text: StreamStrings.auto-fit;
+                            checked: root.auto-fit-enabled;
+                            toggled => { root.toggle-auto-fit(); }
+                        }
                         if root.remote-resolution-visible: StreamSettingRow {
                             label: StreamStrings.remote-resolution;
                             SettingsSelect {

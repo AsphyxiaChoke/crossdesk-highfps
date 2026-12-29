@@ -1,3 +1,4 @@
+#include "gui/features/settings/remote_device_preference_key.h"
 #include <algorithm>
 #include <chrono>
 #include <cstring>
@@ -1272,9 +1273,8 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
         props->history_password_revision_ = thumbnail_->PasswordRevision(remote_id);
         props->local_id_ = "C-" + std::string(client_id_);
         props->remote_id_ = remote_id;
-        InitializeViewerPreferences(*props, nlohmann::json::array({"signal",
-            config_center_->GetSignalServerHost(), config_center_->GetSignalServerPort(),
-            remote_id}).dump());
+        InitializeViewerPreferences(*props, SignalDevicePreferenceKey(
+            params_.signal_server_ip, params_.signal_server_port, remote_id));
         if (mode.recovery_from) {
           props->control_mouse_ = !mode.view_only && stale->control_mouse_;
           props->enable_mouse_control_ = props->control_mouse_;

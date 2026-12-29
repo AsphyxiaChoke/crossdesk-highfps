@@ -191,6 +191,7 @@ private:
   void SyncStreamRecovery(StreamView& view);
   void InitializeStreamWindow(StreamView& view);
   void SetStreamFullscreen(StreamView& view, bool fullscreen);
+  void SaveStreamPreference(StreamView& view, const char* field, const nlohmann::json& value);
   void SyncStreamWindow(StreamView& view);
   void SyncStreamResolution(StreamView& view, bool other_controllers);
   void SyncStreamDisplayTabs(StreamView& view, bool connected);

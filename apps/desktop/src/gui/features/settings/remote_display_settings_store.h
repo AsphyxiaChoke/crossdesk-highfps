@@ -11,7 +11,9 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 
+#include <nlohmann/json.hpp>
 #include <remote_action.h>
 
 namespace crossdesk {
@@ -47,15 +49,26 @@ public:
                               bool ToolbarPreferences::*setting, bool enabled);
   bool RememberCursorMode(const std::string &device, StreamCursorMode mode);
 
+  nlohmann::json GetSessionPreferences(const std::string &device) const;
+  bool RememberSessionPreference(const std::string &device, const char *field,
+                                 const nlohmann::json &value);
+  bool MigrateLegacy(const nlohmann::json &legacy);
+
 private:
-  bool SaveToolbarLocked(const std::string &device, const ToolbarPreferences &saved);
+  bool SaveMainLocked(nlohmann::json document);
+  bool SaveFixedLocked(nlohmann::json document);
+
   mutable std::mutex mutex_;
   std::filesystem::path path_;
   std::map<std::string, std::vector<DisplayResolutionPreference>> fixed_resolutions_;
+  std::set<std::string> invalid_fixed_devices_;
   std::map<std::string, std::vector<std::string>> followed_displays_;
   std::map<std::string, std::map<std::string, int>> scales_;
   std::map<std::string, VideoSettings> video_;
-  std::map<std::string, ToolbarPreferences> toolbars_;
+  nlohmann::json document_ = nlohmann::json::object();
+  nlohmann::json fixed_document_ = nlohmann::json::object();
+  bool writable_ = false;
+  bool fixed_writable_ = false;
 };
 
 } // namespace crossdesk

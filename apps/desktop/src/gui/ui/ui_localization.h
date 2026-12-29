@@ -432,6 +432,8 @@ inline int ApplyStreamWindowStrings(
   strings.set_frame_rate(Text(localization::video_frame_rate[language]));
   strings.set_follow_controller_window(Text(localization::follow_controller_resolution[language]));
   strings.set_remote_resolution(Text(localization::resolution[language]));
+  strings.set_auto_fit(Text(language == 0 ? "随窗口调整视频分辨率"
+      : language == 3 ? "隨視窗調整視訊解析度" : "Fit stream resolution to window"));
   strings.set_adaptation_policy(
       Text(localization::video_adaptation_policy[language]));
   strings.set_quality_low(Text(localization::video_quality_low[language]));

@@ -1,3 +1,4 @@
+#include "gui/features/settings/remote_device_preference_key.h"
 #include <algorithm>
 
 #include <display_stream_id.h>
@@ -152,8 +153,7 @@ void GuiRuntime::InitializeLan() {
       if (!session->files_only) params.on_receive_video_frame = PeerEventHandler::OnReceiveVideoBuffer;
       auto props = FindRemoteSession(session->key);
       if (!props) throw std::runtime_error("LAN session cancelled");
-      InitializeViewerPreferences(*props,
-          nlohmann::json::array({"lan", session->target.device_id}).dump());
+      InitializeViewerPreferences(*props, LanDevicePreferenceKey(session->target.device_id));
       props->peer_events_ = events;
       props->local_id_ = session->local_id;
     }
