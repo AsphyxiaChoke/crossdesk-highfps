@@ -251,6 +251,11 @@ function setup_targets()
         add_includedirs("apps/desktop/src/gui")
         add_files("apps/desktop/tests/disconnect_lock_policy_test.cpp")
 
+    target("windows_cursor_probe_test")
+        set_kind("binary")
+        set_default(false)
+        add_files("apps/desktop/tests/windows_cursor_probe_test.cpp")
+
     target("video_callback_lifetime_test")
         set_kind("binary")
         set_default(false)

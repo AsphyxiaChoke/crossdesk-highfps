@@ -26,6 +26,7 @@
 #include "screen_capturer.h"
 #include "capture_dib.h"
 #include "capture_backend_policy.h"
+#include "cursor_return_policy.h"
 #include "privacy_controller.h"
 // Relative: platform include directories stay private to the capture target.
 #include "../privacy/privacy_display_off.h"
@@ -97,6 +98,8 @@ class ScreenCapturerWin : public ScreenCapturer {
   struct BackendDelivery {
     std::mutex mutex;
     std::atomic<bool> committed{false};
+    std::atomic<bool> delivered{false};
+    std::atomic<bool> failed{false};
   };
   std::shared_ptr<BackendDelivery> dxgi_delivery_;
   std::future<std::unique_ptr<ScreenCapturer>> retiring_dxgi_;
@@ -148,6 +151,11 @@ class ScreenCapturerWin : public ScreenCapturer {
   bool cursor_fallback_active_ = false;
   bool cursor_retry_used_ = false;
   ULONGLONG cursor_safe_since_ = 0;
+  std::atomic<uint64_t> capture_epoch_{0};
+  uint64_t probe_epoch_ = 0;
+  CursorProbeSchedule cursor_schedule_;
+  std::unique_ptr<ScreenCapturer> cursor_candidate_;
+  std::shared_ptr<BackendDelivery> probe_gate_;
   HeadlessRecovery headless_recovery_;
   bool prefer_closed_panel_gdi_ = false;
   DisplayReturnRecovery display_return_recovery_;
@@ -212,6 +220,8 @@ class ScreenCapturerWin : public ScreenCapturer {
   void RequestStop();
   int FinishStop();
   bool RestartCaptureBackendAfterSecureDesktop(bool isolated);
+  void CancelCursorProbe();
+  void CheckCursorProbe(ULONGLONG now);
   void CheckCaptureProgress(ULONGLONG now);
   void CheckDisplayPresence(ULONGLONG now);
   void RestorePhysicalDisplay();

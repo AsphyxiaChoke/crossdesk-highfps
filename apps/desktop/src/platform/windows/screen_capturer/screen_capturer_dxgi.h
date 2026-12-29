@@ -27,6 +27,7 @@
 #include "rd_log.h"
 #include "screen_capture_method.h"
 #include "screen_capturer.h"
+#include "cursor_return_policy.h"
 #include "stable_display_slots.h"
 
 namespace crossdesk {
@@ -62,6 +63,31 @@ class ScreenCapturerDxgi : public ScreenCapturer {
   }
 
   bool RequestedCursorFallback() const { return cursor_fallback_.load(); }
+  void BeginCursorProbe() {
+    LARGE_INTEGER now{};
+    QueryPerformanceCounter(&now);
+    std::lock_guard lock(probe_mutex_);
+    plane_proof_ = {now.QuadPart};
+    plane_proof_ready_.store(false, std::memory_order_release);
+    plane_proof_failed_.store(false, std::memory_order_release);
+  }
+  bool CursorProbeFailed() const {
+    return plane_proof_failed_.load(std::memory_order_acquire) ||
+           RequestedFallback() != ScreenCaptureMethod::Auto;
+  }
+  bool CursorProbeReady() {
+    if (!plane_proof_ready_.load(std::memory_order_acquire) || CursorProbeFailed())
+      return false;
+    std::lock_guard lock(switch_mutex_);
+    const int idx = monitor_index_.load(std::memory_order_relaxed);
+    if (software_cursor_output_ || hdr_white_scale_ > 0 || !duplication_ ||
+        idx < 0 || idx >= static_cast<int>(display_info_list_.size()))
+      return false;
+    CURSORINFO cursor{sizeof(CURSORINFO)};
+    return GetCursorInfo(&cursor) && (cursor.flags & CURSOR_SHOWING) && cursor.hCursor &&
+           MonitorFromPoint(cursor.ptScreenPos, MONITOR_DEFAULTTONULL) ==
+               display_info_list_[idx].handle;
+  }
 
   // Rebuild the selected output on the capture thread, never on the caller.
   void RequestTopologyRefresh() { topology_refresh_requested_.store(true); }
@@ -116,6 +142,10 @@ class ScreenCapturerDxgi : public ScreenCapturer {
   std::unique_ptr<HdrToneMapper> hdr_tone_mapper_;
   float hdr_white_scale_ = 0;
   std::atomic<bool> cursor_fallback_{false};
+  std::mutex probe_mutex_;
+  CursorPlaneProof plane_proof_;
+  std::atomic<bool> plane_proof_ready_{false};
+  std::atomic<bool> plane_proof_failed_{false};
   std::atomic<ScreenCaptureMethod> requested_fallback_{ScreenCaptureMethod::Auto};
   Microsoft::WRL::ComPtr<WmfCaptureDemand> wmf_demand_;
   DXGI_MODE_ROTATION rotation_ = DXGI_MODE_ROTATION_IDENTITY;
