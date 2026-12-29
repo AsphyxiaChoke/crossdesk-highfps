@@ -109,6 +109,10 @@ void GuiRuntime::InitializeLan() {
     hooks.power_closed = [this](const auto& session) { power_.Closed(session); };
   }
   hooks.prepare = [this](const std::shared_ptr<lan::Session>& session) {
+#ifdef _WIN32
+    personal_update::AdmissionAttempt admission(ota_admissions_);
+    if (!admission) throw std::runtime_error("CrossDesk is preparing an update");
+#endif
     if (stopping_ || lan_stopping_) throw std::runtime_error("LAN session cancelled");
     auto events = std::make_shared<PeerEventHandler>(*this, session->incoming && !unattended_host_ ? thumbnail_ : nullptr);
     events->BindDirect(session);
@@ -275,6 +279,10 @@ void GuiRuntime::TickLan() {
 }
 void GuiRuntime::ConnectLan(const std::string& address, unsigned port,
                             std::string password, bool remember_password, RemoteSession::StartMode mode) {
+#ifdef _WIN32
+  personal_update::AdmissionAttempt admission(ota_admissions_);
+  if (!admission) return;
+#endif
   if (!LanAvailable() || (lan_connecting_ && !lan_connecting_->closing))
     return;
   try {

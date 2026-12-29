@@ -11,7 +11,7 @@ $targets = @(
   "video_callback_lifetime_test", "windows_manifest_resource_test",
   "windows_service_mouse_ipc_test", "windows_unattended_policy_test", "windows_mouse_controller_safety_test",
   "windows_keyboard_capturer_test", "windows_game_mouse_batch_test", "windows_sas_guard_test", "windows_unattended_security_test",
-  "windows_service_lifetime_test", "windows_autostart_test",
+  "windows_service_lifetime_test", "windows_autostart_test", "personal_updater_test",
   "slint_stream_render_test", "slint_popup_render_test", "slint_ui_smoke_test"
 )
 $failed = @()

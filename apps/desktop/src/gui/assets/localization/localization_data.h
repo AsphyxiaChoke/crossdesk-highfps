@@ -964,6 +964,14 @@ inline constexpr TranslationRow kTranslationRows[] = {
   {"关闭后将断开连接，并取消正在传输和排队的任务。", {"关闭后将断开连接，并取消正在传输和排队的任务。", "Closing this window will disconnect from this device and cancel all active and queued transfers.", "При закрытии окна соединение с устройством будет разорвано, а текущие и ожидающие передачи будут отменены.", "關閉後將中斷連線，並取消進行中及排隊中的傳輸。", "ウィンドウを閉じると、このデバイスとの接続が切断され、進行中および待機中の転送がすべてキャンセルされます。", "창을 닫으면 이 기기와의 연결이 끊기고 진행 중이거나 대기 중인 전송이 모두 취소됩니다.", "Beim Schließen wird die Verbindung zu diesem Gerät getrennt. Laufende und ausstehende Übertragungen werden abgebrochen.", "Fermer cette fenêtre déconnectera cet appareil et annulera tous les transferts en cours ou en attente.", "Al cerrar la ventana se desconectará este dispositivo y se cancelarán todas las transferencias en curso y en cola.", "Fechar esta janela desconectará o dispositivo e cancelará todas as transferências em andamento e na fila.", "Bu pencereyi kapattığınızda cihazla bağlantı kesilir ve devam eden veya sırada bekleyen tüm aktarımlar iptal edilir.", "סגירת החלון תנתק את החיבור למכשיר זה ותבטל את כל ההעברות הפעילות והממתינות.", "Đóng cửa sổ sẽ ngắt kết nối với thiết bị này và hủy tất cả các lượt truyền đang chạy và đang chờ.", "سيؤدي إغلاق النافذة إلى قطع الاتصال بهذا الجهاز وإلغاء جميع عمليات النقل الجارية والمنتظرة."}},
   {"下次不再提示", {"下次不再提示", "Don’t ask again", "Больше не спрашивать", "下次不再提示", "次回から確認しない", "다시 묻지 않기", "Nicht mehr fragen", "Ne plus demander", "No volver a preguntar", "Não perguntar novamente", "Bir daha sorma", "לא לשאול שוב", "Không hỏi lại", "عدم السؤال مرة أخرى"}},
   {"关闭独立文件传输窗口前确认", {"关闭独立文件传输窗口前确认", "Confirm before closing standalone file transfers", "Подтверждать закрытие отдельного окна передачи файлов", "關閉獨立檔案傳輸視窗前確認", "単独のファイル転送ウィンドウを閉じる前に確認", "독립 파일 전송 창을 닫기 전에 확인", "Schließen separater Dateiübertragungen bestätigen", "Confirmer la fermeture des transferts autonomes", "Confirmar al cerrar transferencias independientes", "Confirmar ao fechar transferências independentes", "Bağımsız dosya aktarım penceresini kapatmadan önce sor", "אישור לפני סגירת חלון נפרד להעברת קבצים", "Xác nhận trước khi đóng cửa sổ truyền tệp độc lập", "التأكيد قبل إغلاق نافذة نقل الملفات المستقلة"}},
+  {"立即更新", {"立即更新", "Update now", "Обновить сейчас", "立即更新", "今すぐ更新", "지금 업데이트", "Jetzt aktualisieren", "Mettre à jour", "Actualizar ahora", "Atualizar agora", "Şimdi güncelle", "עדכון עכשיו", "Cập nhật ngay", "التحديث الآن"}},
+  {"打开下载目录", {"打开下载目录", "Show download folder", "Открыть папку загрузок", "開啟下載資料夾", "ダウンロードフォルダーを開く", "다운로드 폴더 열기", "Downloadordner öffnen", "Ouvrir le dossier de téléchargement", "Abrir carpeta de descargas", "Abrir pasta de downloads", "İndirme klasörünü aç", "פתיחת תיקיית ההורדות", "Mở thư mục tải xuống", "فتح مجلد التنزيلات"}},
+  {"正在下载：", {"正在下载：", "Downloading:", "Загрузка:", "正在下載：", "ダウンロード中：", "다운로드 중:", "Download:", "Téléchargement :", "Descargando:", "Baixando:", "İndiriliyor:", "מוריד:", "Đang tải xuống:", "جارٍ التنزيل:"}},
+  {"正在校验 SHA-256…", {"正在校验 SHA-256…", "Verifying SHA-256…", "Проверка SHA-256…", "正在驗證 SHA-256…", "SHA-256 を検証しています…", "SHA-256 확인 중…", "SHA-256 wird geprüft…", "Vérification du SHA-256…", "Verificando SHA-256…", "Verificando SHA-256…", "SHA-256 doğrulanıyor…", "מתבצע אימות SHA-256…", "Đang xác minh SHA-256…", "جارٍ التحقق من SHA-256…"}},
+  {"等待管理员授权…", {"等待管理员授权…", "Waiting for administrator approval…", "Ожидание подтверждения администратора…", "等待管理員授權…", "管理者の承認を待っています…", "관리자 승인 대기 중…", "Warten auf Administratorfreigabe…", "En attente de l’autorisation de l’administrateur…", "Esperando la autorización del administrador…", "Aguardando autorização do administrador…", "Yönetici onayı bekleniyor…", "ממתין לאישור מנהל מערכת…", "Đang chờ quản trị viên phê duyệt…", "بانتظار موافقة المسؤول…"}},
+  {"更新未完成，请重试。", {"更新未完成，请重试。", "Update did not complete. Try again.", "Обновление не завершено. Повторите попытку.", "更新未完成，請重試。", "更新が完了しませんでした。再試行してください。", "업데이트가 완료되지 않았습니다. 다시 시도하세요.", "Das Update wurde nicht abgeschlossen. Versuchen Sie es erneut.", "La mise à jour a échoué. Réessayez.", "La actualización no se completó. Inténtalo de nuevo.", "A atualização não foi concluída. Tente novamente.", "Güncelleme tamamlanmadı. Tekrar deneyin.", "העדכון לא הושלם. נסו שוב.", "Chưa cập nhật xong. Vui lòng thử lại.", "لم يكتمل التحديث. يُرجى المحاولة مرة أخرى."}},
+  {"无法确认被控端是否空闲。请检查 CrossDesk 服务后重试。", {"无法确认被控端是否空闲。请检查 CrossDesk 服务后重试。", "Could not confirm that the host is idle. Check the CrossDesk service and retry.", "Не удалось подтвердить, что хост свободен. Проверьте службу CrossDesk и повторите попытку.", "無法確認被控端是否閒置。請檢查 CrossDesk 服務後重試。", "接続先が使用中か確認できません。CrossDesk サービスを確認して再試行してください。", "호스트가 유휴 상태인지 확인할 수 없습니다. CrossDesk 서비스를 확인하고 다시 시도하세요.", "Der Leerlauf des Hosts konnte nicht bestätigt werden. Prüfen Sie den CrossDesk-Dienst und versuchen Sie es erneut.", "Impossible de confirmer que l’hôte est inactif. Vérifiez le service CrossDesk et réessayez.", "No se pudo confirmar que el equipo esté inactivo. Comprueba el servicio CrossDesk y vuelve a intentarlo.", "Não foi possível confirmar se o host está ocioso. Verifique o serviço CrossDesk e tente novamente.", "Ana makinenin boşta olduğu doğrulanamadı. CrossDesk hizmetini kontrol edip yeniden deneyin.", "לא ניתן לוודא שהמארח פנוי. בדקו את שירות CrossDesk ונסו שוב.", "Không thể xác định máy chủ có đang rảnh không. Hãy kiểm tra dịch vụ CrossDesk rồi thử lại.", "تعذّر التأكد من خمول الجهاز المضيف. تحقق من خدمة CrossDesk وأعد المحاولة."}},
+  {"下载已校验。请结束远控和传输后安装。", {"下载已校验。请结束远控和传输后安装。", "Download verified. End remote sessions and transfers before installing.", "Загрузка проверена. Перед установкой завершите удалённые сеансы и передачу файлов.", "下載已驗證。請結束遠端控制和傳輸後安裝。", "ダウンロードを検証済みです。インストール前にリモート接続と転送を終了してください。", "다운로드를 확인했습니다. 설치하기 전에 원격 세션과 전송을 종료하세요.", "Download geprüft. Beenden Sie vor der Installation Fernsitzungen und Übertragungen.", "Téléchargement vérifié. Terminez les sessions à distance et les transferts avant l’installation.", "Descarga verificada. Finaliza las sesiones remotas y las transferencias antes de instalar.", "Download verificado. Encerre as sessões remotas e as transferências antes de instalar.", "İndirme doğrulandı. Kurulumdan önce uzak oturumları ve aktarımları sonlandırın.", "ההורדה אומתה. סיימו את ההפעלות מרחוק ואת ההעברות לפני ההתקנה.", "Đã xác minh tệp tải xuống. Hãy kết thúc phiên điều khiển và truyền tệp trước khi cài đặt.", "تم التحقق من التنزيل. يُرجى إنهاء الجلسات البعيدة ونقل الملفات قبل التثبيت."}},
 };
 
 struct NamedTranslation { const char* name; const char* literal; };
@@ -1184,7 +1192,7 @@ inline constexpr NamedTranslation kNamedTranslations[] = {
   {"auto_download_updates_hint", "发现新版本时在后台下载并校验安装包。安装时需手动确认并按系统提示授权。"},
   {"windows_auto_download_updates_hint", "发现新版本时在后台下载并校验安装包。若未开启自动安装，需手动确认安装。"},
   {"update_download_retry", "等待自动重试"},
-  {"update_verifying", "正在校验更新…"},
+  {"update_verifying", "正在校验 SHA-256…"},
   {"update_downloading_manual", "正在下载更新…"},
   {"update_downloading", "正在后台下载更新…"},
   {"update_downloaded", "更新已下载并通过校验。"},
@@ -1402,6 +1410,14 @@ inline constexpr NamedTranslation kNamedTranslations[] = {
   {"server_recovery", "请先在原服务器完成密码修改。"},
   {"invert_wheel", "翻转滚轮方向"},
   {"follow_controller_resolution", "跟随控制端窗口"},
+  {"retry_update_check", "重试"},
+  {"update_now", "立即更新"},
+  {"show_update_download", "打开下载目录"},
+  {"personal_update_downloading", "正在下载："},
+  {"update_waiting_admin", "等待管理员授权…"},
+  {"update_try_again", "更新未完成，请重试。"},
+  {"update_host_unavailable", "无法确认被控端是否空闲。请检查 CrossDesk 服务后重试。"},
+  {"update_verified_waiting", "下载已校验。请结束远控和传输后安装。"},
 };
 inline constexpr const char* kSlintLiterals[] = {
   "此端口已被占用，",
@@ -2216,7 +2232,15 @@ inline constexpr const char* kSlintLiterals[] = {
   X(server_tls) \
   X(server_recovery) \
   X(invert_wheel) \
-  X(follow_controller_resolution)
+  X(follow_controller_resolution) \
+  X(retry_update_check) \
+  X(update_now) \
+  X(show_update_download) \
+  X(personal_update_downloading) \
+  X(update_waiting_admin) \
+  X(update_try_again) \
+  X(update_host_unavailable) \
+  X(update_verified_waiting)
 
 }  // namespace localization
 }  // namespace crossdesk
