@@ -108,7 +108,13 @@ private:
 #endif
 #ifdef _WIN32
   std::unique_ptr<personal_update::Controller> personal_updater_;
-  enum class OtaHostQueryKind { None, Preflight, ConfirmReverify, DrainCheck };
+  enum class OtaHostQueryKind {
+    None,
+    Preflight,
+    ConfirmReverify,
+    PostReadyReverify,
+    DrainCheck,
+  };
   void PollPersonalUpdate();
   void InstallPersonalUpdate(bool confirmed_reverify = false);
   void ConfirmPersonalUpdate();
@@ -124,6 +130,7 @@ private:
       std::vector<std::pair<std::string, uint64_t>> host_inbound_targets,
       uint64_t pipe_generation);
   void BeginPersonalUpdateDrain();
+  bool ExecuteConfirmedPersonalUpdateDisconnect();
   void TickPersonalUpdateDrain();
   void AbortPersonalUpdateDrain(personal_update::PreflightBlockReason reason,
                                 bool drain_timed_out = false);
@@ -135,6 +142,8 @@ private:
   personal_update::PreflightBlockReason ota_block_reason_ =
       personal_update::PreflightBlockReason::None;
   bool ota_drain_failed_ = false;
+  bool ota_pipe_detached_during_launch_ = false;
+  bool ota_drain_disconnected_ = false;
   std::optional<personal_update::ConfirmationBinding> pending_ota_confirm_;
   std::optional<personal_update::ConfirmationBinding> confirmed_ota_handoff_;
   std::string ota_confirm_local_token_;

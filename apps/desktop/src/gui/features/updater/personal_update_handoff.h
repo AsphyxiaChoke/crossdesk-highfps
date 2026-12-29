@@ -174,4 +174,70 @@ inline ConfirmReverifyOutcome EvaluateConfirmReverify(
   return ConfirmReverifyOutcome::Rejected;
 }
 
+struct PostReadyDecision {
+  ConfirmReverifyOutcome outcome = ConfirmReverifyOutcome::Rejected;
+  PreflightBlockReason block_reason = PreflightBlockReason::None;
+};
+
+inline PostReadyDecision EvaluatePostReadyHandoff(
+    bool pipe_detached_during_launch,
+    const std::optional<ConfirmationBinding>& binding,
+    const std::string& current_artifact_sha256,
+    uint64_t current_pipe_generation,
+    Channel channel,
+    bool has_verified_download,
+    const SessionSideSnapshot& frontend,
+    const std::optional<SessionSideSnapshot>& host = std::nullopt) {
+  if (pipe_detached_during_launch || !binding) {
+    return {ConfirmReverifyOutcome::Rejected,
+            PreflightBlockReason::HostOrInstallUnavailable};
+  }
+  const auto decision =
+      EvaluatePreflight(channel, has_verified_download, frontend, host);
+  if (decision.action == PreflightAction::Blocked) {
+    return {ConfirmReverifyOutcome::Rejected, decision.block_reason};
+  }
+  if (binding->artifact_sha256.empty() ||
+      binding->artifact_sha256 != current_artifact_sha256 ||
+      binding->pipe_generation != current_pipe_generation) {
+    return {ConfirmReverifyOutcome::Rejected,
+            PreflightBlockReason::HostOrInstallUnavailable};
+  }
+  if (decision.action == PreflightAction::InstallIdle) {
+    return {ConfirmReverifyOutcome::InstallIdle, PreflightBlockReason::None};
+  }
+  if (decision.action == PreflightAction::NeedConfirm &&
+      decision.session_token == binding->session_token) {
+    return {ConfirmReverifyOutcome::InstallAfterDisconnect,
+            PreflightBlockReason::None};
+  }
+  return {ConfirmReverifyOutcome::Rejected,
+          PreflightBlockReason::ConnectionTransitioning};
+}
+
+inline bool IsServiceRegistrationAllowedForOta(
+    bool managed,
+    bool service_not_installed,
+    bool service_stopped,
+    bool service_running,
+    bool reg_current,
+    bool reg_repair_required,
+    bool matches_binary,
+    bool start_type_disabled) {
+  if (managed) {
+    return service_running && reg_current;
+  }
+  if (service_not_installed) {
+    return true;
+  }
+  if (service_stopped) {
+    return reg_current ||
+           (reg_repair_required && matches_binary && start_type_disabled);
+  }
+  if (service_running) {
+    return reg_current;
+  }
+  return false;
+}
+
 }  // namespace crossdesk::personal_update

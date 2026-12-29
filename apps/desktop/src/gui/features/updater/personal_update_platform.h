@@ -33,7 +33,7 @@ bool RevealFileInExplorer(const std::filesystem::path& file);
 #ifdef _WIN32
 inline constexpr wchar_t kInstallAdmissionEvent[] = L"Global\\CrossDeskOtaAdmission-v1";
 bool InstallationBlocksAdmission(const wchar_t* name = kInstallAdmissionEvent);
-enum class HostServiceState { Unknown, Stopped, Running };
+enum class HostServiceState { Unknown, NotInstalled, Stopped, Running };
 HostServiceState QueryHostService();
 
 // 计数覆盖从判断门禁到会话或传输写入活动状态之间的竞态窗口。

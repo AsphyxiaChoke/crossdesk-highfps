@@ -339,7 +339,7 @@ HostServiceState QueryHostService() {
   if (!scm) return HostServiceState::Unknown;
   SC_HANDLE service = OpenServiceW(scm, L"CrossDeskService", SERVICE_QUERY_STATUS);
   auto state = HostServiceState::Unknown;
-  if (!service && GetLastError() == ERROR_SERVICE_DOES_NOT_EXIST) state = HostServiceState::Stopped;
+  if (!service && GetLastError() == ERROR_SERVICE_DOES_NOT_EXIST) state = HostServiceState::NotInstalled;
   if (service) {
     SERVICE_STATUS status{};
     if (QueryServiceStatus(service, &status)) {

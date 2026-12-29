@@ -625,6 +625,101 @@ void TestTwoPhaseHandoffStateMachine() {
   if (!verified_path.empty()) fs::remove(verified_path, error);
 }
 
+void TestPostReadyHandoffAndServicePrecheck() {
+  using ota::Channel;
+  using ota::ConfirmationBinding;
+  using ota::ConfirmReverifyOutcome;
+  using ota::EvaluatePostReadyHandoff;
+  using ota::EvaluatePreflight;
+  using ota::IsServiceRegistrationAllowedForOta;
+  using ota::PreflightBlockReason;
+  using ota::SessionSideSnapshot;
+
+  // M02: UAC 期间断管、重连换代次、转锁、新文件/file_only 会话或新远控会话均须在断连前拒绝。
+  SessionSideSnapshot fe;
+  fe.outbound_keys = {"out:remote1#1"};
+  SessionSideSnapshot host;
+  host.inbound_keys = {"in:ctrl1#7"};
+  const auto initial = EvaluatePreflight(Channel::Installer, true, fe, host);
+  const std::optional<ConfirmationBinding> binding = ConfirmationBinding{
+      kHash, initial.session_token, 10, initial.direction, initial.total_count};
+
+  {
+    const auto d = EvaluatePostReadyHandoff(
+        true, binding, kHash, 10, Channel::Installer, true, fe, host);
+    Expect(d.outcome == ConfirmReverifyOutcome::Rejected &&
+               d.block_reason == PreflightBlockReason::HostOrInstallUnavailable,
+           "UAC 等待期间宿主断管后 ready 必须立即中止且不断开任何远控");
+  }
+  {
+    const auto d = EvaluatePostReadyHandoff(
+        false, binding, kHash, 11, Channel::Installer, true, fe, host);
+    Expect(d.outcome == ConfirmReverifyOutcome::Rejected &&
+               d.block_reason == PreflightBlockReason::HostOrInstallUnavailable,
+           "UAC 期间宿主重连导致管道代次变化必须中止且不断开任何远控");
+  }
+  {
+    SessionSideSnapshot locked_fe = fe;
+    locked_fe.desktop_locked = true;
+    const auto d = EvaluatePostReadyHandoff(
+        false, binding, kHash, 10, Channel::Installer, true, locked_fe, host);
+    Expect(d.outcome == ConfirmReverifyOutcome::Rejected &&
+               d.block_reason == PreflightBlockReason::DesktopLockedOrUnavailable,
+           "UAC 期间桌面转锁必须中止且不断开任何远控");
+  }
+  {
+    SessionSideSnapshot file_host = host;
+    file_host.transfer_or_file = true;
+    const auto d = EvaluatePostReadyHandoff(
+        false, binding, kHash, 10, Channel::Installer, true, fe, file_host);
+    Expect(d.outcome == ConfirmReverifyOutcome::Rejected &&
+               d.block_reason == PreflightBlockReason::TransferOrFileSession,
+           "UAC 期间宿主出现文件传输或 file_only 会话必须中止且不断开任何远控");
+  }
+  {
+    SessionSideSnapshot extra_fe = fe;
+    extra_fe.outbound_keys.push_back("out:remote2#2");
+    const auto d = EvaluatePostReadyHandoff(
+        false, binding, kHash, 10, Channel::Installer, true, extra_fe, host);
+    Expect(d.outcome == ConfirmReverifyOutcome::Rejected &&
+               d.block_reason == PreflightBlockReason::ConnectionTransitioning,
+           "UAC 期间新增未确认会话必须中止，绝不混入断连名单");
+  }
+  {
+    const auto d = EvaluatePostReadyHandoff(
+        false, binding, kHash, 10, Channel::Installer, true, fe, host);
+    Expect(d.outcome == ConfirmReverifyOutcome::InstallAfterDisconnect &&
+               d.block_reason == PreflightBlockReason::None,
+           "ready 后管道、双端无硬拦且会话代次完全一致才允许断开已确认会话");
+  }
+  {
+    SessionSideSnapshot empty;
+    const auto d = EvaluatePostReadyHandoff(
+        false, binding, kHash, 10, Channel::Installer, true, empty, empty);
+    Expect(d.outcome == ConfirmReverifyOutcome::InstallIdle &&
+               d.block_reason == PreflightBlockReason::None,
+           "ready 时已确认会话已全部自然结束则免断连直接推进");
+  }
+
+  // m01: 预检区分未安装与已停止；已停止服务须校验同目录二进制（兼容禁用态），路径不符必须拦截。
+  Expect(IsServiceRegistrationAllowedForOta(false, true, false, false, false, false, false, false),
+         "独立模式服务未安装允许升级");
+  Expect(IsServiceRegistrationAllowedForOta(false, false, true, false, true, false, true, false),
+         "独立模式已停服务且路径匹配允许升级");
+  Expect(IsServiceRegistrationAllowedForOta(false, false, true, false, false, true, true, true),
+         "独立模式同目录已禁用服务兼容升级");
+  Expect(!IsServiceRegistrationAllowedForOta(false, false, true, false, false, true, false, false),
+         "独立模式已停服务但二进制路径不符必须拦截");
+  Expect(!IsServiceRegistrationAllowedForOta(false, false, true, false, false, true, false, true),
+         "独立模式已禁用服务但二进制路径不符必须拦截");
+  Expect(!IsServiceRegistrationAllowedForOta(false, false, false, true, false, true, true, true),
+         "独立模式运行中服务状态异常必须拦截");
+  Expect(IsServiceRegistrationAllowedForOta(true, false, false, true, true, false, true, false),
+         "托管模式仅运行中且登记当前目录允许升级");
+  Expect(!IsServiceRegistrationAllowedForOta(true, false, true, false, true, false, true, false),
+         "托管模式服务已停必须拦截");
+}
+
 ota::Result LiveCheck(std::string& body, const std::atomic<bool>& cancelled) {
   const auto result = ota::HttpGetText(body, cancelled);
   std::cout << "WinHTTP HTTP=" << result.http_status << ", code=" << result.native_error
@@ -652,6 +747,7 @@ int main(int argc, char** argv) {
   TestInstallationAdmission();
   TestActiveSessionPreflightAndDeduplication();
   TestTwoPhaseHandoffStateMachine();
+  TestPostReadyHandoffAndServicePrecheck();
   if (!failures) std::cout << "personal_updater_test passed\n";
   return failures ? 1 : 0;
 }

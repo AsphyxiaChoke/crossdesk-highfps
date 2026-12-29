@@ -2867,13 +2867,26 @@ bool GuiApplication::CheckPersonalUpdateEnvironment(bool& managed,
   if (!QueryUnattendedEnabled(unattended)) return false;
   const auto service_path =
       platform::SiblingExecutablePath(L"crossdesk_service.exe").wstring();
+  DWORD service_start_type = SERVICE_DEMAND_START;
+  bool service_matches_binary = false;
+  const auto service_registration =
+      service == HostServiceState::NotInstalled
+          ? ServiceRegistrationState::not_installed
+          : QueryCrossDeskServiceRegistration(
+                service_path, nullptr, &service_start_type, &service_matches_binary);
+  const bool registration_allowed =
+      personal_update::IsServiceRegistrationAllowedForOta(
+          managed_host_frontend_,
+          service == HostServiceState::NotInstalled,
+          service == HostServiceState::Stopped,
+          service == HostServiceState::Running,
+          service_registration == ServiceRegistrationState::current,
+          service_registration == ServiceRegistrationState::repair_required,
+          service_matches_binary,
+          service_start_type == SERVICE_DISABLED);
   if (managed_host_frontend_) {
-    if (!unattended || service != HostServiceState::Running ||
+    if (!unattended || !registration_allowed ||
         !local_host_ || !local_host_->Connected()) {
-      return false;
-    }
-    if (QueryCrossDeskServiceRegistration(service_path) !=
-        ServiceRegistrationState::current) {
       return false;
     }
     pipe_generation = local_host_->Generation();
@@ -2884,9 +2897,7 @@ bool GuiApplication::CheckPersonalUpdateEnvironment(bool& managed,
       ? shared_identity_->OwnsRegistration()
       : !SharedHostIdentity::Configured() && !IsSharedIdentityServiceConfigured();
   if (!standalone) return false;
-  return service == HostServiceState::Stopped ||
-         QueryCrossDeskServiceRegistration(service_path) ==
-             ServiceRegistrationState::current;
+  return registration_allowed;
 }
 
 void GuiApplication::InstallPersonalUpdate(bool confirmed_reverify) {
@@ -3050,8 +3061,10 @@ void GuiApplication::CompletePersonalUpdatePreflight(
 
   const auto outcome = personal_update::EvaluateConfirmReverify(
       *confirmed_ota_handoff_, artifact->sha256, pipe_generation, decision);
-  confirmed_ota_handoff_.reset();
   if (outcome == personal_update::ConfirmReverifyOutcome::InstallIdle) {
+    confirmed_ota_handoff_.reset();
+    ota_pipe_detached_during_launch_ = false;
+    ota_drain_disconnected_ = false;
     ota_drain_outbound_ids_.clear();
     ota_drain_local_inbound_ids_.clear();
     ota_drain_host_targets_.clear();
@@ -3059,16 +3072,20 @@ void GuiApplication::CompletePersonalUpdatePreflight(
     return;
   }
   if (outcome != personal_update::ConfirmReverifyOutcome::InstallAfterDisconnect) {
+    confirmed_ota_handoff_.reset();
     ota_block_reason_ = personal_update::PreflightBlockReason::ConnectionTransitioning;
     personal_updater_->AbandonInstall();
     return;
   }
 
+  // 保留 confirmed_ota_handoff_ 直到收到安装器 ready 并完成二次复核，确保 UAC 期间状态变化可被拦截。
+  ota_pipe_detached_during_launch_ = false;
+  ota_drain_disconnected_ = false;
   ota_drain_outbound_ids_ = std::move(outbound_ids);
   ota_drain_local_inbound_ids_ = std::move(local_inbound_ids);
   ota_drain_host_targets_ = std::move(host_inbound_targets);
   ota_drain_pipe_generation_ = pipe_generation;
-  // 先过 UAC 并等待 NSIS .onInit ready，收到 ready 后再进入 DrainingForInstall 礼貌断连。
+  // 先过 UAC 并等待 NSIS .onInit ready，收到 ready 后先复核管道/硬拦/会话代次再断开已确认会话。
   personal_updater_->Install(true);
 }
 
@@ -3079,7 +3096,8 @@ void GuiApplication::HandlePersonalUpdateHostDetached() {
     ota_host_query_ = OtaHostQueryKind::None;
     ota_host_deadline_ = 0;
     confirmed_ota_handoff_.reset();
-    if (query == OtaHostQueryKind::DrainCheck) {
+    if (query == OtaHostQueryKind::DrainCheck ||
+        query == OtaHostQueryKind::PostReadyReverify) {
       AbortPersonalUpdateDrain(
           personal_update::PreflightBlockReason::HostOrInstallUnavailable);
     } else {
@@ -3087,6 +3105,14 @@ void GuiApplication::HandlePersonalUpdateHostDetached() {
           personal_update::PreflightBlockReason::HostOrInstallUnavailable;
       if (personal_updater_) personal_updater_->AbandonInstall();
     }
+    return;
+  }
+  if (personal_updater_ &&
+      personal_updater_->state() == personal_update::State::Launching) {
+    ota_pipe_detached_during_launch_ = true;
+    confirmed_ota_handoff_.reset();
+    ota_block_reason_ =
+        personal_update::PreflightBlockReason::HostOrInstallUnavailable;
     return;
   }
   if (personal_updater_ &&
@@ -3113,6 +3139,48 @@ void GuiApplication::FinishPersonalUpdatePreparation(
   bool host_gate_active = false;
   const bool parsed = ParseHostOtaPrepareReply(
       message, host_snapshot, host_inbound_targets, host_idle, host_gate_active);
+
+  if (query == OtaHostQueryKind::PostReadyReverify) {
+    if (!personal_updater_ ||
+        personal_updater_->state() != personal_update::State::DrainingForInstall) {
+      return;
+    }
+    bool managed = false;
+    uint64_t current_pipe = 0;
+    const auto& artifact = personal_updater_->artifact();
+    if (ota_pipe_detached_during_launch_ || !confirmed_ota_handoff_ || !artifact ||
+        !CheckPersonalUpdateEnvironment(managed, current_pipe) || !managed ||
+        current_pipe != ota_drain_pipe_generation_ || !parsed || !host_gate_active) {
+      AbortPersonalUpdateDrain(
+          personal_update::PreflightBlockReason::HostOrInstallUnavailable);
+      return;
+    }
+    if (!IsCurrentSessionUserDesktopActive() || host_snapshot.desktop_locked) {
+      AbortPersonalUpdateDrain(
+          personal_update::PreflightBlockReason::DesktopLockedOrUnavailable);
+      return;
+    }
+    const auto live_local = CollectOtaSnapshot(
+        ui_->file_dialog_open, !ui_->file_browsers.empty());
+    const auto post = personal_update::EvaluatePostReadyHandoff(
+        ota_pipe_detached_during_launch_, confirmed_ota_handoff_,
+        artifact->sha256, current_pipe, personal_update::kCurrentChannel,
+        true, live_local, host_snapshot);
+    if (post.outcome == personal_update::ConfirmReverifyOutcome::Rejected) {
+      AbortPersonalUpdateDrain(post.block_reason);
+      return;
+    }
+    confirmed_ota_handoff_.reset();
+    if (post.outcome == personal_update::ConfirmReverifyOutcome::InstallAfterDisconnect) {
+      if (!ExecuteConfirmedPersonalUpdateDisconnect()) {
+        AbortPersonalUpdateDrain(
+            personal_update::PreflightBlockReason::HostOrInstallUnavailable);
+        return;
+      }
+    }
+    ota_drain_disconnected_ = true;
+    return;
+  }
 
   if (query == OtaHostQueryKind::DrainCheck) {
     if (!personal_updater_ ||
@@ -3166,11 +3234,47 @@ void GuiApplication::FinishPersonalUpdatePreparation(
       std::move(host_inbound_targets), current_pipe);
 }
 
+bool GuiApplication::ExecuteConfirmedPersonalUpdateDisconnect() {
+  // 仅断开用户已确认的那批会话，严禁把 UAC 等待期间新出现的会话混入断连名单。
+  if (managed_host_frontend_) {
+    if (!local_host_ || !local_host_->Connected() ||
+        local_host_->Generation() != ota_drain_pipe_generation_) {
+      return false;
+    }
+    for (const auto& [id, epoch] : ota_drain_host_targets_) {
+      if (!SendLocalHostCommand({{"op", "disconnect"}, {"id", id}, {"epoch", epoch}})) {
+        return false;
+      }
+    }
+  }
+  for (const auto& id : ota_drain_outbound_ids_) {
+    if (auto session = FindRemoteSession(id)) CloseRemoteSession(session);
+  }
+  for (const auto& id : ota_drain_local_inbound_ids_) {
+    CloseServerController(id);
+  }
+  return true;
+}
+
 void GuiApplication::BeginPersonalUpdateDrain() {
-  ota_drain_deadline_ = SDL_GetTicks() + 22000;
+  const auto now = SDL_GetTicks();
+  ota_drain_deadline_ = now + 22000;
   ota_drain_next_poll_ = 0;
   ota_drain_failed_ = false;
+  ota_drain_disconnected_ = false;
   ota_block_reason_ = personal_update::PreflightBlockReason::None;
+
+  bool managed = false;
+  uint64_t current_pipe = 0;
+  const auto& artifact = personal_updater_->artifact();
+  if (ota_pipe_detached_during_launch_ || !confirmed_ota_handoff_ || !artifact ||
+      !CheckPersonalUpdateEnvironment(managed, current_pipe) ||
+      managed != managed_host_frontend_ ||
+      current_pipe != ota_drain_pipe_generation_) {
+    AbortPersonalUpdateDrain(
+        personal_update::PreflightBlockReason::HostOrInstallUnavailable);
+    return;
+  }
 
   if (!IsCurrentSessionUserDesktopActive()) {
     AbortPersonalUpdateDrain(
@@ -3178,49 +3282,44 @@ void GuiApplication::BeginPersonalUpdateDrain() {
     return;
   }
 
-  // 收到 NSIS .onInit ready 后，按归属礼貌关闭所有活动远控会话。
-  std::vector<std::string> live_outbound;
-  std::vector<std::string> live_local_inbound;
-  (void)CollectOtaSnapshot(ui_->file_dialog_open, !ui_->file_browsers.empty(),
-                           &live_outbound, &live_local_inbound);
-  std::set<std::string> outbound_to_close(ota_drain_outbound_ids_.begin(),
-                                          ota_drain_outbound_ids_.end());
-  outbound_to_close.insert(live_outbound.begin(), live_outbound.end());
-  for (const auto& id : outbound_to_close) {
-    if (auto session = FindRemoteSession(id)) CloseRemoteSession(session);
-  }
-
-  std::set<std::string> local_inbound_to_close(ota_drain_local_inbound_ids_.begin(),
-                                               ota_drain_local_inbound_ids_.end());
-  local_inbound_to_close.insert(live_local_inbound.begin(), live_local_inbound.end());
-  for (const auto& id : local_inbound_to_close) {
-    CloseServerController(id);
-  }
-
-  if (managed_host_frontend_) {
-    if (!local_host_ || !local_host_->Connected() ||
-        local_host_->Generation() != ota_drain_pipe_generation_) {
-      AbortPersonalUpdateDrain(
-          personal_update::PreflightBlockReason::HostOrInstallUnavailable);
+  const auto live_local = CollectOtaSnapshot(
+      ui_->file_dialog_open, !ui_->file_browsers.empty());
+  if (!managed_host_frontend_) {
+    const auto post = personal_update::EvaluatePostReadyHandoff(
+        ota_pipe_detached_during_launch_, confirmed_ota_handoff_,
+        artifact->sha256, 0, personal_update::kCurrentChannel,
+        true, live_local);
+    if (post.outcome == personal_update::ConfirmReverifyOutcome::Rejected) {
+      AbortPersonalUpdateDrain(post.block_reason);
       return;
     }
-    std::map<std::string, uint64_t> host_targets;
-    for (const auto& [id, epoch] : ota_drain_host_targets_) {
-      host_targets[id] = epoch;
-    }
-    {
-      std::lock_guard lock(local_host_state_mutex_);
-      for (const auto& [id, epoch] : mirrored_controllers_) {
-        host_targets[id] = epoch;
-      }
-    }
-    for (const auto& [id, epoch] : host_targets) {
-      if (!SendLocalHostCommand({{"op", "disconnect"}, {"id", id}, {"epoch", epoch}})) {
+    confirmed_ota_handoff_.reset();
+    if (post.outcome == personal_update::ConfirmReverifyOutcome::InstallAfterDisconnect) {
+      if (!ExecuteConfirmedPersonalUpdateDisconnect()) {
         AbortPersonalUpdateDrain(
             personal_update::PreflightBlockReason::HostOrInstallUnavailable);
         return;
       }
     }
+    ota_drain_disconnected_ = true;
+    return;
+  }
+
+  // 托管模式下先校验本地硬拦，再同步向宿主发起 PostReadyReverify；未全部确认前不断开任何远控会话。
+  const auto local_quick = personal_update::EvaluatePreflight(
+      personal_update::kCurrentChannel, true, live_local);
+  if (local_quick.action == personal_update::PreflightAction::Blocked) {
+    AbortPersonalUpdateDrain(local_quick.block_reason);
+    return;
+  }
+  if (++ota_host_request_ == 0) ++ota_host_request_;
+  if (SendLocalHostCommand({{"op", "prepare_ota"}, {"request", ota_host_request_}})) {
+    ota_host_query_ = OtaHostQueryKind::PostReadyReverify;
+    ota_host_pipe_generation_ = ota_drain_pipe_generation_;
+    ota_host_deadline_ = std::min<uint64_t>(now + 4000, ota_drain_deadline_);
+  } else {
+    AbortPersonalUpdateDrain(
+        personal_update::PreflightBlockReason::HostOrInstallUnavailable);
   }
 }
 
@@ -3237,6 +3336,9 @@ void GuiApplication::TickPersonalUpdateDrain() {
   }
   if (now >= ota_drain_deadline_) {
     AbortPersonalUpdateDrain(personal_update::PreflightBlockReason::None, true);
+    return;
+  }
+  if (!ota_drain_disconnected_) {
     return;
   }
   if (!PersonalUpdateDrainComplete(ui_->file_dialog_open, !ui_->file_browsers.empty())) {
@@ -3277,6 +3379,8 @@ void GuiApplication::AbortPersonalUpdateDrain(
   ota_host_deadline_ = 0;
   ota_drain_deadline_ = 0;
   ota_drain_next_poll_ = 0;
+  ota_pipe_detached_during_launch_ = false;
+  ota_drain_disconnected_ = false;
   ota_drain_outbound_ids_.clear();
   ota_drain_local_inbound_ids_.clear();
   ota_drain_host_targets_.clear();
@@ -3292,7 +3396,10 @@ void GuiApplication::PollPersonalUpdate() {
     const auto query = ota_host_query_;
     ota_host_query_ = OtaHostQueryKind::None;
     ota_host_deadline_ = 0;
-    if (query == OtaHostQueryKind::DrainCheck) {
+    if (query == OtaHostQueryKind::PostReadyReverify) {
+      AbortPersonalUpdateDrain(
+          personal_update::PreflightBlockReason::HostOrInstallUnavailable);
+    } else if (query == OtaHostQueryKind::DrainCheck) {
       AbortPersonalUpdateDrain(personal_update::PreflightBlockReason::None, true);
     } else {
       ota_block_reason_ =
@@ -3305,6 +3412,12 @@ void GuiApplication::PollPersonalUpdate() {
   const auto old = personal_updater_->state();
   const bool completed = personal_updater_->Poll();
   auto state = personal_updater_->state();
+  if (completed && old == State::Launching &&
+      state != State::DrainingForInstall && state != State::ExitForInstall) {
+    confirmed_ota_handoff_.reset();
+    ota_pipe_detached_during_launch_ = false;
+    ota_drain_disconnected_ = false;
+  }
   if (state == State::ExitForInstall) {
     exit_ = true;
     return;
