@@ -694,3 +694,27 @@
 - `apps/android/test/verify_apk.py`：回读权限、包名和离线资料。
 - `apps/android/隐私政策.md`：交代个人信令、更新与权限范围。
 - `progress.md`：追加本批操作、验证及回滚点。
+
+## 2026-12-29 - Task: Android 1.7.14-1 第 2 批：恢复按设备隐私记忆和交互桌面门禁
+
+### What was done
+
+恢复设备隐私三态、Windows 显式 user-desktop 和收件时点 5 秒双时钟、代次撤销及原子认领。前后台显示跟随保持官方 isUserDesktop，保留 48 kHz 立体声、显示热插拔、静音、捕获、悬浮球和三项视频设置。
+
+### Testing
+
+双版隔离编译各 61 份生产、2 份 JVM、11 份设备测试，限模块 JUnit 各 30/30（隐私 20），另运行 VideoSettingsTest 各 3/3，覆盖三档应答、拒绝、超时及降帧后偏好。静态核对菜单 8/9/19、前后台桌面判定和立体声路径。实际会话与 JNI 计数联检在合并中继后执行。
+
+### Notes
+
+- 本批前回滚点：`cb4b6dbc64f6b049b60ed309737d51ffdcb33318`；在本批提交为分支顶端且工作树干净时可用 `git revert --no-edit HEAD` 撤销本批。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/MainActivity.java`：合并独立隐私开关、设备设置复制及新版显示和静音初始化。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/NativeSession.java`：恢复收件时钟、代次认领及当前显示器首帧校验。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/PrivacyScreenMemory.java`：按连接、平台、报告时效决定自动恢复。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/RecentConnections.java`：独立保存、清除设备隐私偏好。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/RemoteOrientation.java`：单独清除方向参数，保留隐私记忆。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/RemotePrivacyScreen.java`：限制待处理确认并保留显示跟随判定。
+- `apps/android/app/src/main/java/cn/crossdesk/mobile/SessionControls.java`：按目标状态操作隐私，避免沿用先前设备悬浮球坐标。
+- `apps/android/test/unit/java/cn/crossdesk/mobile/PrivacyScreenMemoryTest.java`：验证 Windows 阶段、收件有效期和竞态。
+- `apps/android/test/android/java/cn/crossdesk/mobile/VideoSettingsTest.java`：对照三档偏好应答及降帧行为。
+- `progress.md`：追加本批操作、验证及回滚点。

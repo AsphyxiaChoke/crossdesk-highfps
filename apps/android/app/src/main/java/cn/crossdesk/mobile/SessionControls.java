@@ -37,7 +37,7 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
         default void releasePhysicalKeys() { }
         default boolean preImeKey(KeyEvent event) { return false; }
         default void toggleMicrophone() { }
-        default void togglePrivacy() { }
+        default void setPrivacyEnabled(boolean enabled) { }
     }
     private final MobileUi ui;
     private final Actions actions;
@@ -247,6 +247,8 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
         if (defaults.contains(ORB_FRACTION)) {
             edit.putBoolean(ORB_LEFT, defaults.getBoolean(ORB_LEFT, false))
                     .putFloat(ORB_FRACTION, defaults.getFloat(ORB_FRACTION, -1));
+        } else {
+            edit.remove(ORB_LEFT).remove(ORB_FRACTION);
         }
     }
 
@@ -622,7 +624,7 @@ final class SessionControls extends FrameLayout implements RemoteVideoView.Deskt
                     L10n.tr(gameSession != null && gameSession.microphoneSharing ? "停止共享麦克风" :
                             gameSession != null && gameSession.microphonePending() ? "连接中…" : "共享麦克风"), L10n.tr("固定指针"), L10n.tr("翻转滚轮方向"), L10n.tr("跟随指针"), L10n.tr("按键映射")};
             String[] icons={"keyboard","mouse","mouse","display","sliders","audio","folder","chart","clipboard","eye","gamepad","mouse","monitor_eye","rotate","settings","microphone","cursor_lock","invert_wheel","cursor_follow","keyboard"};
-            Runnable[] clicks={()->{closeMenu();toggleKeyboard();},this::toggleMouse,actions::mouse,actions::display,()->openMenu("video"),actions::mute,()->openMenu("files"),()->openMenu("network"),actions::clipboard,actions::togglePrivacy,this::toggleGame,this::toggleNativeTouch,this::toggleViewOnly,
+            Runnable[] clicks={()->{closeMenu();toggleKeyboard();},this::toggleMouse,actions::mouse,actions::display,()->openMenu("video"),actions::mute,()->openMenu("files"),()->openMenu("network"),actions::clipboard,()->actions.setPrivacyEnabled(!privacy.active()),this::toggleGame,this::toggleNativeTouch,this::toggleViewOnly,
                     () -> { actions.setAutoRotate(!actions.autoRotate()); openMenu("controls"); },
                     () -> { closeMenu(); gamePad.setEditing(true); }, actions::toggleMicrophone,
                     () -> {

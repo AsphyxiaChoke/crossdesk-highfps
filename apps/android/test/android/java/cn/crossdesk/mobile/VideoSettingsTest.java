@@ -5,7 +5,22 @@ import static org.junit.Assert.*;
 
 public class VideoSettingsTest {
     private final RemoteVideoSettings.Values first=new RemoteVideoSettings.Values(2,30,2),second=new RemoteVideoSettings.Values(0,60,1);
-    private void same(RemoteVideoSettings.Values expected,RemoteVideoSettings.Values actual){assertEquals(expected.quality,actual.quality);assertEquals(expected.frameRate,actual.frameRate);}
+    private void same(RemoteVideoSettings.Values expected,RemoteVideoSettings.Values actual){assertEquals(expected.quality,actual.quality);assertEquals(expected.frameRate,actual.frameRate);assertEquals(expected.preference,actual.preference);}
+
+    @Test public void allPreferencesSurviveAcknowledgementAndFrameRateFallback() {
+        for (int preference = 0; preference <= 2; preference++) {
+            RemoteVideoSettings state = new RemoteVideoSettings(1);
+            state.setSupported(true, true);
+            var request = new RemoteVideoSettings.Values(2, 144, preference);
+            long id = state.begin(request, RemoteVideoSettings.SAVE_PREFERENCE);
+            assertTrue(id > 0);
+            state.receive(request.status(id, true));
+            same(request, state.applied);
+            state.setSupported(true, false);
+            same(new RemoteVideoSettings.Values(2, 60, preference), state.selection);
+            assertEquals(-1, state.begin(request));
+        }
+    }
 
     @Test public void acknowledgementCommitsAndRejectionRollsBack(){
         RemoteVideoSettings state=new RemoteVideoSettings(1);state.setSupported(true);long id=state.begin(first);assertTrue(state.pending);same(new RemoteVideoSettings.Values(1,30,1),state.applied);
