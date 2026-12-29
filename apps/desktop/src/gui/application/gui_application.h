@@ -108,12 +108,43 @@ private:
 #endif
 #ifdef _WIN32
   std::unique_ptr<personal_update::Controller> personal_updater_;
+  enum class OtaHostQueryKind { None, Preflight, ConfirmReverify, DrainCheck };
   void PollPersonalUpdate();
-  void InstallPersonalUpdate();
-  void FinishPersonalUpdatePreparation(uint64_t request, bool idle);
+  void InstallPersonalUpdate(bool confirmed_reverify = false);
+  void ConfirmPersonalUpdate();
+  void InvalidatePersonalUpdateConfirm();
+  void HandlePersonalUpdateHostDetached();
+  void FinishPersonalUpdatePreparation(uint64_t request, const nlohmann::json& message);
+  void CompletePersonalUpdatePreflight(
+      bool confirmed_reverify,
+      const personal_update::SessionSideSnapshot& local_snapshot,
+      const std::optional<personal_update::SessionSideSnapshot>& host_snapshot,
+      std::vector<std::string> outbound_ids,
+      std::vector<std::string> local_inbound_ids,
+      std::vector<std::pair<std::string, uint64_t>> host_inbound_targets,
+      uint64_t pipe_generation);
+  void BeginPersonalUpdateDrain();
+  void TickPersonalUpdateDrain();
+  void AbortPersonalUpdateDrain(personal_update::PreflightBlockReason reason,
+                                bool drain_timed_out = false);
+  bool CheckPersonalUpdateEnvironment(bool& managed, uint64_t& pipe_generation);
   uint64_t ota_host_request_ = 0;
   uint64_t ota_host_deadline_ = 0;
-  bool ota_host_unavailable_ = false;
+  OtaHostQueryKind ota_host_query_ = OtaHostQueryKind::None;
+  uint64_t ota_host_pipe_generation_ = 0;
+  personal_update::PreflightBlockReason ota_block_reason_ =
+      personal_update::PreflightBlockReason::None;
+  bool ota_drain_failed_ = false;
+  std::optional<personal_update::ConfirmationBinding> pending_ota_confirm_;
+  std::optional<personal_update::ConfirmationBinding> confirmed_ota_handoff_;
+  std::string ota_confirm_local_token_;
+  uint64_t ota_confirm_controller_sequence_ = 0;
+  uint64_t ota_drain_deadline_ = 0;
+  uint64_t ota_drain_next_poll_ = 0;
+  uint64_t ota_drain_pipe_generation_ = 0;
+  std::vector<std::string> ota_drain_outbound_ids_;
+  std::vector<std::string> ota_drain_local_inbound_ids_;
+  std::vector<std::pair<std::string, uint64_t>> ota_drain_host_targets_;
   bool stop_service_on_tray_exit_ = false;
   void TickLocalHost();
   struct HostTrustUpdate {

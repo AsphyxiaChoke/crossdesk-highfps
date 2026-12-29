@@ -400,6 +400,11 @@ static bool RegisteredInstallDirectory(const fs::path& directory) {
   return found;
 }
 
+bool IsRegisteredInstallDirectory() {
+  const auto exe = ExecutablePath();
+  return !exe.empty() && RegisteredInstallDirectory(exe.parent_path());
+}
+
 Result LaunchVerifiedInstaller(const Artifact& artifact, const fs::path& file,
                                const std::atomic<bool>& cancelled) {
   const auto exe = ExecutablePath();

@@ -129,6 +129,7 @@ class SessionManager {
   void SetAccepting(bool accepting);
   bool HasIncomingSession() const;
   bool Quiescent() const;
+  void InspectForOta(bool& has_file_only, bool& has_transitioning) const;
   std::string PendingWork() const;
 
  private:

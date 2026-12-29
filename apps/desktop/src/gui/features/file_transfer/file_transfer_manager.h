@@ -71,6 +71,13 @@ class FileTransferManager {
     std::lock_guard lock(incoming_mutex_);
     return writing_ || !incoming_.empty();
   }
+  bool HasOpenBrowser() {
+    std::lock_guard lock(browser_mutex_);
+    for (const auto& [_, access] : browser_access_) {
+      if (access.opened || access.requested) return true;
+    }
+    return false;
+  }
   void CancelBrowserTransfer(const std::string& remote, uint32_t file_id);
 
  private:

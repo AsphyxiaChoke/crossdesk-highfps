@@ -60,6 +60,7 @@ namespace crossdesk::unlock { struct HostExchange; }
 #ifdef _WIN32
 #include "local_host_channel.h"
 #include "platform/windows/gui/application/id_session_router.h"
+#include "features/updater/personal_update_handoff.h"
 #include "features/updater/personal_update_platform.h"
 #include "platform/windows/gui/runtime/session_microphone_defaults.h"
 #include "platform/windows/gui/runtime/vb_cable_setup.h"
@@ -248,6 +249,12 @@ class GuiRuntime : protected gui_detail::GuiState {
   int SendRegistrationMessage(const char* data, size_t size);
 #ifdef _WIN32
   bool IdleForPersonalUpdate();
+  personal_update::SessionSideSnapshot CollectOtaSnapshot(
+      bool file_dialog_open, bool file_browser_open,
+      std::vector<std::string>* outbound_ids = nullptr,
+      std::vector<std::string>* local_inbound_ids = nullptr);
+  bool PersonalUpdateDrainComplete(bool file_dialog_open, bool file_browser_open);
+  nlohmann::json BuildHostOtaPrepareReply(uint64_t request);
   std::atomic<unsigned> ota_admissions_{0};
   std::map<std::string, PeerEventHandler*> ota_rejected_controllers_;
 #endif

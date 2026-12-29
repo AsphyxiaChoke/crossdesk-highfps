@@ -869,9 +869,29 @@ Function WaitForOtaParent
         System::Call 'kernel32::OpenProcess(i 0x00100000, i 0, i $OtaParent) p.r6 ?e'
         Pop $9
         ${If} $6 != 0
-            System::Call 'kernel32::WaitForSingleObject(p r6, i 30000) i.r9'
+            ; 轮询等待发起端退出，同时检测门禁是否已被前端撤销（排空失败/转锁可立即中止）。
+            StrCpy $5 120
+        ota_parent_wait:
+            System::Call 'kernel32::WaitForSingleObject(p r6, i 250) i.r9'
+            ${If} $9 = 0
+                System::Call 'kernel32::CloseHandle(p r6)'
+                Goto ota_parent_ok
+            ${EndIf}
+            ${If} $9 != 258
+                System::Call 'kernel32::CloseHandle(p r6)'
+                Goto ota_parent_error
+            ${EndIf}
+            ${If} $OtaAdmissionHandle != 0
+                System::Call 'kernel32::WaitForSingleObject(p $OtaAdmissionHandle, i 0) i.r9'
+                ${If} $9 != 0
+                    System::Call 'kernel32::CloseHandle(p r6)'
+                    Goto ota_parent_error
+                ${EndIf}
+            ${EndIf}
+            IntOp $5 $5 - 1
+            IntCmp $5 0 0 0 ota_parent_wait
             System::Call 'kernel32::CloseHandle(p r6)'
-            StrCmp $9 0 ota_parent_ok ota_parent_error
+            Goto ota_parent_error
         ${EndIf}
         ; ERROR_INVALID_PARAMETER 表示发起进程已经正常退出。
         StrCmp $9 87 ota_parent_ok ota_parent_error

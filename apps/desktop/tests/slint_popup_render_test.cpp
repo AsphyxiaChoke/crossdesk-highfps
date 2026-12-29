@@ -310,9 +310,34 @@ bool VerifyUpdateRecovery(RenderTestPlatform& platform) {
   screen.Settle();
   screen.Click(action_x, button_y);
   if (!Check(actions == 1, "An update in progress must reject a repeated request")) return false;
+  main->set_update_install_busy(false);
+  main->set_update_install_available(true);
+  int confirmed = 0;
+  main->on_confirm_update([&] { ++confirmed; });
+  main->set_update_confirm_message("1 active session; interrupt 10-20s?");
+  main->set_update_confirm_open(true);
+  screen.Settle();
+  screen.Key(slint::platform::key_codes::Return);
+  if (!Check(confirmed == 0 && !main->get_update_confirm_open(),
+             "Return in update confirmation must default to Cancel")) return false;
+  main->set_update_confirm_open(true);
+  screen.Settle();
   screen.Key(slint::platform::key_codes::Escape);
-  return Check(!main->get_update_open() && main->get_update_available(),
-               "Closing update details keeps the update mark");
+  if (!Check(confirmed == 0 && !main->get_update_confirm_open(),
+             "Escape must dismiss update confirmation")) return false;
+  main->set_update_confirm_open(true);
+  screen.Settle();
+  main->set_update_install_available(false);
+  screen.Settle();
+  if (!Check(!main->get_update_confirm_open(),
+             "Losing install availability must invalidate update confirmation")) return false;
+  main->set_update_install_available(true);
+  main->set_update_confirm_open(true);
+  screen.Settle();
+  main->set_update_open(false);
+  screen.Settle();
+  return Check(!main->get_update_open() && !main->get_update_confirm_open() && main->get_update_available(),
+               "Closing update details dismisses confirmation and keeps the update mark");
 }
 
 bool VerifyServerPanel(RenderTestPlatform& platform) {

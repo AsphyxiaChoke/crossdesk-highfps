@@ -67,6 +67,7 @@ class InstallationGate {
 #endif
 
 #if !defined(CROSSDESK_PORTABLE) || !CROSSDESK_PORTABLE
+bool IsRegisteredInstallDirectory();
 Result LaunchVerifiedInstaller(const Artifact& artifact, const std::filesystem::path& file,
                                const std::atomic<bool>& cancelled);
 #endif

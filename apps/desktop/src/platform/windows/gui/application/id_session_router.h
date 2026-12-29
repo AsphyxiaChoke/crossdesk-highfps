@@ -47,6 +47,9 @@ class IdSessionRouter {
   int SendHost(const std::string& id, uint64_t epoch, const char* data, size_t size);
   bool HasSessions() const;
   bool HasGuiSessions() const;
+  void InspectForOta(std::vector<std::pair<std::string, uint64_t>>& host_routes,
+                     std::vector<std::pair<std::string, uint64_t>>& gui_routes,
+                     bool& has_preparing) const;
   // Ordered with admissions so a terminal registration cannot retire peers
   // created by a subsequent login.
   using Event = std::variant<EndpointInput, std::monostate>;

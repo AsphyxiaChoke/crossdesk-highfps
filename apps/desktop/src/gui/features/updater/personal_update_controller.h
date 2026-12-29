@@ -8,7 +8,7 @@ namespace crossdesk::personal_update {
 
 enum class State {
   Idle, Checking, UpToDate, Available, Downloading, Verifying,
-  ReadyToInstall, PortableReady, Launching, Failed, ExitForInstall
+  ReadyToInstall, PortableReady, Launching, DrainingForInstall, Failed, ExitForInstall
 };
 
 struct CheckDetails {
@@ -19,20 +19,26 @@ struct CheckDetails {
 class Controller {
  public:
   using CheckManifest = Result (*)(std::string&, const std::atomic<bool>&);
+  using LaunchInstaller = Result (*)(const Artifact&, const std::filesystem::path&,
+                                     const std::atomic<bool>&);
 
   Controller(std::optional<VersionKey> local, CheckManifest check = HttpGetText,
              decltype(&DownloadVerifiedFile) download = DownloadVerifiedFile,
-             decltype(&RevealFileInExplorer) reveal = RevealFileInExplorer);
+             decltype(&RevealFileInExplorer) reveal = RevealFileInExplorer,
+             LaunchInstaller launch = nullptr);
   ~Controller();
 
   void Check(bool silent);
   void Download();
   void Cancel();
 #ifdef _WIN32
-  bool PrepareInstall();
+  bool PrepareInstall(const wchar_t* gate_name = kInstallAdmissionEvent);
   void AbandonInstall();
+  bool CommitHandoff();
+  void AbortHandoff(bool keep_verified = true);
+  bool gate_active() const { return gate_.Active(); }
 #endif
-  void Install();
+  void Install(bool defer_handoff_commit = false);
   void Reveal();
   bool Poll();
   void Stop();
@@ -60,10 +66,12 @@ class Controller {
   CheckManifest check_;
   decltype(&DownloadVerifiedFile) download_;
   decltype(&RevealFileInExplorer) reveal_;
+  LaunchInstaller launch_;
   State state_ = State::Idle;
   Operation operation_ = Operation::Check;
   Result error_;
   bool startup_checked_ = false;
+  bool defer_handoff_commit_ = false;
   CheckDetails check_details_;
   std::optional<Artifact> artifact_;
   std::filesystem::path file_;

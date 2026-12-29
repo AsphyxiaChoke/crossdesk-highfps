@@ -163,7 +163,8 @@ void GuiRuntime::SaveToolbarPreference(RemoteSession& session,
 }
 #ifdef _WIN32
 bool GuiRuntime::IdleForPersonalUpdate() {
-  if (ota_admissions_ || HasActiveSession() || transfers_.HasPendingWrites()) return false;
+  if (ota_admissions_ || HasActiveSession() || transfers_.HasPendingWrites() ||
+      transfers_.HasOpenBrowser()) return false;
   {
     std::shared_lock lock(remote_sessions_mutex_);
     for (const auto& [id, session] : remote_sessions_)
@@ -171,6 +172,7 @@ bool GuiRuntime::IdleForPersonalUpdate() {
   }
   {
     std::shared_lock lock(connection_status_mutex_);
+    if (!file_controllers_.empty()) return false;
     for (const auto& [id, status] : connection_status_)
       if (status == MiniRtcConnectionGathering) return false;
   }
@@ -184,6 +186,192 @@ bool GuiRuntime::IdleForPersonalUpdate() {
     if (task.status != Status::Completed && task.status != Status::Failed &&
         task.status != Status::Cancelled) return false;
   return ota_admissions_ == 0;
+}
+
+personal_update::SessionSideSnapshot GuiRuntime::CollectOtaSnapshot(
+    bool file_dialog_open, bool file_browser_open,
+    std::vector<std::string>* outbound_ids,
+    std::vector<std::string>* local_inbound_ids) {
+  personal_update::SessionSideSnapshot snap;
+  if (ota_admissions_.load() != 0 || transfers_.HasPendingWrites() ||
+      file_dialog_open || file_browser_open || transfers_.HasOpenBrowser()) {
+    snap.transfer_or_file = true;
+  }
+  using Status = RemoteSession::FileTransferStatus;
+  for (const auto& task : transfers_.TransferTasks()) {
+    if (task.status != Status::Completed && task.status != Status::Failed &&
+        task.status != Status::Cancelled) {
+      snap.transfer_or_file = true;
+      break;
+    }
+  }
+  if (lan_) {
+    lan_->InspectForOta(snap.transfer_or_file, snap.transitioning);
+  }
+  if (server_switching_ || rejoin_ || need_to_rejoin_ || lan_stopping_ ||
+      stopping_ || !session_cleanup_tasks_.empty() ||
+      !controller_cleanup_tasks_.empty() || !id_peer_closes_.empty()) {
+    snap.transitioning = true;
+  }
+  if (privacy_.RecoveryPending() || privacy_.PreparingDisplayOff() ||
+      host_display_recovery_.FrontendRecoveryPending()) {
+    snap.privacy_recovery = true;
+  }
+  if (!unattended_host_ && !IsCurrentSessionUserDesktopActive()) {
+    snap.desktop_locked = true;
+  }
+
+  {
+    std::shared_lock lock(remote_sessions_mutex_);
+    for (const auto& [id, session] : remote_sessions_) {
+      if (!session) continue;
+      if (session->closing_) {
+        snap.transitioning = true;
+      } else if (session->FilesOnly()) {
+        snap.transfer_or_file = true;
+      } else if (session->was_connected_ &&
+                 session->connection_status_.load() == MiniRtcConnectionConnected &&
+                 !session->polling_join_) {
+        snap.outbound_keys.push_back(
+            "out:" + id + "#" + std::to_string(session->history_generation_));
+        if (outbound_ids) outbound_ids->push_back(id);
+      } else {
+        snap.transitioning = true;
+      }
+    }
+  }
+
+  std::map<std::string, uint64_t> mirrors;
+  std::map<std::string, uint64_t> host_epochs;
+  {
+    std::lock_guard lock(local_host_state_mutex_);
+    if (!unattended_host_) {
+      mirrors = mirrored_controllers_;
+    } else {
+      for (const auto& [id, info] : local_controller_info_) {
+        if (info.contains("epoch") && info.at("epoch").is_number_unsigned()) {
+          host_epochs[id] = info.at("epoch").get<uint64_t>();
+        }
+      }
+    }
+  }
+
+  std::map<std::string, uint64_t> active_endpoints;
+  if (!unattended_host_) {
+    std::lock_guard lock(endpoint_mutex_);
+    for (const auto& [id, route] : endpoint_routes_) {
+      if (route.state != EndpointState::Active) {
+        snap.transitioning = true;
+      } else {
+        active_endpoints[id] = route.epoch;
+      }
+    }
+  }
+
+  {
+    std::lock_guard lock(controller_trust_mutex_);
+    for (const auto& [id, trust] : controller_trust_) {
+      if (trust.pending || trust.closing) {
+        snap.transitioning = true;
+      }
+    }
+  }
+
+  std::vector<std::string> connected_non_mirror_ids;
+  std::set<std::string> steady_connected_ids;
+  {
+    std::shared_lock lock(connection_status_mutex_);
+    if (pending_disconnect_lock_.has_value() ||
+        disconnect_lock_.DisplaySleepPending() ||
+        disconnect_lock_.HoldingDisplayIsolation()) {
+      snap.desktop_locked = true;
+    }
+    if (!file_controllers_.empty()) {
+      snap.transfer_or_file = true;
+    }
+    for (const auto& [id, status] : connection_status_) {
+      if (file_controllers_.contains(id)) {
+        snap.transfer_or_file = true;
+        continue;
+      }
+      if (status != MiniRtcConnectionConnected) {
+        snap.transitioning = true;
+        continue;
+      }
+      steady_connected_ids.insert(id);
+      if (!unattended_host_) {
+        if (const auto mirror = mirrors.find(id); mirror != mirrors.end()) {
+          snap.inbound_keys.push_back(
+              "in:" + id + "#" + std::to_string(mirror->second));
+          continue;
+        }
+        connected_non_mirror_ids.push_back(id);
+        if (const auto endpoint = active_endpoints.find(id);
+            endpoint != active_endpoints.end()) {
+          snap.inbound_keys.push_back(
+              "in:" + id + "#" + std::to_string(endpoint->second));
+        } else {
+          const auto ep = controller_connection_epochs_.find(id);
+          const uint64_t epoch =
+              ep != controller_connection_epochs_.end() ? ep->second : 0;
+          snap.inbound_keys.push_back("in:" + id + "#" + std::to_string(epoch));
+        }
+        if (local_inbound_ids) local_inbound_ids->push_back(id);
+        if (config_center_->IsLockOnDisconnect()) {
+          snap.will_lock_on_disconnect = true;
+        }
+      } else {
+        connected_non_mirror_ids.push_back(id);
+        const auto ep = host_epochs.find(id);
+        if (ep == host_epochs.end()) {
+          snap.transitioning = true;
+        } else {
+          snap.inbound_keys.push_back("in:" + id + "#" + std::to_string(ep->second));
+        }
+        if (config_center_->IsLockOnDisconnect()) {
+          snap.will_lock_on_disconnect = true;
+        }
+      }
+    }
+  }
+
+  for (const auto& [id, _] : active_endpoints) {
+    if (!steady_connected_ids.contains(id)) {
+      snap.transitioning = true;
+    }
+  }
+  for (const auto& id : connected_non_mirror_ids) {
+    if (!IsAuthorizedController(id)) {
+      snap.transitioning = true;
+    }
+  }
+  if (ota_admissions_.load() != 0) {
+    snap.transfer_or_file = true;
+  }
+  return snap;
+}
+
+bool GuiRuntime::PersonalUpdateDrainComplete(bool file_dialog_open,
+                                             bool file_browser_open) {
+  if (file_dialog_open || file_browser_open) return false;
+  if (!IdleForPersonalUpdate()) return false;
+  if (!session_cleanup_tasks_.empty() || !controller_cleanup_tasks_.empty() ||
+      !id_peer_closes_.empty()) {
+    return false;
+  }
+  if (privacy_.RecoveryPending() || privacy_.PreparingDisplayOff() ||
+      host_display_recovery_.FrontendRecoveryPending()) {
+    return false;
+  }
+  {
+    std::shared_lock lock(connection_status_mutex_);
+    if (pending_disconnect_lock_.has_value() ||
+        disconnect_lock_.DisplaySleepPending() ||
+        disconnect_lock_.HoldingDisplayIsolation()) {
+      return false;
+    }
+  }
+  return true;
 }
 #endif
 

@@ -1,4 +1,5 @@
 #include "gui/features/updater/personal_update_controller.h"
+#include "gui/features/updater/personal_update_handoff.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -374,6 +375,256 @@ void TestInstallationAdmission() {
   Expect(!ota::InstallationBlocksAdmission(name.c_str()), "安装器退出后恢复接入");
 }
 
+std::atomic<int> launch_calls{0};
+std::atomic<int> launch_mode{0};  // 0=ok, 1=cancelled, 2=launch_error
+HANDLE fake_installer_gate_handle = nullptr;
+std::wstring fake_installer_gate_name;
+
+ota::Result FakeLaunchInstaller(const ota::Artifact&, const fs::path&,
+                                const std::atomic<bool>&) {
+  ++launch_calls;
+  const int mode = launch_mode.load();
+  if (mode == 1) return {ota::Error::Cancelled, ERROR_CANCELLED};
+  if (mode == 2) return {ota::Error::Launch, ERROR_TIMEOUT};
+  if (!fake_installer_gate_name.empty()) {
+    fake_installer_gate_handle =
+        OpenEventW(SYNCHRONIZE, FALSE, fake_installer_gate_name.c_str());
+  }
+  return {};
+}
+
+void TestActiveSessionPreflightAndDeduplication() {
+  using ota::Channel;
+  using ota::ConfirmationBinding;
+  using ota::ConfirmReverifyOutcome;
+  using ota::EvaluateConfirmReverify;
+  using ota::EvaluatePreflight;
+  using ota::PreflightAction;
+  using ota::PreflightBlockReason;
+  using ota::SessionDirection;
+  using ota::SessionSideSnapshot;
+
+  SessionSideSnapshot empty;
+  {
+    const auto d = EvaluatePreflight(Channel::Portable, true, empty);
+    Expect(d.action == PreflightAction::Blocked &&
+               d.block_reason == PreflightBlockReason::PortableChannel,
+           "便携版必须硬拦，绝不进入安装或二次确认");
+  }
+  {
+    const auto d = EvaluatePreflight(Channel::Installer, false, empty);
+    Expect(d.action == PreflightAction::Blocked &&
+               d.block_reason == PreflightBlockReason::NoVerifiedDownload,
+           "未就绪校验包必须硬拦");
+  }
+  {
+    const auto d = EvaluatePreflight(Channel::Installer, true, empty, empty);
+    Expect(d.action == PreflightAction::InstallIdle && d.total_count == 0,
+           "两端均空闲时直接走免确认安装");
+  }
+
+  // 硬拦优先矩阵：文件传输/file_only、Connecting/信任/隐私恢复、锁屏、宿主异常、断开自动锁屏。
+  {
+    SessionSideSnapshot fe;
+    fe.inbound_keys = {"in:peerA#1"};
+    fe.transfer_or_file = true;
+    const auto d = EvaluatePreflight(Channel::Installer, true, fe, empty);
+    Expect(d.action == PreflightAction::Blocked &&
+               d.block_reason == PreflightBlockReason::TransferOrFileSession,
+           "前端存在文件传输或独立 file_only 会话时硬拦且不弹确认");
+  }
+  {
+    SessionSideSnapshot host;
+    host.inbound_keys = {"in:peerA#1"};
+    host.transfer_or_file = true;
+    const auto d = EvaluatePreflight(Channel::Installer, true, empty, host);
+    Expect(d.action == PreflightAction::Blocked &&
+               d.block_reason == PreflightBlockReason::TransferOrFileSession,
+           "宿主存在独立 file_only 或文件传输时硬拦且不弹确认");
+  }
+  {
+    SessionSideSnapshot fe;
+    fe.outbound_keys = {"out:peerB#2"};
+    fe.transitioning = true;
+    const auto d = EvaluatePreflight(Channel::Installer, true, fe);
+    Expect(d.action == PreflightAction::Blocked &&
+               d.block_reason == PreflightBlockReason::ConnectionTransitioning,
+           "连接建立/待信任/清理中硬拦");
+  }
+  {
+    SessionSideSnapshot host;
+    host.privacy_recovery = true;
+    const auto d = EvaluatePreflight(Channel::Installer, true, empty, host);
+    Expect(d.action == PreflightAction::Blocked &&
+               d.block_reason == PreflightBlockReason::ConnectionTransitioning,
+           "隐私拓扑恢复未完成时硬拦");
+  }
+  {
+    SessionSideSnapshot fe;
+    fe.inbound_keys = {"in:peerA#1"};
+    fe.desktop_locked = true;
+    const auto d = EvaluatePreflight(Channel::Installer, true, fe);
+    Expect(d.action == PreflightAction::Blocked &&
+               d.block_reason == PreflightBlockReason::DesktopLockedOrUnavailable,
+           "锁屏/安全桌面/状态未知硬拦优先于活动会话确认");
+  }
+  {
+    SessionSideSnapshot host;
+    host.host_or_install_unavailable = true;
+    const auto d = EvaluatePreflight(Channel::Installer, true, empty, host);
+    Expect(d.action == PreflightAction::Blocked &&
+               d.block_reason == PreflightBlockReason::HostOrInstallUnavailable,
+           "宿主异常/旧宿主非空闲/目录或SCM不符硬拦");
+  }
+  {
+    SessionSideSnapshot host;
+    host.inbound_keys = {"in:peerA#5"};
+    host.will_lock_on_disconnect = true;
+    const auto d = EvaluatePreflight(Channel::Installer, true, empty, host);
+    Expect(d.action == PreflightAction::Blocked &&
+               d.block_reason == PreflightBlockReason::DisconnectLockRequired,
+           "开启断开自动锁屏且断开当前入站会话必锁屏时硬拦，禁止绕过锁屏");
+  }
+  {
+    SessionSideSnapshot fe;
+    fe.outbound_keys = {"out:remote1#3"};
+    fe.will_lock_on_disconnect = true;
+    const auto d = EvaluatePreflight(Channel::Installer, true, fe);
+    Expect(d.action == PreflightAction::NeedConfirm &&
+               d.direction == SessionDirection::Outbound && d.total_count == 1,
+           "仅有出站控端会话时本地断开锁屏不误拦");
+  }
+
+  // 去重与仅宿主入站控制场景。
+  {
+    SessionSideSnapshot fe;
+    fe.inbound_keys = {"in:peer1#7"};
+    SessionSideSnapshot host;
+    host.inbound_keys = {"in:peer1#7"};
+    const auto d = EvaluatePreflight(Channel::Installer, true, fe, host);
+    Expect(d.action == PreflightAction::NeedConfirm &&
+               d.direction == SessionDirection::Inbound &&
+               d.inbound_count == 1 && d.outbound_count == 0 && d.total_count == 1,
+           "前端镜像与宿主原始入站会话按 ID+epoch 去重为 1 个");
+  }
+  {
+    SessionSideSnapshot host;
+    host.inbound_keys = {"in:hostonly#9"};
+    const auto d = EvaluatePreflight(Channel::Installer, true, empty, host);
+    Expect(d.action == PreflightAction::NeedConfirm &&
+               d.direction == SessionDirection::Inbound && d.total_count == 1,
+           "仅宿主存在入站控制会话时仍正确进入二次确认");
+  }
+  {
+    SessionSideSnapshot fe;
+    fe.inbound_keys = {"in:peer1#7"};
+    fe.outbound_keys = {"out:peer2#4"};
+    SessionSideSnapshot host;
+    host.inbound_keys = {"in:peer1#7"};
+    const auto d = EvaluatePreflight(Channel::Installer, true, fe, host);
+    Expect(d.action == PreflightAction::NeedConfirm &&
+               d.direction == SessionDirection::Both &&
+               d.inbound_count == 1 && d.outbound_count == 1 && d.total_count == 2,
+           "双向活动远控去重汇总正确");
+
+    const ConfirmationBinding binding{kHash, d.session_token, 42, d.direction, d.total_count};
+    Expect(EvaluateConfirmReverify(binding, kHash, 42, d) ==
+               ConfirmReverifyOutcome::InstallAfterDisconnect,
+           "确认后包哈希、管道代次与会话集合一致允许继续交棒");
+    Expect(EvaluateConfirmReverify(binding, "0000", 42, d) ==
+               ConfirmReverifyOutcome::Rejected,
+           "换包导致哈希变化必须作废确认");
+    Expect(EvaluateConfirmReverify(binding, kHash, 43, d) ==
+               ConfirmReverifyOutcome::Rejected,
+           "宿主管道代次变化必须作废确认");
+    SessionSideSnapshot changed_fe = fe;
+    changed_fe.outbound_keys.push_back("out:peer3#5");
+    const auto d_changed = EvaluatePreflight(Channel::Installer, true, changed_fe, host);
+    Expect(EvaluateConfirmReverify(binding, kHash, 42, d_changed) ==
+               ConfirmReverifyOutcome::Rejected,
+           "新会话接入导致集合变化必须作废确认");
+    const auto d_idle = EvaluatePreflight(Channel::Installer, true, empty, empty);
+    Expect(EvaluateConfirmReverify(binding, kHash, 42, d_idle) ==
+               ConfirmReverifyOutcome::InstallIdle,
+           "确认后会话已自行优雅断开时可直接走空闲安装");
+  }
+}
+
+void TestTwoPhaseHandoffStateMachine() {
+  if (ota::kCurrentChannel != ota::Channel::Installer) return;
+  const auto gate_name =
+      L"Local\\CrossDeskOtaC9Test-" + std::to_wstring(GetCurrentProcessId());
+  fake_installer_gate_name = gate_name;
+  launch_calls.store(0);
+  verified_path.clear();
+
+  ota::Controller controller(ota::LocalVersion("1.7.8", "20261204.41"), FakeCheck,
+                             VerifyFixture, CaptureReveal, FakeLaunchInstaller);
+  controller.Check(false);
+  if (!Finish(controller) || controller.state() != ota::State::Available) {
+    Expect(false, "C9 交棒测试应检测到新版本");
+    return;
+  }
+  controller.Download();
+  if (!Finish(controller) || controller.state() != ota::State::ReadyToInstall) {
+    Expect(false, "C9 交棒测试下载后应进入 ReadyToInstall");
+    return;
+  }
+
+  // 1) UAC 取消：释放门禁、回到 ReadyToInstall，不断开远控会话。
+  launch_mode.store(1);
+  Expect(controller.PrepareInstall(gate_name.c_str()), "UAC 取消场景获取门禁");
+  controller.Install(true);
+  Expect(Finish(controller) && controller.state() == ota::State::ReadyToInstall &&
+             !controller.gate_active() &&
+             !ota::InstallationBlocksAdmission(gate_name.c_str()),
+         "UAC 取消后保持 ReadyToInstall 且释放门禁，不触发断连");
+
+  // 2) UAC 通过且 .onInit ready，但排空失败/超时/转锁：AbortHandoff 撤销门禁并保留已验包。
+  launch_mode.store(0);
+  Expect(controller.PrepareInstall(gate_name.c_str()), "排空失败场景获取门禁");
+  controller.Install(true);
+  Expect(Finish(controller) && controller.state() == ota::State::DrainingForInstall &&
+             controller.gate_active() &&
+             ota::InstallationBlocksAdmission(gate_name.c_str()),
+         "收到安装器 ready 后进入 DrainingForInstall 且持续阻塞新接入");
+  {
+    std::atomic<unsigned> active{0};
+    const ota::AdmissionAttempt blocked(active, gate_name.c_str());
+    Expect(!blocked, "排空期间 AdmissionAttempt 必须拦截新会话与新传输");
+  }
+  controller.AbortHandoff(true);
+  Expect(controller.state() == ota::State::ReadyToInstall &&
+             !controller.gate_active() &&
+             !ota::InstallationBlocksAdmission(gate_name.c_str()),
+         "排空失败调用 AbortHandoff 后撤销门禁使安装器中止并保留已验包");
+  if (fake_installer_gate_handle) {
+    CloseHandle(fake_installer_gate_handle);
+    fake_installer_gate_handle = nullptr;
+  }
+
+  // 3) UAC 通过且 .onInit ready，礼貌断连与排空完成：CommitHandoff 交棒退出。
+  launch_mode.store(0);
+  Expect(controller.PrepareInstall(gate_name.c_str()), "排空成功场景获取门禁");
+  controller.Install(true);
+  Expect(Finish(controller) && controller.state() == ota::State::DrainingForInstall &&
+             fake_installer_gate_handle != nullptr,
+         "二次交棒进入 DrainingForInstall 且安装器持有门禁句柄");
+  Expect(controller.CommitHandoff() && controller.state() == ota::State::ExitForInstall &&
+             !controller.gate_active() &&
+             ota::InstallationBlocksAdmission(gate_name.c_str()),
+         "排空完成后 CommitHandoff 保持全局门禁置位并转入 ExitForInstall");
+  if (fake_installer_gate_handle) {
+    CloseHandle(fake_installer_gate_handle);
+    fake_installer_gate_handle = nullptr;
+  }
+  Expect(!ota::InstallationBlocksAdmission(gate_name.c_str()),
+         "安装器退出关闭门禁句柄后恢复接入");
+
+  std::error_code error;
+  if (!verified_path.empty()) fs::remove(verified_path, error);
+}
+
 ota::Result LiveCheck(std::string& body, const std::atomic<bool>& cancelled) {
   const auto result = ota::HttpGetText(body, cancelled);
   std::cout << "WinHTTP HTTP=" << result.http_status << ", code=" << result.native_error
@@ -399,6 +650,8 @@ int main(int argc, char** argv) {
   TestController();
   TestVerifiedDownloadSurvivesCheck();
   TestInstallationAdmission();
+  TestActiveSessionPreflightAndDeduplication();
+  TestTwoPhaseHandoffStateMachine();
   if (!failures) std::cout << "personal_updater_test passed\n";
   return failures ? 1 : 0;
 }

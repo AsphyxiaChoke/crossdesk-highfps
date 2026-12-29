@@ -61,6 +61,77 @@ std::optional<std::pair<std::string, std::string>> RelayFailure(
 }
 }  // namespace
 
+Json GuiRuntime::BuildHostOtaPrepareReply(uint64_t request) {
+  const bool gate_active = personal_update::InstallationBlocksAdmission();
+  auto snap = CollectOtaSnapshot(false, false);
+
+  std::vector<std::pair<std::string, uint64_t>> host_routes;
+  std::vector<std::pair<std::string, uint64_t>> gui_routes;
+  bool has_preparing = false;
+  id_router_.InspectForOta(host_routes, gui_routes, has_preparing);
+  if (has_preparing) snap.transitioning = true;
+
+  std::map<std::string, uint64_t> host_epochs;
+  {
+    std::lock_guard lock(local_host_state_mutex_);
+    for (const auto& [id, info] : local_controller_info_) {
+      if (info.contains("epoch") && info.at("epoch").is_number_unsigned()) {
+        host_epochs[id] = info.at("epoch").get<uint64_t>();
+      }
+    }
+  }
+
+  std::set<std::string> connected_host_ids;
+  {
+    std::shared_lock lock(connection_status_mutex_);
+    for (const auto& [id, status] : connection_status_) {
+      if (status == MiniRtcConnectionConnected && !file_controllers_.contains(id)) {
+        connected_host_ids.insert(id);
+      }
+    }
+  }
+  for (const auto& [id, _] : host_routes) {
+    if (!connected_host_ids.contains(id) || !host_epochs.contains(id)) {
+      snap.transitioning = true;
+    }
+  }
+
+  Json inbound = Json::array();
+  for (const auto& id : connected_host_ids) {
+    const auto ep = host_epochs.find(id);
+    if (ep == host_epochs.end()) continue;
+    inbound.push_back({{"id", id},
+                       {"epoch", ep->second},
+                       {"key", "in:" + id + "#" + std::to_string(ep->second)},
+                       {"owner", "host"}});
+  }
+  for (const auto& [id, epoch] : gui_routes) {
+    inbound.push_back({{"id", id},
+                       {"epoch", epoch},
+                       {"key", "in:" + id + "#" + std::to_string(epoch)},
+                       {"owner", "gui"}});
+  }
+
+  const bool idle = gate_active && IdleForPersonalUpdate() &&
+      !snap.transfer_or_file && !snap.transitioning && !snap.desktop_locked &&
+      !snap.privacy_recovery && !host_display_recovery_.Pending() &&
+      inbound.empty() && snap.outbound_keys.empty() &&
+      session_cleanup_tasks_.empty() && controller_cleanup_tasks_.empty() &&
+      id_peer_closes_.empty();
+  return Json{{"op", "prepare_ota_result"},
+              {"request", request},
+              {"idle", idle},
+              {"v", 2},
+              {"gate", gate_active},
+              {"transfer_or_file", snap.transfer_or_file},
+              {"transitioning", snap.transitioning},
+              {"privacy_recovery",
+               snap.privacy_recovery || host_display_recovery_.Pending()},
+              {"will_lock_on_disconnect", snap.will_lock_on_disconnect},
+              {"locking", snap.desktop_locked},
+              {"inbound", std::move(inbound)}};
+}
+
 bool GuiRuntime::SendLocalHostCommand(Json message) {
   return local_host_ && local_host_->Send(message);
 }
@@ -571,8 +642,7 @@ void GuiApplication::TickLocalHost() {
         }
         if (!local_gui_ready_) continue;
         if (op == "prepare_ota") {
-          const bool idle = personal_update::InstallationBlocksAdmission() && IdleForPersonalUpdate();
-          local_host_->Send({{"op", "prepare_ota_result"}, {"request", message.at("request")}, {"idle", idle}});
+          local_host_->Send(BuildHostOtaPrepareReply(message.at("request").get<uint64_t>()));
           continue;
         }
         if (op == "clipboard_sync") {
@@ -891,8 +961,7 @@ void GuiApplication::TickLocalHost() {
           local_reconnect_on_attach_ = !local_host_->Send(
               {{"op", "reconnect"}, {"request", local_reconnect_request_}});
       } else if (op == "detached") {
-        if (ota_host_deadline_) ota_host_unavailable_ = true;
-        FinishPersonalUpdatePreparation(ota_host_request_, false);
+        HandlePersonalUpdateHostDetached();
         SharedDxgiCursorState().SetExternalCursorHidden(false);
         signal_connected_ = false;
         device_presence_cache_.SetSignalConnected(false);
@@ -935,7 +1004,7 @@ void GuiApplication::TickLocalHost() {
         if (!local_host_status_.ReceivePrivacyDrain(attachment, message.at("request"), message.at("through")))
           local_host_->Reconnect(attachment);
       } else if (op == "prepare_ota_result") {
-        FinishPersonalUpdatePreparation(message.at("request").get<uint64_t>(), message.at("idle").get<bool>());
+        FinishPersonalUpdatePreparation(message.at("request").get<uint64_t>(), message);
       } else if (op == "controllers") {
         local_host_status_.Merge(message);
         reconcile_controllers(attachment);

@@ -1418,6 +1418,15 @@ inline constexpr NamedTranslation kNamedTranslations[] = {
   {"update_try_again", "更新未完成，请重试。"},
   {"update_host_unavailable", "无法确认被控端是否空闲。请检查 CrossDesk 服务后重试。"},
   {"update_verified_waiting", "下载已校验。请结束远控和传输后安装。"},
+  {"update_confirm_active_inbound", "当前有 {count} 个远控会话正在控制本机。继续安装将先请求管理员授权，随后礼貌断开会话并升级，预计中断 10–20 秒。确定现在安装更新吗？"},
+  {"update_confirm_active_outbound", "当前有 {count} 个正在控制远端设备的会话。继续安装将先请求管理员授权，随后礼貌断开会话并升级，预计中断 10–20 秒。确定现在安装更新吗？"},
+  {"update_confirm_active_both", "当前有 {count} 个活动远控会话（包含本机被控与控端会话）。继续安装将先请求管理员授权，随后礼貌断开会话并升级，预计中断 10–20 秒。确定现在安装更新吗？"},
+  {"update_blocked_transfer", "正在进行文件传输或打开了文件会话，请先完成后再安装更新。"},
+  {"update_blocked_connecting", "当前连接正在建立、信任确认或清理中，请稍后再试。"},
+  {"update_blocked_locked", "当前桌面处于锁屏或安全桌面状态，无法安装更新。"},
+  {"update_blocked_disconnect_lock", "已开启“断开后自动锁屏”，为避免锁屏中断升级，请先手动断开远控后再安装更新。"},
+  {"update_draining_sessions", "正在礼貌断开远控会话并等待隐私屏恢复，随后将自动重启安装..."},
+  {"update_drain_failed", "未能及时断开会话或恢复桌面，已取消本次安装，请稍后重试。"},
 };
 inline constexpr const char* kSlintLiterals[] = {
   "此端口已被占用，",
@@ -2240,7 +2249,16 @@ inline constexpr const char* kSlintLiterals[] = {
   X(update_waiting_admin) \
   X(update_try_again) \
   X(update_host_unavailable) \
-  X(update_verified_waiting)
+  X(update_verified_waiting) \
+  X(update_confirm_active_inbound) \
+  X(update_confirm_active_outbound) \
+  X(update_confirm_active_both) \
+  X(update_blocked_transfer) \
+  X(update_blocked_connecting) \
+  X(update_blocked_locked) \
+  X(update_blocked_disconnect_lock) \
+  X(update_draining_sessions) \
+  X(update_drain_failed)
 
 }  // namespace localization
 }  // namespace crossdesk

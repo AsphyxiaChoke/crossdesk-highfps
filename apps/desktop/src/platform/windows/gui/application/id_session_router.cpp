@@ -30,6 +30,23 @@ bool IdSessionRouter::HasGuiSessions() const {
                      [](const auto& entry) { return entry.second.state != State::Host; });
 }
 
+void IdSessionRouter::InspectForOta(
+    std::vector<std::pair<std::string, uint64_t>>& host_routes,
+    std::vector<std::pair<std::string, uint64_t>>& gui_routes,
+    bool& has_preparing) const {
+  std::lock_guard lock(mutex_);
+  if (resetting_) has_preparing = true;
+  for (const auto& [id, route] : routes_) {
+    if (route.state == State::Preparing) {
+      has_preparing = true;
+    } else if (route.state == State::Host) {
+      host_routes.emplace_back(id, route.epoch);
+    } else {
+      gui_routes.emplace_back(id, route.epoch);
+    }
+  }
+}
+
 bool IdSessionRouter::OwnsHost(const std::string& id, uint64_t epoch) const {
   std::lock_guard lock(mutex_);
   const auto it = routes_.find(id);

@@ -5,13 +5,15 @@
 namespace crossdesk::personal_update {
 
 Controller::Controller(std::optional<VersionKey> local, CheckManifest check,
-                       decltype(&DownloadVerifiedFile) download, decltype(&RevealFileInExplorer) reveal)
-    : local_(local), check_(check), download_(download), reveal_(reveal) {}
+                       decltype(&DownloadVerifiedFile) download, decltype(&RevealFileInExplorer) reveal,
+                       LaunchInstaller launch)
+    : local_(local), check_(check), download_(download), reveal_(reveal), launch_(launch) {}
 
 Controller::~Controller() { Stop(); }
 
 void Controller::Check(bool silent) {
-  if (work_.valid() || has_verified_download() || (silent && startup_checked_)) return;
+  if (work_.valid() || has_verified_download() || state_ == State::DrainingForInstall ||
+      (silent && startup_checked_)) return;
   if (silent) startup_checked_ = true;
   file_.clear();
   error_ = {};
@@ -67,15 +69,35 @@ void Controller::Cancel() {
 }
 
 #ifdef _WIN32
-bool Controller::PrepareInstall() {
+bool Controller::PrepareInstall(const wchar_t* gate_name) {
   return kCurrentChannel == Channel::Installer && !work_.valid() &&
-      state_ == State::ReadyToInstall && gate_.Begin();
+      state_ == State::ReadyToInstall && gate_.Begin(gate_name);
 }
 
 void Controller::AbandonInstall() { gate_.Finish(false); }
+
+bool Controller::CommitHandoff() {
+  if (work_.valid() || state_ != State::DrainingForInstall || !gate_.Active()) return false;
+  defer_handoff_commit_ = false;
+  gate_.Finish(true);
+  state_ = State::ExitForInstall;
+  return true;
+}
+
+void Controller::AbortHandoff(bool keep_verified) {
+  if (state_ != State::DrainingForInstall) return;
+  defer_handoff_commit_ = false;
+  gate_.Finish(false);
+  if (keep_verified && !file_.empty()) {
+    state_ = State::ReadyToInstall;
+  } else {
+    file_.clear();
+    state_ = State::Failed;
+  }
+}
 #endif
 
-void Controller::Install() {
+void Controller::Install(bool defer_handoff_commit) {
 #if !defined(CROSSDESK_PORTABLE) || !CROSSDESK_PORTABLE
   if (work_.valid() || state_ != State::ReadyToInstall || !artifact_ || file_.empty()) return;
 #ifdef _WIN32
@@ -83,13 +105,17 @@ void Controller::Install() {
 #endif
   error_ = {};
   progress_.cancelled.store(false);
+  defer_handoff_commit_ = defer_handoff_commit;
   state_ = State::Launching;
   operation_ = Operation::Install;
-  work_ = std::async(std::launch::async, [this, artifact = *artifact_, file = file_] {
+  LaunchInstaller launcher = launch_ ? launch_ : &LaunchVerifiedInstaller;
+  work_ = std::async(std::launch::async, [this, launcher, artifact = *artifact_, file = file_] {
     Completion done;
-    done.result = LaunchVerifiedInstaller(artifact, file, progress_.cancelled);
+    done.result = launcher(artifact, file, progress_.cancelled);
     return done;
   });
+#else
+  (void)defer_handoff_commit;
 #endif
 }
 
@@ -127,19 +153,26 @@ bool Controller::Poll() {
       state_ = State::Failed;
     }
   } else if (error_.error == Error::None) {
+    if (defer_handoff_commit_) {
+      state_ = State::DrainingForInstall;
+    } else {
 #ifdef _WIN32
-    gate_.Finish(true);
+      gate_.Finish(true);
 #endif
-    state_ = State::ExitForInstall;
+      state_ = State::ExitForInstall;
+    }
   } else if (error_.error == Error::Cancelled || error_.error == Error::Launch) {
     if (error_.error == Error::Cancelled) error_ = {};
+    defer_handoff_commit_ = false;
     state_ = State::ReadyToInstall;
   } else {
+    defer_handoff_commit_ = false;
     file_.clear();
     state_ = State::Failed;
   }
 #ifdef _WIN32
-  if (operation_ == Operation::Install && state_ != State::ExitForInstall) AbandonInstall();
+  if (operation_ == Operation::Install && state_ != State::ExitForInstall &&
+      state_ != State::DrainingForInstall) AbandonInstall();
 #endif
   return true;
 }

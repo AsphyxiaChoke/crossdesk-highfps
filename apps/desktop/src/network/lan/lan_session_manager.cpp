@@ -782,6 +782,23 @@ bool SessionManager::Quiescent() const {
          auth_jobs_.empty() && prepare_jobs_.empty() && cleanup_jobs_.empty() &&
          !reset_job_.valid();
 }
+void SessionManager::InspectForOta(bool& has_file_only,
+                                   bool& has_transitioning) const {
+  if (stopping_ || !auth_jobs_.empty() || !prepare_jobs_.empty() ||
+      !cleanup_jobs_.empty() || reset_job_.valid()) {
+    has_transitioning = true;
+  }
+  for (const auto& [_, session] : sessions_) {
+    if (!session) continue;
+    if (session->files_only) {
+      has_file_only = true;
+    } else if (!session->power_request.is_null() ||
+               session->phase != Session::Connected ||
+               !session->authorized || session->closing || session->failed) {
+      has_transitioning = true;
+    }
+  }
+}
 std::string SessionManager::PendingWork() const {
   return "sessions=" + std::to_string(sessions_.size()) +
          ", auth=" + std::to_string(auth_jobs_.size()) +
