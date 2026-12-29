@@ -1,4 +1,4 @@
-param(
+﻿param(
   [Parameter(Mandatory = $true)]
   [string]$Version,
   [ValidatePattern('^[0-9]{8}\.[0-9]+$')]
@@ -148,6 +148,19 @@ if ($Portable) {
     if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary }
   }
   exit 0
+}
+
+$nsProcessHash = "30c6c3dd3cc7fcea6e6081ce821adc7b2888542dae30bf00e881c0a105eb4d11"
+$checkedInPlugin = Join-Path $scriptDir "nsProcess.dll"
+if (!(Test-Path -LiteralPath $checkedInPlugin -PathType Leaf) -or
+    (Get-FileHash -LiteralPath $checkedInPlugin -Algorithm SHA256).Hash.ToLowerInvariant() -cne $nsProcessHash) {
+  throw "The checked-in nsProcess.dll is missing or has an unexpected SHA-256: $checkedInPlugin"
+}
+$makensisCmd = Get-Command makensis -ErrorAction Stop
+$installedPlugin = Join-Path (Split-Path -Parent $makensisCmd.Source) "Plugins\x86-unicode\nsProcess.dll"
+if (!(Test-Path -LiteralPath $installedPlugin -PathType Leaf) -or
+    (Get-FileHash -LiteralPath $installedPlugin -Algorithm SHA256).Hash.ToLowerInvariant() -cne $nsProcessHash) {
+  throw "The NSIS Unicode plugin nsProcess.dll is missing or has an unexpected SHA-256: $installedPlugin"
 }
 
 $repairScript = [System.IO.Path]::GetTempFileName()

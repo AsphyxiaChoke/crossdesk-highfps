@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - AsphyxiaChoke/sync-v1714-win-impl
+      - AsphyxiaChoke/multi-monitor-tabs
     paths:
       - 'apps/desktop/**'
       - 'deps/**'

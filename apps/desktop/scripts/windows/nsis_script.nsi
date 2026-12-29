@@ -75,6 +75,7 @@ Var DriverSetupResult
 Var UnattendedBeforeInstall
 Var ServiceFailure
 Var InstallFailureCode
+Var InstallMutexHandle
 Var TxReady
 Var TxCommit
 Var TxRollback
@@ -103,11 +104,13 @@ Var PurgeLocalData
 
 Function un.onInit
     !insertmacro SelectChineseVariant
+    StrCpy $InstallMutexHandle 0
 FunctionEnd
 
 Function .onInit
     !insertmacro SelectChineseVariant
     StrCpy $InstallFailureCode 1
+    StrCpy $InstallMutexHandle 0
     ${IfNot} ${AtLeastWin10}
         MessageBox MB_ICONSTOP|MB_OK "$(WindowsVersion)" /SD IDOK
         SetErrorLevel 1
@@ -141,6 +144,17 @@ Function .onInit
         Call ValidateOtaDirectory
         IfErrors ota_init_failed
         Pop $0
+        ; 在通知父进程 ready 之前先取得安装独占互斥量，避免与其他安装/卸载冲突时误触发父进程断连退出。
+        System::Call 'kernel32::CreateMutexW(p 0, i 0, w "Global\CrossDeskInstaller") p .r6 ?e'
+        Pop $7
+        ${If} $6 = 0
+        ${OrIf} $7 = 183
+            ${If} $6 != 0
+                System::Call 'kernel32::CloseHandle(p r6)'
+            ${EndIf}
+            Goto ota_init_failed
+        ${EndIf}
+        StrCpy $InstallMutexHandle $6
         ClearErrors
         ${GetOptions} $0 "/OTA_HANDOFF" $1
         ${IfNot} ${Errors}
@@ -188,14 +202,20 @@ ShowInstDetails show
 ; Keep a single installer or uninstaller in the file replacement and service
 ; registration steps. Windows releases this handle when the process exits.
 !macro LockInstallation
-    System::Call 'kernel32::CreateMutexW(p 0, i 0, w "Global\CrossDeskInstaller") p .r0 ?e'
-    Pop $1
-    ${If} $0 = 0
-    ${OrIf} $1 = 183
-        MessageBox MB_ICONSTOP|MB_OK "$(InstallFilesFailed)" /SD IDOK
-        StrCpy $InstallFailureCode 43
-        SetErrorLevel 43
-        Abort
+    ${If} $InstallMutexHandle = 0
+        System::Call 'kernel32::CreateMutexW(p 0, i 0, w "Global\CrossDeskInstaller") p .r0 ?e'
+        Pop $1
+        ${If} $0 = 0
+        ${OrIf} $1 = 183
+            ${If} $0 != 0
+                System::Call 'kernel32::CloseHandle(p r0)'
+            ${EndIf}
+            MessageBox MB_ICONSTOP|MB_OK "$(InstallFilesFailed)" /SD IDOK
+            StrCpy $InstallFailureCode 43
+            SetErrorLevel 43
+            Abort
+        ${EndIf}
+        StrCpy $InstallMutexHandle $0
     ${EndIf}
 !macroend
 
@@ -320,14 +340,13 @@ installApp:
     ${EndIf}
 
     StrCpy $RestoreLegacyService 0
+    StrCpy $ServiceWasRunning 0
     StrCpy $OtaRollbackFailed 0
     StrCpy $UnlockBackup ""
     StrCpy $UnlockStaged ""
     StrCpy $UnlockInstalled 0
+    ; 载荷提取与事务初始化阶段统一按 43 报告，占用/独占阶段再切换为 45。
     StrCpy $InstallFailureCode 43
-    ${If} $OtaMode = 1
-        StrCpy $InstallFailureCode 45
-    ${EndIf}
     ClearErrors
     InitPluginsDir
     SetOutPath "$PLUGINSDIR"
@@ -353,6 +372,7 @@ installApp:
     SetRegView 32
     ${If} $OtaMode = 1
     ${AndIf} $OtaParent != ""
+        StrCpy $InstallFailureCode 45
         Call WaitForOtaParent
         IfErrors cancel_ota
         ${If} $OtaAdmissionHandle != 0
@@ -360,10 +380,14 @@ installApp:
             StrCmp $9 0 0 cancel_ota
         ${EndIf}
     ${EndIf}
-    ${If} $UpdateMode = 0
+    ${If} $OtaMode = 0
         Call RememberRunningService
+        ${If} $ServiceWasRunning = 1
+            StrCpy $RestoreLegacyService 1
+        ${EndIf}
     ${EndIf}
     ${If} $OtaMode = 1
+        StrCpy $InstallFailureCode 42
         StrCpy $OtaServiceProbeOnly 1
         Call WaitForOtaServiceState
         IfErrors cancel_ota
@@ -375,12 +399,16 @@ installApp:
         ${EndIf}
     ${EndIf}
     ClearErrors
+    ${If} $OtaMode = 1
+        StrCpy $InstallFailureCode 44
+    ${EndIf}
     Call StopInstalledService
     ${If} $OtaMode = 1
         IfErrors cancel_ota
         StrCpy $OtaServiceState 1
         Call WaitForOtaServiceState
         IfErrors cancel_ota
+        StrCpy $InstallFailureCode 45
         ${If} $OtaAdmissionHandle != 0
             System::Call 'kernel32::WaitForSingleObject(p $OtaAdmissionHandle, i 0) i.r9'
             StrCmp $9 0 0 cancel_ota
@@ -391,6 +419,10 @@ installApp:
         IfErrors cancel_ota
     ${EndIf}
 
+    StrCpy $InstallFailureCode 43
+    ${If} $OtaMode = 1
+        StrCpy $InstallFailureCode 45
+    ${EndIf}
     !if "${TARGET_ARCH}" == "x64"
         ${DisableX64FSRedirection}
         Call ReplaceUnlock
@@ -402,6 +434,7 @@ installApp:
             IfErrors failed_payload
         ${EndIf}
     !endif
+    StrCpy $InstallFailureCode 43
     ClearErrors
     System::Call 'kernel32::GetCurrentProcessId() i.s'
     Pop $TxParent
@@ -413,6 +446,9 @@ installApp:
     ClearErrors
     Exec '"$PLUGINSDIR\crossdesk_install_files.exe" "$INSTDIR\." $TxParent $TxReady $TxCommit $TxRollback $TxDone $TxFailed'
     IfErrors failed_payload
+    ${If} $OtaMode = 1
+        StrCpy $InstallFailureCode 45
+    ${EndIf}
     System::Call '* (p $TxReady, p $TxDone, p $TxFailed) p.r4'
     System::Call 'kernel32::WaitForMultipleObjects(i 3, p r4, i 0, i 90000) i.r5'
     System::Free $4
@@ -515,7 +551,6 @@ rollback_registration:
     Call RollbackTransaction
     Goto failed_payload
 cancel_ota:
-    StrCpy $InstallFailureCode 44
     DetailPrint "无法确认服务状态或程序仍在使用，升级未覆盖程序。"
     Goto restore_ota_service
 failed_payload:
@@ -529,9 +564,8 @@ failed_payload:
         ${EndIf}
     !endif
     ${If} $OtaRollbackFailed = 1
-        ${If} $OtaMode != 1
-            StrCpy $InstallFailureCode 44
-        ${EndIf}
+        ; 无论 OTA 还是交互安装，回滚或还原失败一律优先返回 44。
+        StrCpy $InstallFailureCode 44
         DetailPrint "$(RestoreFilesFailed) $INSTDIR"
         MessageBox MB_ICONSTOP|MB_OK "$(RestoreFilesFailed)$\r$\n$INSTDIR" /SD IDOK
         Goto abort_install
@@ -555,6 +589,7 @@ restore_ota_service:
         StrCpy $OtaServiceProbeOnly 0
         Call WaitForOtaServiceState
         ${If} ${Errors}
+            StrCpy $InstallFailureCode 44
             DetailPrint "未确认原服务已恢复运行，请用管理员权限在 Windows 服务中检查并启动 ${PRODUCT_SERVICE_NAME}。"
         ${Else}
             DetailPrint "已确认原服务恢复至 SERVICE_RUNNING。"
@@ -1066,6 +1101,7 @@ Function VerifyUnattendedUpgrade
         ${If} $0 == "0"
             ${If} $OtaMode = 1
                 StrCpy $OtaServiceState 4
+                StrCpy $OtaServiceProbeOnly 0
                 Call WaitForOtaServiceState
                 ${If} ${Errors}
                     StrCpy $ServiceFailure "$(UpgradeIncomplete)"
@@ -1086,6 +1122,7 @@ Function VerifyUnattendedUpgrade
         Pop $0
         ${If} $0 == "0"
             StrCpy $OtaServiceState 4
+            StrCpy $OtaServiceProbeOnly 0
             Call WaitForOtaServiceState
             ${IfNot} ${Errors}
                 nsExec::ExecToLog '"$INSTDIR\crossdesk_service.exe" --verify-repair "${SERVICE_BUILD_ID}"'
