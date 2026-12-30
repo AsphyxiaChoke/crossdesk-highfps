@@ -288,7 +288,8 @@ jobs:
           if (Test-Path -LiteralPath "$bin\crossdesk_updater.exe") { throw 'Unexpected official updater' }
 
           if ($portable) {
-            $portableTests = @('personal_updater_test', 'path_manager_portable_test', 'windows_autostart_test')
+            $env:SLINT_BACKEND = 'winit-software'
+            $portableTests = @('slint_ui_smoke_test', 'personal_updater_test', 'path_manager_portable_test', 'windows_autostart_test')
             xmake b @portableTests
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             foreach ($test in $portableTests) {
@@ -313,8 +314,10 @@ jobs:
           $exports | Set-Content -LiteralPath (Join-Path $output 'wgc-exports.txt')
 
           $expectedExt = if ($portable) { '.zip' } else { '.exe' }
-          $pkgs = @(Get-ChildItem -LiteralPath $output -File | Where-Object Extension -eq $expectedExt)
-          if ($pkgs.Count -ne 1) { throw "Expected one $expectedExt package for $channel" }
+          $pkgs = @(Get-ChildItem -LiteralPath $output -File | Where-Object Extension -in '.exe', '.zip')
+          if ($pkgs.Count -ne 1 -or $pkgs[0].Extension -ine $expectedExt) {
+            throw "Expected exactly one $expectedExt package (no stray .exe/.zip) for $channel"
+          }
           $pkg = $pkgs[0]
           $sha = (Get-FileHash -LiteralPath $pkg.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           "$sha  $($pkg.Name)" | Set-Content -LiteralPath (Join-Path $output 'SHA256SUMS.txt') -Encoding ascii
