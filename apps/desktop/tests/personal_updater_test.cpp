@@ -808,7 +808,7 @@ void TestOutboundZombieClassificationAndHostRecovery() {
            "未启用前端拓扑回报时不置位 FrontendRecoveryPending");
 
     recovery.ReportFrontendRecovery(
-        Json{{"privacy_recovery_pending", false}, {"controller_sequence", 5}});
+        Json{{"privacy_recovery_pending", false}, {"controller_sequence", uint64_t{5}}});
     Expect(!recovery.FrontendRecoveryPending(),
            "前端上报恢复完成后 FrontendRecoveryPending 保持 false");
 
@@ -847,13 +847,13 @@ void TestOutboundZombieClassificationAndHostRecovery() {
 
     // 滞后旧序列号不得提前归零。
     recovery.ReportFrontendRecovery(
-        Json{{"privacy_recovery_pending", false}, {"controller_sequence", 5}});
+        Json{{"privacy_recovery_pending", false}, {"controller_sequence", uint64_t{5}}});
     Expect(recovery.FrontendRecoveryPending(),
            "旧 controller_sequence 回报不得清除待确认恢复标志");
 
     // 新序列号回报 false 后立即归零并恢复 InstallIdle。
     recovery.ReportFrontendRecovery(
-        Json{{"privacy_recovery_pending", false}, {"controller_sequence", 6}});
+        Json{{"privacy_recovery_pending", false}, {"controller_sequence", uint64_t{6}}});
     Expect(!recovery.FrontendRecoveryPending(),
            "最新 controller_sequence 回报恢复完成后应立即归零");
     SessionSideSnapshot host_idle;
