@@ -36,7 +36,7 @@ struct PreviewSubscription {
   }
 
   static PreviewSubscription Interactive(int quality, int frame_rate,
-                                         int preference, bool audio = false) {
+                                         int preference, bool audio) {
     return {0, 60, quality, frame_rate, preference, audio};
   }
 

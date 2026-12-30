@@ -6,6 +6,7 @@
 
 #include <display_stream_id.h>
 #include <file_transfer_format.h>
+#include <preview_subscription.h>
 #include <remote_action.h>
 #include <stream_names.h>
 
@@ -365,5 +366,37 @@ int main() {
                    crossdesk::ResolveDisplayStreamId("invalid", 3, 1) ==
                        "Display2",
                "display stream fallback changed");
+
+  {
+    auto demand = crossdesk::PreviewSubscription::Interactive(2, 144, 0, true);
+    ok &= Expect(demand.fps == 60 && demand.quality == 2 &&
+                     demand.frame_rate == 144 && demand.preference == 0 &&
+                     demand.EncoderPreference() == 0 && demand.audio,
+                 "interactive PreviewSubscription must preserve preference=0 and audio=true");
+    demand.request_id = 1;
+    const auto parsed = crossdesk::PreviewSubscription::Parse(demand.ToJson());
+    ok &= Expect(parsed.has_value() && parsed->request_id == 1 &&
+                     parsed->fps == 60 && parsed->quality == 2 &&
+                     parsed->frame_rate == 144 && parsed->preference == 0 &&
+                     parsed->EncoderPreference() == 0 && parsed->audio,
+                 "interactive PreviewSubscription wire round trip degraded preference or audio");
+
+    uint32_t next_request_id = 2;
+    for (int preference : {0, 1, 2}) {
+      for (bool audio : {false, true}) {
+        auto item = crossdesk::PreviewSubscription::Interactive(
+            2, 120, preference, audio);
+        item.request_id = next_request_id++;
+        const auto decoded =
+            crossdesk::PreviewSubscription::Parse(item.ToJson());
+        ok &= Expect(decoded.has_value() && decoded->fps == 60 &&
+                         decoded->quality == 2 && decoded->frame_rate == 120 &&
+                         decoded->preference == preference &&
+                         decoded->EncoderPreference() == preference &&
+                         decoded->audio == audio,
+                     "interactive PreviewSubscription round trip changed preference or audio");
+      }
+    }
+  }
   return ok ? 0 : 1;
 }

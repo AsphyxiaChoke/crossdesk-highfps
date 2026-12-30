@@ -12566,8 +12566,10 @@ void GuiApplication::SyncInteractiveVideo() {
     if (!subscribed) continue;
     const bool needs_sync = session->preview_needs_sync_.exchange(false);
     std::lock_guard settings_lock(session->video_settings_mutex_);
-    auto demand = PreviewSubscription::Interactive(session->video_settings_.quality,
+    auto demand = PreviewSubscription::Interactive(
+        session->video_settings_.quality,
         session->video_settings_.frame_rate,
+        session->video_settings_.preference,
         session->audio_allowed_.load());
     if (!session->high_frame_rate_supported_) demand.frame_rate = std::min(demand.frame_rate, 60);
     if (session->preview_resolution_supported_) {
