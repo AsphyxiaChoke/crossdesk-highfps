@@ -705,16 +705,16 @@ void ScreenCapturerDxgi::CaptureLoop() {
     // streaming at native refresh.
     const auto pace_plan = ComputeDxgiPacePlan(
         last_outcome, fps, display_refresh_hz_.load(std::memory_order_relaxed));
-    if (last_sample != CaptureFramePacer::Clock::time_point{}) {
-      if (pace_plan.mode == DxgiPaceMode::kFullFrame) {
-        pacer.Wait(last_sample, fps);
-      } else if (pace_plan.mode == DxgiPaceMode::kMinInterval) {
-        pacer.WaitUntil(last_sample + pace_plan.min_interval);
-      } else {
-        pacer.Reset();
-      }
-    } else {
-      pacer.Reset();
+    const auto review_remaining = show_cursor_.load(std::memory_order_relaxed)
+                                      ? std::nullopt
+                                      : review.RemainingMs(GetTickCount64());
+    auto pace_deadline = pacer.Deadline();
+    const auto pace_target = ComputeDxgiPaceWaitTarget(
+        pace_plan, last_sample, fps, CaptureFramePacer::Clock::now(),
+        pace_deadline, review_remaining);
+    pacer.SetDeadline(pace_deadline);
+    if (pace_target != CaptureFramePacer::Clock::time_point{}) {
+      pacer.SleepUntil(pace_target);
     }
 
     if (paused_ || discard_pending_ || !running_) continue;
@@ -992,13 +992,9 @@ void ScreenCapturerDxgi::CaptureLoop() {
     timeout_input.last_delivery = last_delivery;
     timeout_input.final_refresh_delay = kFinalFrameRefreshDelay;
     timeout_input.idle_refresh_interval = kIdleRefreshInterval;
-    uint32_t acquire_timeout_ms =
-        ComputeDxgiAcquireTimeoutMs(timeout_input);
-    if (review.deadline) {
-      const auto tick = GetTickCount64();
-      acquire_timeout_ms = (std::min)(acquire_timeout_ms, static_cast<uint32_t>(
-          review.deadline > tick ? review.deadline - tick : 0));
-    }
+    uint32_t acquire_timeout_ms = ClampDxgiAcquireTimeoutMs(
+        ComputeDxgiAcquireTimeoutMs(timeout_input),
+        review.RemainingMs(GetTickCount64()));
     const HRESULT hr = duplication_->AcquireNextFrame(
         acquire_timeout_ms, &frame_info, desktop_resource.GetAddressOf());
     last_sample = CaptureFramePacer::Clock::now();

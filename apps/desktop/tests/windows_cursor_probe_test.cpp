@@ -6,6 +6,7 @@
 #include <thread>
 #include <utility>
 #include "../src/platform/windows/screen_capturer/cursor_return_policy.h"
+#include "../src/platform/windows/screen_capturer/dxgi_capture_schedule.h"
 
 int main() {
   using namespace crossdesk;
@@ -48,6 +49,68 @@ int main() {
   if (!review.Wait(100, false, false) || review.deadline != 600 ||
       !review.Wait(550, false, true) || review.deadline != 600 ||
       review.Wait(600, false, true)) return 47;
+
+  // Major 回归：C6 200 ms 截止时间不得被 DXGI kFullFrame / kMinInterval 限帧等待越过。
+  // 反例：60 Hz 屏幕、30 fps 采集，已知冲突在 0 ms 和 188 ms 出现，此后静止。
+  {
+    using Clock = std::chrono::steady_clock;
+    const auto epoch = Clock::now();
+    const auto at_ms = [epoch](int64_t ms) {
+      return epoch + std::chrono::milliseconds(ms);
+    };
+
+    // 1) kFullFrame（60 Hz / 30 fps，帧间隔 ~33.33 ms）：188 ms 时仅剩 12 ms，
+    //    必须截断到 200 ms 醒来并在 200 ms 立即以 0 ms 超时进入取帧超时判定（绝不拖到 221 ms）。
+    CursorGuardReview r;
+    if (r.RemainingMs(0).has_value()) return 48;
+    if (!r.Wait(0, false, true) || r.deadline != 200) return 49;
+    if (!r.Wait(188, false, true) || r.RemainingMs(188) != std::optional<uint64_t>{12})
+      return 50;
+    const auto full_plan = ComputeDxgiPacePlan(DxgiAcquireOutcome::kPresented, 30, 60);
+    if (full_plan.mode != DxgiPaceMode::kFullFrame) return 51;
+    Clock::time_point pacer_deadline{};
+    const auto full_target = ComputeDxgiPaceWaitTarget(
+        full_plan, at_ms(188), 30, at_ms(188), pacer_deadline, r.RemainingMs(188));
+    if (full_target != at_ms(200) || pacer_deadline != at_ms(200)) return 52;
+    // 200 ms 醒来后剩余为 0：取帧超时截断为 0 ms，且若再进入限帧不再睡眠。
+    if (r.RemainingMs(200) != std::optional<uint64_t>{0}) return 53;
+    if (ClampDxgiAcquireTimeoutMs(16, r.RemainingMs(200)) != 0) return 54;
+    if (ComputeDxgiPaceWaitTarget(full_plan, at_ms(188), 30, at_ms(200),
+                                  pacer_deadline, r.RemainingMs(200)) !=
+        Clock::time_point{})
+      return 55;
+
+    // 2) kMinInterval（60 Hz / 60 fps，85% 间隔 ~14.17 ms；及 kCursorOnly 4 ms）：
+    //    同样严格截断到 200 ms 截止点，到期后不睡眠。
+    const auto min_plan = ComputeDxgiPacePlan(DxgiAcquireOutcome::kPresented, 60, 60);
+    if (min_plan.mode != DxgiPaceMode::kMinInterval) return 56;
+    Clock::time_point min_deadline = at_ms(100);
+    const auto min_target = ComputeDxgiPaceWaitTarget(
+        min_plan, at_ms(188), 60, at_ms(188), min_deadline, r.RemainingMs(188));
+    if (min_target != at_ms(200) || min_deadline != Clock::time_point{}) return 57;
+    if (ComputeDxgiPaceWaitTarget(min_plan, at_ms(188), 60, at_ms(200),
+                                  min_deadline, r.RemainingMs(200)) !=
+        Clock::time_point{})
+      return 58;
+    const auto cursor_plan = ComputeDxgiPacePlan(DxgiAcquireOutcome::kCursorOnly, 30, 60);
+    if (cursor_plan.mode != DxgiPaceMode::kMinInterval) return 59;
+    if (ComputeDxgiPaceWaitTarget(cursor_plan, at_ms(198), 30, at_ms(198),
+                                  min_deadline, r.RemainingMs(198)) != at_ms(200))
+      return 60;
+
+    // 3) 无复核（RemainingMs == nullopt）时保持原 30/60 fps 正常限帧节奏不受影响。
+    Clock::time_point normal_deadline{};
+    const auto expected_full =
+        at_ms(188) + std::chrono::nanoseconds(1000000000LL / 30);
+    if (ComputeDxgiPaceWaitTarget(full_plan, at_ms(188), 30, at_ms(188),
+                                  normal_deadline, std::nullopt) != expected_full)
+      return 61;
+    const auto expected_min = at_ms(188) + min_plan.min_interval;
+    if (ComputeDxgiPaceWaitTarget(min_plan, at_ms(188), 60, at_ms(188),
+                                  normal_deadline, std::nullopt) != expected_min)
+      return 62;
+    if (ClampDxgiAcquireTimeoutMs(16, std::nullopt) != 16) return 63;
+  }
 
   // 独立指针平面证明：要求新鲜鼠标更新（mouse > start）与连续 3 帧新鲜干净桌面呈现。
   CursorPlaneProof proof{100};

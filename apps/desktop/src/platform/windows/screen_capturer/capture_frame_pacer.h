@@ -34,6 +34,8 @@ class CaptureFramePacer {
   CaptureFramePacer& operator=(const CaptureFramePacer&) = delete;
 
   void Reset() { deadline_ = Clock::time_point{}; }
+  Clock::time_point Deadline() const { return deadline_; }
+  void SetDeadline(Clock::time_point deadline) { deadline_ = deadline; }
 
   void WaitUntil(Clock::time_point target) {
     deadline_ = Clock::time_point{};
@@ -56,7 +58,6 @@ class CaptureFramePacer {
     SleepUntil(deadline_);
   }
 
- private:
   void SleepUntil(Clock::time_point target) {
     const auto now = Clock::now();
     if (target <= now) return;
@@ -68,6 +69,8 @@ class CaptureFramePacer {
         WaitForSingleObject(timer_, INFINITE) == WAIT_OBJECT_0) return;
     std::this_thread::sleep_until(target);
   }
+
+ private:
   HANDLE timer_ = nullptr;
   Clock::time_point deadline_{};
 };

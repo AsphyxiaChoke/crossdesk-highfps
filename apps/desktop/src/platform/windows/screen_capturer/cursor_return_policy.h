@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 
 namespace crossdesk {
 // 未知平面沿用 500 ms；确认过隐藏后出现矛盾时需持续至少 150 ms 且不少于 6 个
@@ -35,6 +36,11 @@ struct CursorGuardReview {
       return true;
     }
     return now < deadline;
+  }
+
+  std::optional<uint64_t> RemainingMs(uint64_t now) const {
+    if (!deadline) return std::nullopt;
+    return deadline > now ? deadline - now : 0;
   }
 };
 

@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <optional>
 
 namespace crossdesk {
 
@@ -149,6 +150,63 @@ inline uint32_t ComputeDxgiAcquireTimeoutMs(const DxgiAcquireTimeoutInput& in) {
   }
 
   return (std::max)(timeout_ms, uint32_t{1});
+}
+
+// 将限帧目标时刻按可选的光标复核剩余时长（毫秒）截断，避免限帧睡眠越过复核截止点。
+inline std::chrono::steady_clock::time_point ClampDxgiPaceTarget(
+    std::chrono::steady_clock::time_point now,
+    std::chrono::steady_clock::time_point desired_target,
+    std::optional<uint64_t> review_remaining_ms) {
+  if (!review_remaining_ms) return desired_target;
+  const auto cap = now + std::chrono::milliseconds(*review_remaining_ms);
+  return (std::min)(desired_target, cap);
+}
+
+// 计算本轮 DXGI 限帧实际应等待的目标时刻，覆盖 kFullFrame 与 kMinInterval 两种等待，
+// 并同步更新（或重置）pacer_deadline。返回 time_point{} 表示无需限帧等待。
+inline std::chrono::steady_clock::time_point ComputeDxgiPaceWaitTarget(
+    const DxgiPacePlan& plan,
+    std::chrono::steady_clock::time_point last_sample,
+    int target_fps,
+    std::chrono::steady_clock::time_point now,
+    std::chrono::steady_clock::time_point& pacer_deadline,
+    std::optional<uint64_t> review_remaining_ms = std::nullopt) {
+  using Clock = std::chrono::steady_clock;
+  if (last_sample == Clock::time_point{} || plan.mode == DxgiPaceMode::kNone) {
+    pacer_deadline = Clock::time_point{};
+    return Clock::time_point{};
+  }
+  if (plan.mode == DxgiPaceMode::kFullFrame) {
+    const auto interval = std::chrono::nanoseconds(
+        1000000000LL / (std::clamp)(target_fps > 0 ? target_fps : 30, 1, 1000));
+    if (pacer_deadline == Clock::time_point{} ||
+        last_sample >= pacer_deadline + interval) {
+      pacer_deadline = last_sample;
+    }
+    pacer_deadline += interval;
+    const auto target =
+        ClampDxgiPaceTarget(now, pacer_deadline, review_remaining_ms);
+    if (target <= now) {
+      pacer_deadline = now;
+      return Clock::time_point{};
+    }
+    pacer_deadline = target;
+    return target;
+  }
+  pacer_deadline = Clock::time_point{};
+  const auto target = ClampDxgiPaceTarget(
+      now, last_sample + plan.min_interval, review_remaining_ms);
+  return target > now ? target : Clock::time_point{};
+}
+
+// 将 AcquireNextFrame 超时按可选的光标复核剩余时长截断。
+inline uint32_t ClampDxgiAcquireTimeoutMs(
+    uint32_t acquire_timeout_ms,
+    std::optional<uint64_t> review_remaining_ms) {
+  if (!review_remaining_ms) return acquire_timeout_ms;
+  const uint32_t remaining = static_cast<uint32_t>(
+      (std::min)(*review_remaining_ms, uint64_t{UINT32_MAX}));
+  return (std::min)(acquire_timeout_ms, remaining);
 }
 
 }  // namespace crossdesk

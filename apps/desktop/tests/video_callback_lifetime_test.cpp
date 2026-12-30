@@ -4,6 +4,7 @@
 #endif
 #include <array>
 #include <atomic>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -12,15 +13,46 @@
 
 namespace {
 
+bool IsRepoRoot(const std::filesystem::path& dir) {
+  return !dir.empty() && std::filesystem::exists(dir / "xmake.lua") &&
+         std::filesystem::exists(
+             dir / "deps/submodules/minirtc/src/transport/ice_transport_controller.cpp");
+}
+
+std::filesystem::path ReadWorkspaceEnv() {
+#ifdef _WIN32
+  const DWORD needed = GetEnvironmentVariableW(L"GITHUB_WORKSPACE", nullptr, 0);
+  if (needed == 0) return {};
+  std::wstring value(needed, L'\0');
+  const DWORD copied =
+      GetEnvironmentVariableW(L"GITHUB_WORKSPACE", value.data(), needed);
+  if (copied == 0 || copied >= needed) return {};
+  value.resize(copied);
+  return std::filesystem::path(value);
+#else
+  if (const char* workspace = std::getenv("GITHUB_WORKSPACE");
+      workspace && *workspace) {
+    return std::filesystem::path(workspace);
+  }
+  return {};
+#endif
+}
+
 std::filesystem::path FindRepoRoot() {
+  const auto workspace = ReadWorkspaceEnv();
+  if (IsRepoRoot(workspace)) {
+    return workspace;
+  }
   std::filesystem::path current = std::filesystem::current_path();
   while (!current.empty()) {
-    if (std::filesystem::exists(current / "xmake.lua") &&
-        std::filesystem::exists(
-            current / "deps/submodules/minirtc/src/transport/ice_transport_controller.cpp")) {
+    if (IsRepoRoot(current)) {
       return current;
     }
-    current = current.parent_path();
+    const auto parent = current.parent_path();
+    if (parent == current) {
+      break;
+    }
+    current = parent;
   }
   return {};
 }
