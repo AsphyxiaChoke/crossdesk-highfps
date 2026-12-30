@@ -437,9 +437,12 @@ int ScreenCapturerWgc::ResetToInitialMonitor() {
   return 0;
 }
 void ScreenCapturerWgc::ClearFrame() {
-  std::lock_guard lock(frame_mutex_);
-  cached_monitor_ = -1;
-  cached_native_.reset();
+  WgcNativeFrame previous;
+  {
+    std::lock_guard lock(frame_mutex_);
+    cached_monitor_ = -1;
+    previous = std::move(cached_native_);
+  }
 }
 
 void ScreenCapturerWgc::OnFrame(const WgcSession::wgc_session_frame& frame,

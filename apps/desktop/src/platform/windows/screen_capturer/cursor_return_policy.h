@@ -3,16 +3,36 @@
 #include <cstdint>
 
 namespace crossdesk {
-// 未知平面沿用 500 ms；确认过隐藏后出现矛盾时只给三个新呈现或 50 ms。
+// 未知平面沿用 500 ms；确认过隐藏后出现矛盾时需持续至少 150 ms 且不少于 6 个
+// 冲突呈现（低帧率或静止场景最长等待 200 ms 兜底），避免高刷瞬态抖动误切 WGC。
 struct CursorGuardReview {
+  static constexpr uint64_t kUnknownGraceMs = 500;
+  static constexpr uint64_t kKnownMinDurationMs = 150;
+  static constexpr uint64_t kKnownMaxDurationMs = 200;
+  static constexpr unsigned kKnownMinConflicts = 6;
+
   uint64_t deadline = 0;
+  uint64_t known_since = 0;
   unsigned conflicts = 0;
+  bool known_active = false;
+
   bool Wait(uint64_t now, bool software, bool known) {
     if (software) return false;
-    if (!deadline) deadline = now + (known ? 50 : 500);
+    if (!deadline) deadline = now + (known ? kKnownMaxDurationMs : kUnknownGraceMs);
     if (known) {
-      if (deadline > now + 50) deadline = now + 50;
-      if (++conflicts >= 3) return false;
+      if (!known_active) {
+        known_active = true;
+        known_since = now;
+        const uint64_t cap = now + kKnownMaxDurationMs;
+        if (deadline > cap) deadline = cap;
+      }
+      ++conflicts;
+      if (now >= deadline) return false;
+      if (conflicts >= kKnownMinConflicts &&
+          now >= known_since && now - known_since >= kKnownMinDurationMs) {
+        return false;
+      }
+      return true;
     }
     return now < deadline;
   }

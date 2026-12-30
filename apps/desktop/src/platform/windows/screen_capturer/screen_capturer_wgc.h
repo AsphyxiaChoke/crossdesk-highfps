@@ -54,7 +54,10 @@ class ScreenCapturerWgc : public ScreenCapturer,
     return 0;
   }
   WgcNativeFrame Convert(int id, ID3D11Texture2D* texture) override {
-    return WgcNativeFrame(converter_ ? converter_(converter_context_, id, texture) : nullptr);
+    if (!converter_) return {};
+    // 与 DXGI 路径一致：申请新共享纹理槽前先释放上一帧缓存引用，避免高刷下池耗尽退回 CPU 读回。
+    ClearFrame();
+    return WgcNativeFrame(converter_(converter_context_, id, texture));
   }
   void ClearFrame() override;
   void FrameAvailable() override { SetEvent(frame_event_->get()); }

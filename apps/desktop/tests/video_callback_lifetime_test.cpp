@@ -2,6 +2,8 @@
 #include <windows.h>
 #include "../src/platform/windows/screen_capturer/wgc_native_frame.h"
 #endif
+#include <array>
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -120,6 +122,44 @@ int main() {
   ok &= ExpectContains("OnVideoEncoded", on_video_encoded,
                        "it->second != context");
 
+  const std::string wgc_header = ReadFile(
+      repo_root /
+      "apps/desktop/src/platform/windows/screen_capturer/screen_capturer_wgc.h");
+  const std::string wgc_convert = ExtractSection(
+      wgc_header, "WgcNativeFrame Convert(", "void ClearFrame() override;");
+  const size_t clear_pos = wgc_convert.find("ClearFrame();");
+  const size_t convert_pos = wgc_convert.find("converter_(");
+  ok &= ExpectContains("ScreenCapturerWgc::Convert", wgc_convert,
+                       "ClearFrame();");
+  ok &= ExpectContains("ScreenCapturerWgc::Convert", wgc_convert,
+                       "converter_(");
+  if (clear_pos == std::string::npos || convert_pos == std::string::npos ||
+      clear_pos >= convert_pos) {
+    std::cerr << "ScreenCapturerWgc::Convert must call ClearFrame() before converter_()\n";
+    ok = false;
+  }
+
+  const std::string dxgi_nv12_header = ReadFile(
+      repo_root /
+      "apps/desktop/src/platform/windows/screen_capturer/dxgi_nv12_frames.h");
+  ok &= ExpectContains("DxgiNv12Frames", dxgi_nv12_header,
+                       "static constexpr size_t kSlotCount = 4;");
+  ok &= ExpectContains(
+      "DxgiNv12Frames", dxgi_nv12_header,
+      "std::array<Microsoft::WRL::ComPtr<DxgiNv12Frame>, kSlotCount> slots_;");
+
+  const std::string wgc_session_impl = ReadFile(
+      repo_root /
+      "apps/desktop/src/platform/windows/screen_capturer/wgc_session_impl.cpp");
+  const std::string wgc_repeat_branch =
+      ExtractSection(wgc_session_impl, "if (!frame) {", "} else {");
+  ok &= ExpectContains("WgcSessionImpl::Sample(!frame)", wgc_repeat_branch,
+                       "RepeatFrame(id_);");
+  ok &= ExpectNotContains("WgcSessionImpl::Sample(!frame)", wgc_repeat_branch,
+                          "ClearFrame()");
+  ok &= ExpectNotContains("WgcSessionImpl::Sample(!frame)", wgc_repeat_branch,
+                          "Convert(");
+
 #ifdef _WIN32
   // 模拟编码队列留帧：插件缓存先释放，卸载后仍可回读并释放最后一份引用。
   HMODULE plugin = LoadLibraryW(L"wgc_plugin.dll");
@@ -144,6 +184,80 @@ int main() {
   if (!FreeLibrary(plugin) || references != 1 || queued->copy_to_nv12(queued->owner, nullptr, 0)) return 3;
   queued.reset();
   if (references) return 4;
+
+  // 模拟 4 槽共享纹理池并发持有（detail_refresh + encoding + queued_frame + cached_native）：
+  // 重复帧不清空 cached_native；新帧在 Convert() 前先释放 cached_native，4 槽池不耗尽。
+  struct MockSlot {
+    std::atomic<unsigned> refs{1};  // 1 表示仅池自身持有（空闲可复用）
+    MiniRtcNativeVideoFrame desc{};
+  };
+  std::array<MockSlot, 4> pool;
+  for (auto& slot : pool) {
+    slot.desc.type = MiniRtcNativeVideoFrameD3D11Nv12;
+    slot.desc.owner = &slot;
+    slot.desc.retain = [](void* owner) {
+      static_cast<MockSlot*>(owner)->refs.fetch_add(1, std::memory_order_relaxed);
+    };
+    slot.desc.release = [](void* owner) {
+      static_cast<MockSlot*>(owner)->refs.fetch_sub(1, std::memory_order_acq_rel);
+    };
+  }
+  const auto has_available = [&pool] {
+    for (const auto& slot : pool) {
+      if (slot.refs.load(std::memory_order_acquire) == 1) return true;
+    }
+    return false;
+  };
+  const auto acquire_slot = [&pool]() -> crossdesk::WgcNativeFrame {
+    for (auto& slot : pool) {
+      if (slot.refs.load(std::memory_order_acquire) == 1) {
+        slot.refs.fetch_add(1, std::memory_order_relaxed);
+        return crossdesk::WgcNativeFrame(&slot.desc);
+      }
+    }
+    return {};
+  };
+  const auto retain_copy = [](const crossdesk::WgcNativeFrame& src) {
+    src->retain(src->owner);
+    return crossdesk::WgcNativeFrame(src.get());
+  };
+
+  crossdesk::WgcNativeFrame cached_native;
+  const auto convert_with_pre_clear = [&]() -> crossdesk::WgcNativeFrame {
+    cached_native.reset();
+    return acquire_slot();
+  };
+
+  // 连续投递 4 帧，前 3 帧分别驻留在 detail_refresh / encoding / queued_frame。
+  cached_native = convert_with_pre_clear();
+  if (!cached_native) return 5;
+  auto detail_refresh = retain_copy(cached_native);
+  cached_native = convert_with_pre_clear();
+  if (!cached_native) return 6;
+  auto encoding = retain_copy(cached_native);
+  cached_native = convert_with_pre_clear();
+  if (!cached_native) return 7;
+  auto queued_frame = retain_copy(cached_native);
+  cached_native = convert_with_pre_clear();
+  if (!cached_native) return 8;
+
+  // 此时 4 个槽位全部 refs > 1：重复帧可继续复用 cached_native，
+  // 若不先清空 cached_native 则池已满（has_available == false）。
+  if (has_available() || !cached_native) return 9;
+  const auto* repeated = cached_native.get();
+  if (repeated != &pool[3].desc) return 10;
+
+  // 第 5 帧到来时先释放 cached_native 再申请槽位：槽 3 归还并成功复用，无需回退 CPU。
+  cached_native = convert_with_pre_clear();
+  if (!cached_native || cached_native.get() != &pool[3].desc) return 11;
+
+  cached_native.reset();
+  queued_frame.reset();
+  encoding.reset();
+  detail_refresh.reset();
+  for (const auto& slot : pool) {
+    if (slot.refs.load(std::memory_order_acquire) != 1) return 12;
+  }
 #endif
   return ok ? 0 : 1;
 }

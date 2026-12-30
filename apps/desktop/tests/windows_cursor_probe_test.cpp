@@ -9,21 +9,45 @@
 
 int main() {
   using namespace crossdesk;
-  // 未知平面保留 500 ms 宽限；软件光标立即退回；已知平面最多 3 帧或 50 ms。
+  // 未知平面保留 500 ms 宽限；软件光标立即退回；
+  // 已知平面需持续至少 150 ms 且不少于 6 个冲突呈现（兜底上限 200 ms），
+  // 避免 120/144 Hz 下 3 帧 / 50 ms 瞬态抖动误切 WGC。
   CursorGuardReview review;
   if (!review.Wait(0, false, false) || !review.Wait(499, false, false) ||
       review.Wait(500, false, false)) return 1;
+  // 120 Hz 瞬态冲突：3 帧（16 ms）、7 帧（50 ms）与 149 ms 均不得触发 WGC 切流。
   review = {};
-  if (!review.Wait(0, false, true) || !review.Wait(16, false, true) ||
-      review.Wait(32, false, true)) return 2;
+  if (!review.Wait(0, false, true) || !review.Wait(8, false, true) ||
+      !review.Wait(16, false, true)) return 2;
+  if (!review.Wait(25, false, true) || !review.Wait(33, false, true) ||
+      !review.Wait(42, false, true) || !review.Wait(50, false, true)) return 41;
+  if (!review.Wait(100, false, true) || !review.Wait(149, false, true)) return 42;
+  if (review.Wait(150, false, true)) return 43;
+  // 软件光标在未知/已知平面下均立即退回。
   review = {};
-  if (!review.Wait(0, false, true) || review.Wait(50, false, true) ||
-      review.Wait(0, true, false)) return 3;
-  // 未知中途转为已知矛盾时，截止时间收紧到 50 ms 且第 3 次前结束。
+  if (review.Wait(0, true, false) || review.Wait(0, true, true)) return 3;
+  // 低帧率持续冲突：150 ms 时不足 6 帧继续等待，第 6 帧且 >= 150 ms 触发切流。
+  review = {};
+  if (!review.Wait(0, false, true) || !review.Wait(40, false, true) ||
+      !review.Wait(80, false, true) || !review.Wait(120, false, true) ||
+      !review.Wait(160, false, true)) return 44;
+  if (review.Wait(180, false, true)) return 45;
+  // 极低帧率或静止场景：200 ms 兜底上限保证真实嵌入光标仍能及时切 WGC。
+  review = {};
+  if (!review.Wait(0, false, true) || review.deadline != 200 ||
+      !review.Wait(199, false, true) || review.Wait(200, false, true)) return 46;
+  // 未知中途转为已知矛盾时，截止时间收紧到 200 ms，且满 6 帧且 150 ms 才触发。
   review = {};
   if (!review.Wait(100, false, false) || review.deadline != 600) return 11;
-  if (!review.Wait(110, false, true) || review.deadline != 160) return 12;
-  if (review.Wait(160, false, true)) return 13;
+  if (!review.Wait(110, false, true) || review.deadline != 310) return 12;
+  if (!review.Wait(126, false, true) || !review.Wait(142, false, true) ||
+      !review.Wait(158, false, true) || !review.Wait(174, false, true) ||
+      !review.Wait(259, false, true) || review.Wait(260, false, true)) return 13;
+  // 接近原 500 ms 未知截止时转已知矛盾，不得延长原 deadline。
+  review = {};
+  if (!review.Wait(100, false, false) || review.deadline != 600 ||
+      !review.Wait(550, false, true) || review.deadline != 600 ||
+      review.Wait(600, false, true)) return 47;
 
   // 独立指针平面证明：要求新鲜鼠标更新（mouse > start）与连续 3 帧新鲜干净桌面呈现。
   CursorPlaneProof proof{100};

@@ -68,6 +68,7 @@ class DxgiNv12Frame {
 
 class DxgiNv12Frames {
  public:
+  static constexpr size_t kSlotCount = 4;
   explicit DxgiNv12Frames(ID3D11Device* device, ID3D11Device* consumer = nullptr,
                           std::shared_ptr<std::atomic_uint> readback_failures =
                               std::make_shared<std::atomic_uint>(0))
@@ -106,7 +107,7 @@ class DxgiNv12Frames {
   Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> bgra_view_;
   Microsoft::WRL::ComPtr<ID3D11VertexShader> vertex_shader_;
   Microsoft::WRL::ComPtr<ID3D11PixelShader> y_shader_, uv_shader_;
-  std::array<Microsoft::WRL::ComPtr<DxgiNv12Frame>, 3> slots_;
+  std::array<Microsoft::WRL::ComPtr<DxgiNv12Frame>, kSlotCount> slots_;
   bool disabled_ = false;
 };
 
