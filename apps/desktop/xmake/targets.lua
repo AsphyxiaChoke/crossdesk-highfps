@@ -351,6 +351,17 @@ function setup_targets()
         -- them for size avoids expensive inlining of the large UI object tree.
         if is_mode("release") then
             set_optimize("smallest")
+            on_config(function (target)
+                -- Xmake maps set_optimize("smallest") to "-O1 -GL" and "/ltcg"
+                -- on MSVC, putting CIL bitcode into crossdesk_ui.lib and
+                -- forcing single-threaded LTCG codegen on every binary that
+                -- links it (crossdesk.exe and slint_*_test.exe). Use plain /O1
+                -- so the 4 generated TUs compile once in parallel without LTO.
+                if target:is_plat("windows") and target:has_tool("cxx", "cl") then
+                    target:set("optimize", nil)
+                    target:add("cxxflags", "/O1")
+                end
+            end)
         end
         add_packages("slint", {public = true})
         add_rules("slint")

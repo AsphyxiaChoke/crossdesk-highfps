@@ -23,9 +23,14 @@ $sourceTargets = @(
 $savedBackend = $env:SLINT_BACKEND
 try {
   $env:SLINT_BACKEND = "winit-software"
+  # 先做一次多核并行批量预编译；若失败则自动回退到逐目标构建，以保留完整失败清单。
+  & $Xmake b @targets
+  $batchBuilt = ($LASTEXITCODE -eq 0)
   foreach ($name in $targets) {
-    & $Xmake b $name
-    if ($LASTEXITCODE) { $failed += "$name (build)"; continue }
+    if (-not $batchBuilt) {
+      & $Xmake b $name
+      if ($LASTEXITCODE) { $failed += "$name (build)"; continue }
+    }
     if ($name -in $sourceTargets) {
       & $Xmake r -w $PSScriptRoot\.. $name
     } else {

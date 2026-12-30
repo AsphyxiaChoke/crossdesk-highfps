@@ -15,6 +15,16 @@ on:
       - '.github/workflows/build-windows.yml'
       - 'xmake.lua'
   workflow_dispatch:
+    inputs:
+      flavor:
+        description: 'Windows flavor to build (default: all)'
+        required: false
+        type: choice
+        default: all
+        options:
+          - all
+          - cuda
+          - standard
 
 permissions:
   contents: read
@@ -28,19 +38,106 @@ env:
   PYTHONUTF8: '1'
 
 jobs:
+  prepare:
+    name: Prepare build metadata and static gates
+    runs-on: ubuntu-24.04
+    outputs:
+      version_num: ${{ steps.meta.outputs.version_num }}
+      build_id: ${{ steps.meta.outputs.build_id }}
+      matrix: ${{ steps.meta.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v5
+        env:
+          # 保留 MiniRTC 与 Slint 补丁原有的 LF，避免检出改变补丁内容。
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Check pinned sources, hashes, version, and resolve build ID
+        id: meta
+        shell: bash
+        env:
+          INPUT_FLAVOR: ${{ inputs.flavor || 'all' }}
+        run: |
+          set -euo pipefail
+          if [[ "$(git -C deps/submodules/minirtc rev-parse HEAD)" != "${MINI_RTC_SHA}" ]]; then
+            echo "MiniRTC is not at the approved revision" >&2
+            exit 1
+          fi
+          if [[ "$(git rev-parse HEAD:deps/submodules/minirtc)" != "${MINI_RTC_SHA}" ]]; then
+            echo "The CrossDesk gitlink differs from the checked out MiniRTC" >&2
+            exit 1
+          fi
+          if [[ -n "$(git -C deps/submodules/minirtc status --porcelain)" ]]; then
+            echo "MiniRTC checkout is dirty" >&2
+            exit 1
+          fi
+          if [[ -n "$(git status --porcelain --ignore-submodules=none)" ]]; then
+            echo "CrossDesk checkout is dirty" >&2
+            exit 1
+          fi
+          if [[ ! "${GITHUB_RUN_NUMBER}" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Invalid build sequence: ${GITHUB_RUN_NUMBER}" >&2
+            exit 1
+          fi
+          python3 -B localization/generate.py --check
+          python3 -B scripts/version.py check client
+          base="$(python3 -B scripts/version.py show desktop --field version | tr -d '\r\n')"
+          if [[ "${base}" != "${DESKTOP_BASE_VERSION}" ]]; then
+            echo "Unexpected desktop version: ${base}" >&2
+            exit 1
+          fi
+          python3 -B - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+
+          hashes = {
+              'apps/desktop/resources/windows/vdd/ARM64/MttVDD.cat': 'eb0b345b0c068b491fb2ee9fbd818db05f4e01889a228028e820834b507bd734',
+              'apps/desktop/resources/windows/vdd/ARM64/MttVDD.dll': 'b544a546faaef6d70be0fa4312d5034a858e538e5b0260fda3400167883ff22c',
+              'apps/desktop/resources/windows/vdd/ARM64/MttVDD.inf': 'ffa14f3356037dacd8936158515f3fc8d1679aba6e39c196c9460cd55e7cc46b',
+              'apps/desktop/resources/windows/vdd/x64/MttVDD.cat': 'ee3501e3120210e16cf198b57cac55b23f4ad41a58f597199d99c47d6a5f5ac8',
+              'apps/desktop/resources/windows/vdd/x64/MttVDD.dll': 'b0e39e6ea01171f1dca7b047d09100400f40883ce6a4fe1b37eb80ac095d7828',
+              'apps/desktop/resources/windows/vdd/x64/MttVDD.inf': '2cb2bbf71a3174bc37e5e12be245eb8b767b6b3aac0ab2b36da55ccc61f943b9',
+              'apps/desktop/scripts/windows/nsProcess.dll': '30c6c3dd3cc7fcea6e6081ce821adc7b2888542dae30bf00e881c0a105eb4d11',
+          }
+          for rel, expected in hashes.items():
+              path = Path(rel)
+              if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+                  raise SystemExit(f'Unexpected file or SHA-256: {rel}')
+
+          selected = os.environ.get('INPUT_FLAVOR', 'all') or 'all'
+          if selected not in ('all', 'cuda', 'standard'):
+              raise SystemExit(f'Unsupported flavor input: {selected}')
+          entries = [
+              {'flavor': 'standard', 'channel': 'installer', 'cuda': 'false', 'portable': 'false', 'artifact_suffix': ''},
+              {'flavor': 'standard', 'channel': 'portable', 'cuda': 'false', 'portable': 'true', 'artifact_suffix': ''},
+              {'flavor': 'cuda', 'channel': 'installer', 'cuda': 'true', 'portable': 'false', 'artifact_suffix': '-cuda'},
+              {'flavor': 'cuda', 'channel': 'portable', 'cuda': 'true', 'portable': 'true', 'artifact_suffix': '-cuda'},
+          ]
+          matrix = {'include': [item for item in entries if selected in ('all', item['flavor'])]}
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
+              out.write('matrix=' + json.dumps(matrix, separators=(',', ':')) + '\n')
+          PY
+          date_cst="$(TZ=Asia/Shanghai date +%Y%m%d)"
+          # 保留官方 -1 热修补丁号，精确输出 v1.7.14-1-YYYYMMDD。
+          echo "version_num=v${base}-${DESKTOP_PATCH}-${date_cst}" >> "${GITHUB_OUTPUT}"
+          echo "build_id=${date_cst}.${GITHUB_RUN_NUMBER}" >> "${GITHUB_OUTPUT}"
+
   windows:
-    name: Windows x64 (${{ matrix.flavor }})
+    name: Windows x64 (${{ matrix.flavor }}, ${{ matrix.channel }})
+    needs: prepare
     runs-on: windows-2022
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - flavor: standard
-            cuda: 'false'
-            artifact_suffix: ''
-          - flavor: cuda
-            cuda: 'true'
-            artifact_suffix: '-cuda'
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    env:
+      VERSION_NUM: ${{ needs.prepare.outputs.version_num }}
+      BUILD_ID: ${{ needs.prepare.outputs.build_id }}
+      CUDA_MODE: ${{ matrix.cuda }}
+      PORTABLE_MODE: ${{ matrix.portable }}
     steps:
       - uses: actions/checkout@v5
         env:
@@ -56,7 +153,7 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Check pinned sources, VDD hashes, and version
+      - name: Verify pinned Windows checkout
         shell: pwsh
         run: |
           if ((git -C deps/submodules/minirtc rev-parse HEAD) -cne $env:MINI_RTC_SHA) {
@@ -69,41 +166,19 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if (git status --porcelain --ignore-submodules=none) { throw 'CrossDesk checkout is dirty' }
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          if ($env:GITHUB_RUN_NUMBER -notmatch '^[1-9][0-9]*$') { throw 'Invalid build sequence' }
-          python -B localization/generate.py --check
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python -B scripts/version.py check client
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $base = (python -B scripts/version.py show desktop --field version).Trim()
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          if ($base -cne $env:DESKTOP_BASE_VERSION) { throw "Unexpected desktop version: $base" }
-          $vddHashes = @{
-            'apps/desktop/resources/windows/vdd/ARM64/MttVDD.cat' = 'eb0b345b0c068b491fb2ee9fbd818db05f4e01889a228028e820834b507bd734'
-            'apps/desktop/resources/windows/vdd/ARM64/MttVDD.dll' = 'b544a546faaef6d70be0fa4312d5034a858e538e5b0260fda3400167883ff22c'
-            'apps/desktop/resources/windows/vdd/ARM64/MttVDD.inf' = 'ffa14f3356037dacd8936158515f3fc8d1679aba6e39c196c9460cd55e7cc46b'
-            'apps/desktop/resources/windows/vdd/x64/MttVDD.cat'   = 'ee3501e3120210e16cf198b57cac55b23f4ad41a58f597199d99c47d6a5f5ac8'
-            'apps/desktop/resources/windows/vdd/x64/MttVDD.dll'   = 'b0e39e6ea01171f1dca7b047d09100400f40883ce6a4fe1b37eb80ac095d7828'
-            'apps/desktop/resources/windows/vdd/x64/MttVDD.inf'   = '2cb2bbf71a3174bc37e5e12be245eb8b767b6b3aac0ab2b36da55ccc61f943b9'
-          }
-          foreach ($rel in $vddHashes.Keys) {
-            if (!(Test-Path -LiteralPath $rel -PathType Leaf) -or
-                (Get-FileHash -LiteralPath $rel -Algorithm SHA256).Hash.ToLowerInvariant() -cne $vddHashes[$rel]) {
-              throw "Unexpected MttVDD driver file or SHA-256: $rel"
-            }
-          }
-          $date = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTime]::UtcNow, 'China Standard Time').ToString('yyyyMMdd')
-          # 保留官方 -1 热修补丁号，精确输出 v1.7.14-1-YYYYMMDD。
-          "VERSION_NUM=v$base-$env:DESKTOP_PATCH-$date" >> $env:GITHUB_ENV
-          "BUILD_ID=$date.$env:GITHUB_RUN_NUMBER" >> $env:GITHUB_ENV
 
       - uses: ./.github/actions/ensure-xmake
         with:
           minimum-version: '3.1.1'
 
-      - uses: actions/cache@v5
+      - name: Restore Xmake packages
+        id: xmake-cache
+        uses: actions/cache/restore@v5
         with:
           path: D:\xmake_global\.xmake\packages
-          key: windows-v1714-${{ matrix.flavor }}-${{ env.MINI_RTC_SHA }}-${{ hashFiles('xmake.lua', 'apps/desktop/xmake/**/*.lua', 'deps/submodules/minirtc/xmake.lua', 'deps/thirdparty/slint/**') }}
+          key: windows-v1714-${{ matrix.flavor }}-${{ env.MINI_RTC_SHA }}-${{ hashFiles('xmake.lua', 'apps/desktop/xmake/options.lua', 'apps/desktop/xmake/platform.lua', 'deps/submodules/xmake.lua', 'deps/submodules/minirtc/xmake.lua', 'deps/thirdparty/**', 'deps/submodules/minirtc/thirdparty/**') }}
+          restore-keys: |
+            windows-v1714-${{ matrix.flavor }}-${{ env.MINI_RTC_SHA }}-
 
       - name: Checkout pinned AMF headers
         uses: actions/checkout@v5
@@ -141,7 +216,31 @@ jobs:
           "CUDA_PATH=$path" >> $env:GITHUB_ENV
           Pop-Location
 
+      - name: Configure Xmake build
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP "crossdesk-${{ matrix.flavor }}-${{ matrix.channel }}"
+          $config = Join-Path $root "config-${{ matrix.channel }}"
+          $build = Join-Path $root "build-${{ matrix.channel }}"
+          $output = Join-Path $root "${{ matrix.channel }}"
+          $amf = Join-Path $PWD 'build/amf-sdk'
+          "CROSSDESK_WORK_ROOT=$root" >> $env:GITHUB_ENV
+          "XMAKE_CONFIGDIR=$config" >> $env:GITHUB_ENV
+          "CROSSDESK_BUILD_ROOT=$build" >> $env:GITHUB_ENV
+          "CROSSDESK_OUTPUT_DIR=$output" >> $env:GITHUB_ENV
+          $env:XMAKE_CONFIGDIR = $config
+          xmake f -p windows -a x64 -m release --toolchain=msvc --vs=2022 "--CROSSDESK_VERSION=$env:VERSION_NUM" "--CROSSDESK_BUILD_ID=$env:BUILD_ID" "--CROSSDESK_PORTABLE=$env:PORTABLE_MODE" "--USE_CUDA=$env:CUDA_MODE" "--AMD_AMF_SDK_DIR=$amf" -o $build -y
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Save Xmake packages
+        if: matrix.channel == 'installer' && steps.xmake-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: D:\xmake_global\.xmake\packages
+          key: ${{ steps.xmake-cache.outputs.cache-primary-key }}
+
       - name: Prepare NSIS 3.11, 7-Zip, and Python verifier
+        if: matrix.channel == 'installer'
         shell: pwsh
         run: |
           $nsis = Join-Path $env:RUNNER_TEMP 'nsis-3.11'
@@ -168,85 +267,76 @@ jobs:
           python -B -m pip install cryptography
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
-      - name: Build, test, and package installer and portable
+      - name: Build, test, and package ${{ matrix.channel }}
         shell: pwsh
-        env:
-          CUDA_MODE: ${{ matrix.cuda }}
         run: |
-          $root = Join-Path $env:RUNNER_TEMP "crossdesk-${{ matrix.flavor }}"
-          $amf = Join-Path $PWD 'build/amf-sdk'
+          $root = $env:CROSSDESK_WORK_ROOT
+          $build = $env:CROSSDESK_BUILD_ROOT
+          $output = $env:CROSSDESK_OUTPUT_DIR
+          $channel = '${{ matrix.channel }}'
+          $portable = $env:PORTABLE_MODE -eq 'true'
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           $msvc = Get-ChildItem "$vs\VC\Tools\MSVC" -Directory | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
           $dumpbin = Join-Path $msvc.FullName 'bin/Hostx64/x64/dumpbin.exe'
-          foreach ($type in 'installer', 'portable') {
-            $portable = $type -eq 'portable'
-            $env:XMAKE_CONFIGDIR = Join-Path $root "config-$type"
-            $build = Join-Path $root "build-$type"
-            $output = Join-Path $root $type
-            xmake f -p windows -a x64 -m release --toolchain=msvc --vs=2022 "--CROSSDESK_VERSION=$env:VERSION_NUM" "--CROSSDESK_BUILD_ID=$env:BUILD_ID" "--CROSSDESK_PORTABLE=$($portable.ToString().ToLowerInvariant())" "--USE_CUDA=$env:CUDA_MODE" "--AMD_AMF_SDK_DIR=$amf" -o $build -y
+
+          xmake b -v crossdesk
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          xmake b crossdesk_service
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $bin = Join-Path $build 'windows/x64/release'
+          if (Test-Path -LiteralPath "$bin\crossdesk_updater.exe") { throw 'Unexpected official updater' }
+
+          if ($portable) {
+            $portableTests = @('personal_updater_test', 'path_manager_portable_test', 'windows_autostart_test')
+            xmake b @portableTests
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            xmake b -v crossdesk
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            xmake b crossdesk_service
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            $bin = Join-Path $build 'windows/x64/release'
-            if (Test-Path -LiteralPath "$bin\crossdesk_updater.exe") { throw 'Unexpected official updater' }
-            if ($portable) {
-              $env:SLINT_BACKEND = 'winit-software'
-              xmake b slint_ui_smoke_test
-              if ($LASTEXITCODE) { exit $LASTEXITCODE }
-              xmake r slint_ui_smoke_test
-              if ($LASTEXITCODE) { exit $LASTEXITCODE }
-              xmake b personal_updater_test
-              if ($LASTEXITCODE) { exit $LASTEXITCODE }
-              xmake r personal_updater_test
-              if ($LASTEXITCODE) { exit $LASTEXITCODE }
-              xmake b path_manager_portable_test
-              if ($LASTEXITCODE) { exit $LASTEXITCODE }
-              xmake r path_manager_portable_test
-              if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            } else {
-              & ./scripts/test_windows.ps1
-              if ($LASTEXITCODE) { exit $LASTEXITCODE }
-              & ./apps/desktop/scripts/windows/pkg_x64.ps1 -Version $env:VERSION_NUM -BuildId $env:BUILD_ID -BuildRoot $build -OutputDir $output -PreprocessOnly > (Join-Path $root 'nsis-preprocess.txt')
+            foreach ($test in $portableTests) {
+              xmake r $test
               if ($LASTEXITCODE) { exit $LASTEXITCODE }
             }
-            & ./apps/desktop/scripts/windows/pkg_x64.ps1 -Version $env:VERSION_NUM -BuildId $env:BUILD_ID -BuildRoot $build -OutputDir $output -Portable:$portable
+          } else {
+            & ./scripts/test_windows.ps1
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            $exports = & $dumpbin /exports (Join-Path $build 'windows/x64/release/wgc_plugin.dll')
+            & ./apps/desktop/scripts/windows/pkg_x64.ps1 -Version $env:VERSION_NUM -BuildId $env:BUILD_ID -BuildRoot $build -OutputDir $output -PreprocessOnly > (Join-Path $root 'nsis-preprocess.txt')
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            foreach ($symbol in 'CrossDeskCreateWgcCapturer', 'CrossDeskCreateWgcCapturerWithFrameRate', 'CrossDeskDestroyWgcCapturer', 'CrossDeskSetWgcCursorCapture', 'CrossDeskSetWgcPointerRefresh', 'CrossDeskWgcFrameIsRepeat', 'CrossDeskWgcFrameCapturesCursor', 'CrossDeskSetWgcNv12ConverterV1') {
-              if (-not ($exports -match "\b$symbol\b")) { throw "WGC export missing: $symbol" }
-            }
-            $exports | Set-Content -LiteralPath (Join-Path $output 'wgc-exports.txt')
-            $pkg = Get-ChildItem -LiteralPath $output -File | Where-Object Extension -in '.exe', '.zip'
-            if (@($pkg).Count -ne 1) { throw "Expected one package for $type" }
-            $sha = (Get-FileHash -LiteralPath $pkg.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-            "$sha  $($pkg.Name)" | Set-Content -LiteralPath (Join-Path $output 'SHA256SUMS.txt') -Encoding ascii
-            [ordered]@{
-              crossdesk = (git rev-parse HEAD); minirtc = $env:MINI_RTC_SHA; amf = $env:AMF_SHA
-              flavor = '${{ matrix.flavor }}'; cuda = $(if ($env:CUDA_MODE -eq 'true') { '12.6.3' })
-              channel = $type; version = $env:VERSION_NUM; build_id = $env:BUILD_ID; sha256 = $sha
-            } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output 'provenance.json') -Encoding utf8
           }
-          python -X utf8 -B -m unittest -v scripts.test_publish_ota_release
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $installer = (Get-ChildItem "$root/installer/*.exe").FullName
-          $portableZip = (Get-ChildItem "$root/portable/*.zip").FullName
-          python -B scripts/publish_ota_release.py --win-installer $installer --win-portable $portableZip --dry-run
+
+          & ./apps/desktop/scripts/windows/pkg_x64.ps1 -Version $env:VERSION_NUM -BuildId $env:BUILD_ID -BuildRoot $build -OutputDir $output -Portable:$portable
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
-      - name: Upload Windows installer
-        uses: actions/upload-artifact@v4
-        with:
-          name: crossdesk-win-x64-installer${{ matrix.artifact_suffix }}
-          path: ${{ runner.temp }}/crossdesk-${{ matrix.flavor }}/installer/*
-          if-no-files-found: error
+          $exports = & $dumpbin /exports (Join-Path $build 'windows/x64/release/wgc_plugin.dll')
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($symbol in 'CrossDeskCreateWgcCapturer', 'CrossDeskCreateWgcCapturerWithFrameRate', 'CrossDeskDestroyWgcCapturer', 'CrossDeskSetWgcCursorCapture', 'CrossDeskSetWgcPointerRefresh', 'CrossDeskWgcFrameIsRepeat', 'CrossDeskWgcFrameCapturesCursor', 'CrossDeskSetWgcNv12ConverterV1') {
+            if (-not ($exports -match "\b$symbol\b")) { throw "WGC export missing: $symbol" }
+          }
+          $exports | Set-Content -LiteralPath (Join-Path $output 'wgc-exports.txt')
 
-      - name: Upload Windows portable
+          $expectedExt = if ($portable) { '.zip' } else { '.exe' }
+          $pkgs = @(Get-ChildItem -LiteralPath $output -File | Where-Object Extension -eq $expectedExt)
+          if ($pkgs.Count -ne 1) { throw "Expected one $expectedExt package for $channel" }
+          $pkg = $pkgs[0]
+          $sha = (Get-FileHash -LiteralPath $pkg.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sha  $($pkg.Name)" | Set-Content -LiteralPath (Join-Path $output 'SHA256SUMS.txt') -Encoding ascii
+          [ordered]@{
+            crossdesk = (git rev-parse HEAD); minirtc = $env:MINI_RTC_SHA; amf = $env:AMF_SHA
+            flavor = '${{ matrix.flavor }}'; cuda = $(if ($env:CUDA_MODE -eq 'true') { '12.6.3' })
+            channel = $channel; version = $env:VERSION_NUM; build_id = $env:BUILD_ID; sha256 = $sha
+          } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output 'provenance.json') -Encoding utf8
+
+          if ($portable) {
+            python -B scripts/publish_ota_release.py --win-portable $pkg.FullName --dry-run
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          } else {
+            python -X utf8 -B -m unittest -v scripts.test_publish_ota_release
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            python -B scripts/publish_ota_release.py --win-installer $pkg.FullName --dry-run
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+
+      - name: Upload Windows package
         uses: actions/upload-artifact@v4
         with:
-          name: crossdesk-win-x64-portable${{ matrix.artifact_suffix }}
-          path: ${{ runner.temp }}/crossdesk-${{ matrix.flavor }}/portable/*
+          name: crossdesk-win-x64-${{ matrix.channel }}${{ matrix.artifact_suffix }}
+          path: ${{ env.CROSSDESK_OUTPUT_DIR }}/*
           if-no-files-found: error
