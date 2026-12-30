@@ -2838,6 +2838,42 @@ bool ParseHostOtaPrepareReply(
   }
   return true;
 }
+
+const char* OtaPreflightBlockReasonName(
+    personal_update::PreflightBlockReason reason) {
+  using Reason = personal_update::PreflightBlockReason;
+  switch (reason) {
+    case Reason::None: return "none";
+    case Reason::PortableChannel: return "portable_channel";
+    case Reason::NoVerifiedDownload: return "no_verified_download";
+    case Reason::TransferOrFileSession: return "transfer_or_file";
+    case Reason::ConnectionTransitioning: return "connection_transitioning";
+    case Reason::DesktopLockedOrUnavailable: return "desktop_locked";
+    case Reason::HostOrInstallUnavailable: return "host_or_install_unavailable";
+    case Reason::DisconnectLockRequired: return "disconnect_lock_required";
+  }
+  return "unknown";
+}
+
+void LogOtaPreflightBlocked(
+    const char* stage,
+    personal_update::PreflightBlockReason reason,
+    const personal_update::SessionSideSnapshot* local_snapshot,
+    const std::optional<personal_update::SessionSideSnapshot>& host_snapshot,
+    size_t outbound_count,
+    size_t inbound_count,
+    size_t remote_sessions_count) {
+  LOG_INFO(
+      "OTA preflight blocked: stage={} reason={}({}) fe_transitioning={} "
+      "host_transitioning={} fe_privacy={} host_privacy={} "
+      "outbound_count={} inbound_count={} remote_sessions_count={}",
+      stage, OtaPreflightBlockReasonName(reason), static_cast<int>(reason),
+      local_snapshot ? local_snapshot->transitioning : false,
+      host_snapshot ? host_snapshot->transitioning : false,
+      local_snapshot ? local_snapshot->privacy_recovery : false,
+      host_snapshot ? host_snapshot->privacy_recovery : false,
+      outbound_count, inbound_count, remote_sessions_count);
+}
 }  // namespace
 
 void GuiApplication::InvalidatePersonalUpdateConfirm() {
@@ -2913,8 +2949,15 @@ void GuiApplication::InstallPersonalUpdate(bool confirmed_reverify) {
   ota_block_reason_ = personal_update::PreflightBlockReason::None;
   ota_drain_failed_ = false;
 
+  const auto count_remote_sessions = [this] {
+    std::shared_lock lock(remote_sessions_mutex_);
+    return remote_sessions_.size();
+  };
+
   if (personal_update::kCurrentChannel == personal_update::Channel::Portable) {
     ota_block_reason_ = personal_update::PreflightBlockReason::PortableChannel;
+    LogOtaPreflightBlocked("install_channel", ota_block_reason_, nullptr,
+                           std::nullopt, 0, 0, count_remote_sessions());
     return;
   }
   bool managed = false;
@@ -2922,6 +2965,8 @@ void GuiApplication::InstallPersonalUpdate(bool confirmed_reverify) {
   if (!CheckPersonalUpdateEnvironment(managed, pipe_generation)) {
     ota_block_reason_ = personal_update::PreflightBlockReason::HostOrInstallUnavailable;
     confirmed_ota_handoff_.reset();
+    LogOtaPreflightBlocked("install_env", ota_block_reason_, nullptr,
+                           std::nullopt, 0, 0, count_remote_sessions());
     return;
   }
 
@@ -2936,12 +2981,20 @@ void GuiApplication::InstallPersonalUpdate(bool confirmed_reverify) {
   if (quick.action == personal_update::PreflightAction::Blocked) {
     ota_block_reason_ = quick.block_reason;
     confirmed_ota_handoff_.reset();
+    LogOtaPreflightBlocked("install_quick", ota_block_reason_, &local_snapshot,
+                           std::nullopt, local_snapshot.outbound_keys.size(),
+                           local_snapshot.inbound_keys.size(),
+                           count_remote_sessions());
     return;
   }
 
   if (!personal_updater_->PrepareInstall()) {
     ota_block_reason_ = personal_update::PreflightBlockReason::HostOrInstallUnavailable;
     confirmed_ota_handoff_.reset();
+    LogOtaPreflightBlocked("install_prepare", ota_block_reason_, &local_snapshot,
+                           std::nullopt, local_snapshot.outbound_keys.size(),
+                           local_snapshot.inbound_keys.size(),
+                           count_remote_sessions());
     return;
   }
 
@@ -2955,6 +3008,11 @@ void GuiApplication::InstallPersonalUpdate(bool confirmed_reverify) {
     ota_block_reason_ = personal_update::PreflightBlockReason::HostOrInstallUnavailable;
     confirmed_ota_handoff_.reset();
     personal_updater_->AbandonInstall();
+    LogOtaPreflightBlocked("install_env_recheck", ota_block_reason_,
+                           &local_snapshot, std::nullopt,
+                           local_snapshot.outbound_keys.size(),
+                           local_snapshot.inbound_keys.size(),
+                           count_remote_sessions());
     return;
   }
   if (managed) {
@@ -2971,6 +3029,11 @@ void GuiApplication::InstallPersonalUpdate(bool confirmed_reverify) {
     ota_block_reason_ = personal_update::PreflightBlockReason::HostOrInstallUnavailable;
     confirmed_ota_handoff_.reset();
     personal_updater_->AbandonInstall();
+    LogOtaPreflightBlocked("install_host_query", ota_block_reason_,
+                           &local_snapshot, std::nullopt,
+                           local_snapshot.outbound_keys.size(),
+                           local_snapshot.inbound_keys.size(),
+                           count_remote_sessions());
     return;
   }
 
@@ -3013,11 +3076,29 @@ void GuiApplication::CompletePersonalUpdatePreflight(
   const auto decision = personal_update::EvaluatePreflight(
       personal_update::kCurrentChannel, personal_updater_->has_verified_download(),
       local_snapshot, host_snapshot);
+  const auto count_remote_sessions = [this] {
+    std::shared_lock lock(remote_sessions_mutex_);
+    return remote_sessions_.size();
+  };
+  const size_t reported_outbound =
+      decision.total_count > 0
+          ? decision.outbound_count
+          : local_snapshot.outbound_keys.size() +
+                (host_snapshot ? host_snapshot->outbound_keys.size() : 0);
+  const size_t reported_inbound =
+      decision.total_count > 0
+          ? decision.inbound_count
+          : local_snapshot.inbound_keys.size() +
+                (host_snapshot ? host_snapshot->inbound_keys.size() : 0);
 
   if (decision.action == personal_update::PreflightAction::Blocked) {
     ota_block_reason_ = decision.block_reason;
     confirmed_ota_handoff_.reset();
     personal_updater_->AbandonInstall();
+    LogOtaPreflightBlocked("complete_preflight", ota_block_reason_,
+                           &local_snapshot, host_snapshot,
+                           reported_outbound, reported_inbound,
+                           count_remote_sessions());
     return;
   }
 
@@ -3035,6 +3116,10 @@ void GuiApplication::CompletePersonalUpdatePreflight(
     personal_updater_->AbandonInstall();
     if (!artifact) {
       ota_block_reason_ = personal_update::PreflightBlockReason::NoVerifiedDownload;
+      LogOtaPreflightBlocked("complete_no_artifact", ota_block_reason_,
+                             &local_snapshot, host_snapshot,
+                             reported_outbound, reported_inbound,
+                             count_remote_sessions());
       return;
     }
     const auto local_only = personal_update::EvaluatePreflight(
@@ -3056,6 +3141,10 @@ void GuiApplication::CompletePersonalUpdatePreflight(
     confirmed_ota_handoff_.reset();
     ota_block_reason_ = personal_update::PreflightBlockReason::ConnectionTransitioning;
     personal_updater_->AbandonInstall();
+    LogOtaPreflightBlocked("complete_missing_confirm", ota_block_reason_,
+                           &local_snapshot, host_snapshot,
+                           reported_outbound, reported_inbound,
+                           count_remote_sessions());
     return;
   }
 
@@ -3075,6 +3164,10 @@ void GuiApplication::CompletePersonalUpdatePreflight(
     confirmed_ota_handoff_.reset();
     ota_block_reason_ = personal_update::PreflightBlockReason::ConnectionTransitioning;
     personal_updater_->AbandonInstall();
+    LogOtaPreflightBlocked("complete_reverify_rejected", ota_block_reason_,
+                           &local_snapshot, host_snapshot,
+                           reported_outbound, reported_inbound,
+                           count_remote_sessions());
     return;
   }
 
@@ -3248,7 +3341,7 @@ bool GuiApplication::ExecuteConfirmedPersonalUpdateDisconnect() {
     }
   }
   for (const auto& id : ota_drain_outbound_ids_) {
-    if (auto session = FindRemoteSession(id)) CloseRemoteSession(session);
+    DisconnectSession(id);
   }
   for (const auto& id : ota_drain_local_inbound_ids_) {
     CloseServerController(id);
@@ -4294,9 +4387,20 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
   main->on_connection_acknowledge([this] {
     const auto& id = ui_->connection_dialog_remote_id;
     const auto props = FindRemoteSession(id);
-    if (reconnect_errors_.count(id) ||
-        (props && (props->files_unsupported_ || props->join_error_ || props->connection_status_ == MiniRtcConnectionNoSuchTransmissionId ||
-                   props->connection_status_ == MiniRtcConnectionRemoteUnavailable))) {
+    bool should_disconnect = reconnect_errors_.count(id) != 0;
+    if (!should_disconnect && props) {
+      const auto status = props->connection_status_.load();
+      const auto auth = props->connection_auth_.Get();
+      const bool active_or_connecting =
+          status == MiniRtcConnectionConnected ||
+          status == MiniRtcConnectionConnecting ||
+          status == MiniRtcConnectionGathering;
+      should_disconnect = props->closing_.load() || props->files_unsupported_ ||
+          props->join_error_ != nullptr || auth.unresponsive ||
+          auth.error != MiniRtcJoinFailureKindUnknown ||
+          (!active_or_connecting && !props->recovery_from_);
+    }
+    if (should_disconnect) {
       DisconnectSession(id);
       re_enter_remote_id_ = true;
     }

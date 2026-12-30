@@ -221,22 +221,38 @@ personal_update::SessionSideSnapshot GuiRuntime::CollectOtaSnapshot(
     snap.desktop_locked = true;
   }
 
+  const bool lan_quiescent = !lan_ || lan_->Quiescent();
   {
     std::shared_lock lock(remote_sessions_mutex_);
     for (const auto& [id, session] : remote_sessions_) {
       if (!session) continue;
-      if (session->closing_) {
-        snap.transitioning = true;
-      } else if (session->FilesOnly()) {
-        snap.transfer_or_file = true;
-      } else if (session->was_connected_ &&
-                 session->connection_status_.load() == MiniRtcConnectionConnected &&
-                 !session->polling_join_) {
-        snap.outbound_keys.push_back(
-            "out:" + id + "#" + std::to_string(session->history_generation_));
-        if (outbound_ids) outbound_ids->push_back(id);
-      } else {
-        snap.transitioning = true;
+      personal_update::OutboundSessionOtaState state;
+      state.closing = session->closing_.load();
+      state.files_only = session->FilesOnly();
+      state.was_connected = session->was_connected_.load();
+      state.connected =
+          session->connection_status_.load() == MiniRtcConnectionConnected;
+      state.polling_join = session->polling_join_;
+      state.has_active_cleanup = session_cleanup_tasks_.count(id) != 0 ||
+                                 FindIdPeerClose(id) != nullptr;
+      state.in_recovery = session->recovery_from_ != 0;
+      state.lan_unquiesced =
+          session->lan_session_ != nullptr &&
+          (!session->lan_session_->closing.load() || !lan_quiescent);
+      switch (personal_update::ClassifyOutboundSessionForOta(state)) {
+        case personal_update::OutboundSessionOtaClass::Ignore:
+          break;
+        case personal_update::OutboundSessionOtaClass::TransferOrFile:
+          snap.transfer_or_file = true;
+          break;
+        case personal_update::OutboundSessionOtaClass::SteadyOutbound:
+          snap.outbound_keys.push_back(
+              "out:" + id + "#" + std::to_string(session->history_generation_));
+          if (outbound_ids) outbound_ids->push_back(id);
+          break;
+        case personal_update::OutboundSessionOtaClass::Transitioning:
+          snap.transitioning = true;
+          break;
       }
     }
   }
@@ -1568,7 +1584,19 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
       LOG_DEBUG("Local peer id: [{}]", local_id);
       if (MiniRtcInit(peer_to_init) != 0) {
         LOG_ERROR("Failed to initialize viewer signaling");
-        if (auto session = FindRemoteSession(remote_id)) CloseRemoteSession(session);
+        if (auto session = FindRemoteSession(remote_id)) {
+          if (interactive) session->join_error_ = "信令连接失败";
+          CloseRemoteSession(session);
+          ResetRemoteSessionResources(session);
+          session->connection_auth_.Complete();
+          if (!interactive) {
+            std::unique_lock lock(remote_sessions_mutex_);
+            const auto it = remote_sessions_.find(remote_id);
+            if (it != remote_sessions_.end() && it->second == session) {
+              remote_sessions_.erase(it);
+            }
+          }
+        }
         return -1;
       }
       LOG_INFO("Peer initialization finished");

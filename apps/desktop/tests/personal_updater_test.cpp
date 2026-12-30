@@ -1,5 +1,6 @@
 #include "gui/features/updater/personal_update_controller.h"
 #include "gui/features/updater/personal_update_handoff.h"
+#include "gui/runtime/local_host_status.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -720,6 +721,151 @@ void TestPostReadyHandoffAndServicePrecheck() {
          "托管模式服务已停必须拦截");
 }
 
+void TestOutboundZombieClassificationAndHostRecovery() {
+  using ota::Channel;
+  using ota::ClassifyOutboundSessionForOta;
+  using ota::EvaluatePreflight;
+  using ota::OutboundSessionOtaClass;
+  using ota::OutboundSessionOtaState;
+  using ota::PreflightAction;
+  using ota::PreflightBlockReason;
+  using ota::SessionDirection;
+  using ota::SessionSideSnapshot;
+
+  // 1) 已完成清理的 closing_==true 残留对象不再误报 transitioning。
+  {
+    OutboundSessionOtaState zombie;
+    zombie.closing = true;
+    Expect(ClassifyOutboundSessionForOta(zombie) == OutboundSessionOtaClass::Ignore,
+           "已完成清理的 closing 僵尸会话应忽略，不触发 transitioning");
+
+    SessionSideSnapshot fe;
+    if (ClassifyOutboundSessionForOta(zombie) == OutboundSessionOtaClass::Transitioning) {
+      fe.transitioning = true;
+    }
+    const auto d = EvaluatePreflight(Channel::Installer, true, fe, SessionSideSnapshot{});
+    Expect(d.action == PreflightAction::InstallIdle &&
+               d.block_reason == PreflightBlockReason::None,
+           "仅剩已清理完毕的 closing 残留对象时预检应返回 InstallIdle");
+  }
+
+  // 2) closing 期间仍有活跃清理、流恢复或 LAN 未排空时必须继续拦截为 Transitioning。
+  {
+    OutboundSessionOtaState active_cleanup;
+    active_cleanup.closing = true;
+    active_cleanup.has_active_cleanup = true;
+    Expect(ClassifyOutboundSessionForOta(active_cleanup) ==
+               OutboundSessionOtaClass::Transitioning,
+           "closing 且仍有 session_cleanup/id_peer_close 任务时必须判为 Transitioning");
+
+    OutboundSessionOtaState recovering;
+    recovering.closing = true;
+    recovering.in_recovery = true;
+    Expect(ClassifyOutboundSessionForOta(recovering) ==
+               OutboundSessionOtaClass::Transitioning,
+           "closing 且处于流恢复重连中必须判为 Transitioning");
+
+    OutboundSessionOtaState lan_draining;
+    lan_draining.closing = true;
+    lan_draining.lan_unquiesced = true;
+    Expect(ClassifyOutboundSessionForOta(lan_draining) ==
+               OutboundSessionOtaClass::Transitioning,
+           "closing 且 LAN 尚未排空时必须判为 Transitioning");
+  }
+
+  // 3) 非 closing 会话的稳态/文件/建链分类保持原语义。
+  {
+    OutboundSessionOtaState files_only;
+    files_only.files_only = true;
+    Expect(ClassifyOutboundSessionForOta(files_only) ==
+               OutboundSessionOtaClass::TransferOrFile,
+           "独立文件会话必须判为 TransferOrFile");
+
+    OutboundSessionOtaState steady;
+    steady.was_connected = true;
+    steady.connected = true;
+    Expect(ClassifyOutboundSessionForOta(steady) ==
+               OutboundSessionOtaClass::SteadyOutbound,
+           "已连上且非 polling_join 的出站会话必须判为 SteadyOutbound");
+
+    OutboundSessionOtaState polling = steady;
+    polling.polling_join = true;
+    Expect(ClassifyOutboundSessionForOta(polling) ==
+               OutboundSessionOtaClass::Transitioning,
+           "polling_join 尚未结束的出站会话必须判为 Transitioning");
+
+    OutboundSessionOtaState connecting;
+    Expect(ClassifyOutboundSessionForOta(connecting) ==
+               OutboundSessionOtaClass::Transitioning,
+           "未建链完成的出站会话必须判为 Transitioning");
+  }
+
+  // 4) 托管模式下被控稳态分类及 HostDisplayRecovery 前端恢复同步归零回归。
+  {
+    crossdesk::HostDisplayRecovery recovery;
+    recovery.AwaitFrontendRecovery(5);
+    Expect(!recovery.FrontendRecoveryPending(),
+           "未启用前端拓扑回报时不置位 FrontendRecoveryPending");
+
+    recovery.ReportFrontendRecovery(
+        Json{{"privacy_recovery_pending", false}, {"controller_sequence", 5}});
+    Expect(!recovery.FrontendRecoveryPending(),
+           "前端上报恢复完成后 FrontendRecoveryPending 保持 false");
+
+    // 稳态被控：未开断开自动锁屏进 NeedConfirm；开启断开自动锁屏进 DisconnectLockRequired。
+    SessionSideSnapshot fe_inbound;
+    fe_inbound.inbound_keys = {"in:ctrlA#5"};
+    SessionSideSnapshot host_inbound;
+    host_inbound.inbound_keys = {"in:ctrlA#5"};
+    host_inbound.privacy_recovery = recovery.FrontendRecoveryPending();
+    const auto confirmable =
+        EvaluatePreflight(Channel::Installer, true, fe_inbound, host_inbound);
+    Expect(confirmable.action == PreflightAction::NeedConfirm &&
+               confirmable.direction == SessionDirection::Inbound &&
+               confirmable.total_count == 1,
+           "托管模式稳态被控未开断开锁屏应进入 NeedConfirm");
+
+    host_inbound.will_lock_on_disconnect = true;
+    const auto lock_blocked =
+        EvaluatePreflight(Channel::Installer, true, fe_inbound, host_inbound);
+    Expect(lock_blocked.action == PreflightAction::Blocked &&
+               lock_blocked.block_reason == PreflightBlockReason::DisconnectLockRequired,
+           "托管模式稳态被控开启断开自动锁屏应拦截为 DisconnectLockRequired");
+
+    // 刚断连：宿主发出空控制器列表 controller_sequence=6，等待前端回报恢复完成。
+    recovery.AwaitFrontendRecovery(6);
+    Expect(recovery.FrontendRecoveryPending(),
+           "断连后空列表发布须置位 FrontendRecoveryPending");
+    SessionSideSnapshot host_recovering;
+    host_recovering.privacy_recovery = recovery.FrontendRecoveryPending();
+    const auto recovering_decision =
+        EvaluatePreflight(Channel::Installer, true, SessionSideSnapshot{}, host_recovering);
+    Expect(recovering_decision.action == PreflightAction::Blocked &&
+               recovering_decision.block_reason ==
+                   PreflightBlockReason::ConnectionTransitioning,
+           "前端隐私恢复尚未确认前应短暂拦截为 ConnectionTransitioning");
+
+    // 滞后旧序列号不得提前归零。
+    recovery.ReportFrontendRecovery(
+        Json{{"privacy_recovery_pending", false}, {"controller_sequence", 5}});
+    Expect(recovery.FrontendRecoveryPending(),
+           "旧 controller_sequence 回报不得清除待确认恢复标志");
+
+    // 新序列号回报 false 后立即归零并恢复 InstallIdle。
+    recovery.ReportFrontendRecovery(
+        Json{{"privacy_recovery_pending", false}, {"controller_sequence", 6}});
+    Expect(!recovery.FrontendRecoveryPending(),
+           "最新 controller_sequence 回报恢复完成后应立即归零");
+    SessionSideSnapshot host_idle;
+    host_idle.privacy_recovery = recovery.FrontendRecoveryPending();
+    const auto idle_decision =
+        EvaluatePreflight(Channel::Installer, true, SessionSideSnapshot{}, host_idle);
+    Expect(idle_decision.action == PreflightAction::InstallIdle &&
+               idle_decision.block_reason == PreflightBlockReason::None,
+           "前端恢复归零后宿主空闲应返回 InstallIdle");
+  }
+}
+
 ota::Result LiveCheck(std::string& body, const std::atomic<bool>& cancelled) {
   const auto result = ota::HttpGetText(body, cancelled);
   std::cout << "WinHTTP HTTP=" << result.http_status << ", code=" << result.native_error
@@ -748,6 +894,7 @@ int main(int argc, char** argv) {
   TestActiveSessionPreflightAndDeduplication();
   TestTwoPhaseHandoffStateMachine();
   TestPostReadyHandoffAndServicePrecheck();
+  TestOutboundZombieClassificationAndHostRecovery();
   if (!failures) std::cout << "personal_updater_test passed\n";
   return failures ? 1 : 0;
 }

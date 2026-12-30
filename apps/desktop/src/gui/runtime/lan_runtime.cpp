@@ -222,8 +222,10 @@ void GuiRuntime::InitializeLan() {
     if (session->incoming) {
       std::unique_lock lock(remote_sessions_mutex_);
       lan_controllers_.erase(session->key);
-    } else if (auto props = FindRemoteSession(session->key))
+    } else if (auto props = FindRemoteSession(session->key)) {
       CloseRemoteSession(props);
+      props->remote_close_pending_.store(true, std::memory_order_release);
+    }
   };
   try {
     lan_ = std::make_unique<lan::SessionManager>(

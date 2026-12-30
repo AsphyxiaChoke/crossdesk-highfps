@@ -76,6 +76,8 @@ int main() {
       ReadFile(repo_root / "apps/desktop/src/gui/runtime/remote_session.h");
   const std::string connection_runtime_cpp =
       ReadFile(repo_root / "apps/desktop/src/gui/runtime/connection_runtime.cpp");
+  const std::string lan_runtime_cpp =
+      ReadFile(repo_root / "apps/desktop/src/gui/runtime/lan_runtime.cpp");
   const std::string peer_event_handler_cpp =
       ReadFile(repo_root / "apps/desktop/src/gui/runtime/peer_event_handler.cpp");
   const std::string application_state_h =
@@ -149,6 +151,30 @@ int main() {
                           "ControllerHeartbeat");
   ok &= ExpectContains("application_state.h", application_state_h,
                        "std::atomic<bool> incoming_controllers_changed_");
+  // Item 48: prevent stale/closing outbound sessions from permanently blocking OTA.
+  ok &= ExpectContains("lan_runtime.cpp", lan_runtime_cpp,
+                       "props->remote_close_pending_.store(true, std::memory_order_release);");
+  ok &= ExpectContains("gui_application.cpp", gui_application,
+                       "props->remote_close_pending_.exchange(false)");
+  ok &= ExpectContains("gui_application.cpp", gui_application,
+                       "props->closing_.load() || props->files_unsupported_");
+  ok &= ExpectContains("gui_application.cpp", gui_application,
+                       "auth.error != MiniRtcJoinFailureKindUnknown");
+  const std::regex ota_drain_disconnect(
+      R"(for\s*\(\s*const\s+auto&\s+id\s*:\s*ota_drain_outbound_ids_\s*\)\s*\{\s*DisconnectSession\s*\(\s*id\s*\)\s*;\s*\})");
+  if (!std::regex_search(gui_application, ota_drain_disconnect)) {
+    std::cerr << "gui_application.cpp must disconnect confirmed outbound OTA "
+                 "sessions via DisconnectSession(id)\n";
+    ok = false;
+  }
+  ok &= ExpectContains("gui_application.cpp", gui_application,
+                       "OTA preflight blocked: stage={} reason={}({})");
+  ok &= ExpectContains("connection_runtime.cpp", connection_runtime_cpp,
+                       "const bool lan_quiescent = !lan_ || lan_->Quiescent();");
+  ok &= ExpectContains("connection_runtime.cpp", connection_runtime_cpp,
+                       "personal_update::ClassifyOutboundSessionForOta(state)");
+  ok &= ExpectContains("connection_runtime.cpp", connection_runtime_cpp,
+                       "if (interactive) session->join_error_ =");
 
   return ok ? 0 : 1;
 }

@@ -35,6 +35,41 @@ enum class SessionDirection {
   Both,
 };
 
+enum class OutboundSessionOtaClass {
+  Ignore,
+  SteadyOutbound,
+  TransferOrFile,
+  Transitioning,
+};
+
+struct OutboundSessionOtaState {
+  bool closing = false;
+  bool files_only = false;
+  bool was_connected = false;
+  bool connected = false;
+  bool polling_join = false;
+  bool has_active_cleanup = false;
+  bool in_recovery = false;
+  bool lan_unquiesced = false;
+};
+
+inline OutboundSessionOtaClass ClassifyOutboundSessionForOta(
+    const OutboundSessionOtaState& state) {
+  if (state.closing) {
+    return (state.has_active_cleanup || state.in_recovery ||
+            state.lan_unquiesced)
+               ? OutboundSessionOtaClass::Transitioning
+               : OutboundSessionOtaClass::Ignore;
+  }
+  if (state.files_only) {
+    return OutboundSessionOtaClass::TransferOrFile;
+  }
+  if (state.was_connected && state.connected && !state.polling_join) {
+    return OutboundSessionOtaClass::SteadyOutbound;
+  }
+  return OutboundSessionOtaClass::Transitioning;
+}
+
 struct SessionSideSnapshot {
   std::vector<std::string> inbound_keys;
   std::vector<std::string> outbound_keys;
